@@ -462,6 +462,8 @@ fn a_zoomed_page_pans_by_hand_and_the_wheel_zooms_at_the_pointer(cx: &mut TestAp
             point(px(-60.), px(-50.)),
             "{at}: follows while held"
         );
+        let dragged = cx.update(|cx| cx.has_active_drag());
+        assert!(!dragged, "{at}: the page moves, not the pane");
         input(cx, &fx, up(start + point(px(-60.), px(-50.))));
         let (panned, _) = geometry(cx, &fx);
         let d = panned.center() - initial.center();
@@ -507,6 +509,33 @@ fn a_zoomed_page_pans_by_hand_and_the_wheel_zooms_at_the_pointer(cx: &mut TestAp
         // At fit the wheel turns pages.
         input(cx, &fx, wheel(anchor, -40., false));
         assert_eq!(page_count(cx, &fx), "2 / 3", "{at}");
+    }
+}
+
+/// At fit there is nothing to pan: the page and the space round it drag the
+/// preview to another edge (#2473), and its buttons do not.
+#[gpui_kit::test]
+fn a_page_at_fit_drags_the_preview_and_its_buttons_do_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx, LANDMARKS);
+    open(cx, &fx, 100.);
+    let files = bounds(cx, &fx, "pane-column");
+    let to = point(files.center().x, files.bottom() - px(30.));
+    let docked = |cx: &mut TestAppContext| {
+        cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone())
+    };
+    let before = docked(cx);
+    let button = bounds(cx, &fx, "pdf-zoom-in").center();
+    drag(cx, &fx, button, to);
+    assert_eq!(docked(cx), before, "a button");
+
+    let (page, viewport) = geometry(cx, &fx);
+    let round = point(viewport.center().x, viewport.bottom() - px(4.));
+    assert!(!page.contains(&round));
+    for from in [page.origin + point(px(12.), px(12.)), round] {
+        drag(cx, &fx, from, to);
+        assert_eq!(docked(cx), "bottom", "from {from:?}");
+        assert!(!fullscreen(cx, &fx), "no click");
+        update_settings(cx, &fx, |s| s.preview_pane_position = "right".into());
     }
 }
 

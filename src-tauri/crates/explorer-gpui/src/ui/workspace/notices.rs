@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
+use crate::domain::layout::LayoutTokens;
 use crate::domain::toast::{self, ToastKind};
 use crate::model::crash::Offered;
 use crate::ui::app_state::{AfterInstall, AppState};
@@ -389,6 +390,7 @@ impl WorkspaceView {
     pub(super) fn render_toasts(
         &self,
         tk: &Tokens,
+        lt: &LayoutTokens,
         window: &Window,
         me: WeakEntity<Self>,
         cx: &App,
@@ -398,6 +400,13 @@ impl WorkspaceView {
         if items.is_empty() && pastes.is_empty() {
             return None;
         }
+        // Clear of the pane's clipboard icon, which may be in the same corner:
+        // the pane ends above the status bar and the layout's inset.
+        let bottom = if self.active_pane().read(cx).clipboard_offer(cx).is_some() {
+            crate::ui::pane::CLIPBOARD_ROOM + lt.status_bar.height + lt.inset[2]
+        } else {
+            16.
+        };
         let animate = !cx.reduce_motion();
         let solid = tk.c(|t| t.background);
         let shadow = BoxShadow {
@@ -412,7 +421,7 @@ impl WorkspaceView {
                 .id("toasts")
                 .test_support()
                 .absolute()
-                .bottom(tk.px(16.))
+                .bottom(tk.px(bottom))
                 .right(tk.px(16.))
                 .flex()
                 .flex_col_reverse()

@@ -28,6 +28,9 @@ pub trait OsClipboard {
     fn publish(&self, paths: Vec<String>, op: Op) -> ClipFuture<Snapshot>;
     /// Observes the clipboard, adopting another program's change.
     fn snapshot(&self) -> ClipFuture<Snapshot>;
+    /// [`Self::snapshot`] for a look nobody asked for: `None` where reading
+    /// would show (a permission prompt, a moved focus).
+    fn observe(&self) -> ClipFuture<Option<Snapshot>>;
     /// Consumes the app's selection at `revision` (a finished Cut).
     fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool>;
     /// Leases the Cut at `revision` to this paste; false if another has it.
@@ -91,6 +94,18 @@ impl OsClipboard for Platform {
     fn snapshot(&self) -> ClipFuture<Snapshot> {
         let job = run(explorer_platform::clipboard::clipboard_snapshot());
         Box::pin(async move { Ok(from_platform(job.await?)) })
+    }
+
+    fn observe(&self) -> ClipFuture<Option<Snapshot>> {
+        let silent = crate::model::platform::spawn(async {
+            Ok::<_, String>(explorer_platform::clipboard::clipboard_reads_silently().await)
+        });
+        Box::pin(async move {
+            if !silent.await? {
+                return Ok(None);
+            }
+            Platform.snapshot().await.map(Some)
+        })
     }
 
     fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool> {
@@ -293,6 +308,11 @@ mod memory {
                 }
                 Ok(s.current())
             }))
+        }
+
+        fn observe(&self) -> ClipFuture<Option<Snapshot>> {
+            let read = self.snapshot();
+            Box::pin(async move { read.await.map(Some) })
         }
 
         fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool> {

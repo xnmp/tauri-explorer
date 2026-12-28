@@ -36,9 +36,9 @@ impl Prepared {
                     ..
                 } => match request {
                     Request::Rename { path, .. } => add_parent(path),
-                    Request::Move { path, destination } => {
+                    Request::Move { path, target } => {
                         add_parent(path);
-                        directories.insert(destination.clone());
+                        add_parent(target);
                     }
                     Request::Replacement { history, .. } => {
                         directories.extend(history.refresh_dirs.iter().cloned())
@@ -78,7 +78,7 @@ pub enum Request {
     },
     Move {
         path: String,
-        destination: String,
+        target: String,
     },
     Trash(Vec<String>),
     TrashPublication(std::sync::Arc<crate::files::mutation::PublishedEntry>),
@@ -147,15 +147,11 @@ fn request(action: &Action, direction: Direction) -> Result<Request, String> {
         } => {
             // The recorded effect paths are authoritative. `original_dir` is
             // redundant legacy metadata, also ignored by refresh projection.
-            let original_dir = parent(source_path)?;
-            let (path, destination) = match direction {
-                Direction::Undo => (dest_path.clone(), original_dir),
-                Direction::Redo => (
-                    join(&original_dir, &file_name(dest_path)?),
-                    parent(dest_path)?,
-                ),
+            let (path, target) = match direction {
+                Direction::Undo => (dest_path.clone(), source_path.clone()),
+                Direction::Redo => (source_path.clone(), dest_path.clone()),
             };
-            Ok(Request::Move { path, destination })
+            Ok(Request::Move { path, target })
         }
         Action::Replacement { recovery, .. } => Ok(Request::Replacement {
             history: recovery
@@ -177,7 +173,9 @@ fn request(action: &Action, direction: Direction) -> Result<Request, String> {
                 Some(publication) => Request::TrashPublication(publication.clone()),
                 None => Request::Trash(vec![copied_path.clone()]),
             }),
-            (Direction::Redo, Recovery::Restore(artifact)) if *restore_supported => {
+            (Direction::Redo, Recovery::Restore(artifact))
+                if *restore_supported || artifact.is_recorded() =>
+            {
                 Ok(Request::Restore(vec![RestoreRequest {
                     path: copied_path.clone(),
                     artifact: artifact.clone(),
@@ -215,17 +213,6 @@ fn request(action: &Action, direction: Direction) -> Result<Request, String> {
 fn parent(path: &str) -> Result<String, String> {
     crate::wire_path::parent(path)
         .filter(|parent| !parent.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            format!(
-                "Invalid file history path: {}",
-                crate::wire_path::lossy(path)
-            )
-        })
-}
-
-fn file_name(path: &str) -> Result<String, String> {
-    crate::wire_path::file_name(path)
         .map(str::to_owned)
         .ok_or_else(|| {
             format!(

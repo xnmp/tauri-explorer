@@ -16,8 +16,8 @@ pub enum ViewMode {
     Details,
     List,
     Tiles,
-    /// The folder's images alone, large and without names (#2442). A folder
-    /// without any is drawn as Tiles.
+    /// The folder's own folders (#2476) and, large and without names, its
+    /// images (#2442). A folder without images is drawn as Tiles.
     Images,
 }
 

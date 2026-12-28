@@ -78,6 +78,21 @@ impl DragGhost {
             pointer,
         }
     }
+
+    /// A drag of the folder `name` from where only its name shows.
+    pub(crate) fn folder(name: &str, pointer: Point<Pixels>) -> Self {
+        let picture = GhostPicture {
+            name: name.into(),
+            is_dir: true,
+            is_git: false,
+            is_symlink: false,
+            box_size: 16.,
+            glyph: 16.,
+            thumb: None,
+            folder: None,
+        };
+        Self::new(1, name, Some(picture), pointer)
+    }
 }
 
 impl Render for DragGhost {

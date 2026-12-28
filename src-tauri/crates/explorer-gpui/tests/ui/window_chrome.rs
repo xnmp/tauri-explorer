@@ -48,6 +48,7 @@ fn fixture(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fi
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());

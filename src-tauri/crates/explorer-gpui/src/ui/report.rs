@@ -1061,29 +1061,6 @@ fn hint(text: impl Into<SharedString>, tk: &Tokens) -> Div {
         .child(text.clone().test_text(text))
 }
 
-fn checkbox(id: impl Into<ElementId>, on: bool, text: &str, tk: &Tokens) -> Stateful<Div> {
-    let text = SharedString::from(text.to_string());
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(tk.px(8.))
-        .cursor_pointer()
-        .child(
-            div()
-                .size(tk.px(14.))
-                .rounded(tk.radius(3.))
-                .border_1()
-                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                .when(on, |d| d.bg(tk.c(|t| t.accent))),
-        )
-        .child(
-            div()
-                .text_size(tk.text_px(13.))
-                .child(text.clone().test_text(text)),
-        )
-}
-
 /// A form field under its label.
 fn labelled(text: &'static str, field: impl IntoElement, tk: &Tokens) -> Div {
     div()
@@ -1257,7 +1234,7 @@ impl ReportView {
             _ => self.ticked.contains(&kind),
         };
         let include_id = SharedString::from(format!("report-include-{slug}"));
-        let toggle = checkbox(include_id, on, toggle, tk)
+        let toggle = crate::ui::button::checkbox(include_id, on, toggle, tk)
             .test_support()
             .on_click(cx.listener(move |this, _, _, cx| {
                 match kind {

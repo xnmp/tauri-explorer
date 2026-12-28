@@ -66,6 +66,7 @@ fn fixture(cx: &mut TestAppContext, sidebar_width: f32, zoom: f64) -> Fixture {
     let start = wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(store.clone()));
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1341,6 +1342,34 @@ fn a_narrow_sidebar_lists_folders_in_a_card(cx: &mut TestAppContext) {
         click_id(cx, &fx, "side-Card-2");
         assert_eq!(card(cx, &fx), None, "a choice");
         assert_eq!(path(cx, &fx), wire(&fx.root.join("beta")));
+    }
+}
+
+/// #2481: what is dragged out of a card, dropped anywhere past it, closes it
+/// as it lands; let go inside, the card stays.
+#[gpui_kit::test]
+fn a_drop_past_the_sidebar_card_closes_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    hide_system_folders(cx, &fx);
+    file_bookmarks(cx, &fx);
+    run(cx, &fx, CommandId::SidebarIcons);
+    let into = grab(at(cx, &fx, &entry(&fx, "delta")));
+    for (icon, of, opens) in [
+        ("side-Recent-0", Card::Recent, "recent"),
+        ("side-Bookmarks-2", Card::Folder("Work".into()), "alpha"),
+    ] {
+        click_id(cx, &fx, icon);
+        let row = at(cx, &fx, "side-Card-0").center();
+        let inside = at(cx, &fx, "sidebar-card").bottom_right() - gpui_kit::point(px(4.), px(3.));
+        hold(cx, &fx, row, inside);
+        release(cx, &fx, inside);
+        assert_eq!(card(cx, &fx).as_ref(), Some(&of), "let go inside");
+        let far = gpui_kit::point(at(cx, &fx, "sidebar-card").right() + px(60.), into.y);
+        hold(cx, &fx, row, far);
+        assert_eq!(card(cx, &fx).as_ref(), Some(&of), "while it is held");
+        release(cx, &fx, far);
+        assert_eq!(card(cx, &fx), None, "dropped");
+        assert_eq!(path(cx, &fx), wire(&fx.root.join(opens)), "in a new pane");
     }
 }
 

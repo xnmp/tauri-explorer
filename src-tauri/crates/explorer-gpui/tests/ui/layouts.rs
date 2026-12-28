@@ -58,6 +58,7 @@ fn fixture_with(
     let layout = layout.to_string();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -512,6 +513,7 @@ fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContex
 fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., DEFAULT_ID);
     set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::ToggleDimUnfocusedPanes);
     run(cx, &fx, CommandId::SplitRight);
     let boxed = |cx: &mut TestAppContext| {
         let frame = get(cx, &fx, "pane-frame-1");
@@ -663,6 +665,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1810,10 +1813,9 @@ fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppCo
     );
 }
 
-/// PIX-4(l): `.menu-divider { height: 1px; margin: 4px 8px }` between
-/// 34px `.menu-item`s, so a row after a rule starts 34 + 9 = 43px after the
-/// one before it (context-menu at 140%: Open with to Cut 60 device px in the
-/// WebView, 61-62 in GPUI).
+/// PIX-4(l) + 4×2 quick-action tile grid: at 140% zoom, the 4×2 tile grid's
+/// two rows and the contextual list rows below the 9px divider stack cleanly
+/// inside the card with every invariant satisfied.
 #[gpui_kit::test]
 fn context_menu_rules_take_nine_pixels_between_rows(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, 1200., DEFAULT_ID, |s| s.zoom_level = 140.);
@@ -1829,38 +1831,79 @@ fn context_menu_rules_take_nine_pixels_between_rows(cx: &mut TestAppContext) {
         let b = find(cx, &fx, ("menu-row", ix)).unwrap_or_else(|| panic!("menu row {ix}"));
         f32::from(b.top())
     };
-    // Open, Open with, the rule, Cut, Copy: WebKit's tops at 140% are
-    // 0, 47.578, 95.156 (+ 12.6), 107.734, 155.312 from Open's.
-    let open = top(cx, 0);
-    let got: Vec<f32> = (1..5).map(|ix| top(cx, ix) - open).collect();
-    let want = [47.6, 95.2, 107.8, 155.4];
+    // Below the 4×2 tile grid (0..8), the 9px separator (8) precedes
+    // Compress to ZIP (9) and Create Symlink (10) on the 34px WebKit pitch
+    // (12.6 + 47.6 = 60.2 at 140%).
+    let sep = top(cx, 8);
+    let got = [top(cx, 9) - sep, top(cx, 10) - sep];
+    let want = [12.6, 60.2];
     for (g, w) in got.iter().zip(want) {
         assert!(
             (g - w).abs() <= 0.5,
-            "rows start at {got:?}, WebKit {want:?}"
+            "list rows below grid start at {got:?}, expected {want:?}"
         );
     }
-    // The rows stack inside the card, apart, each spanning it less its
-    // 1px border and 6px padding.
     use common::layout::{self, Axis, Rect, Role, Span};
     let card = Rect::of(find(cx, &fx, "popup-menu").expect("the menu"));
-    assert!(card.width() >= 220. * 1.4, "min-width 220px: {card:?}");
+    assert!(
+        card.width() >= (276.0_f32 * 1.4).floor(),
+        "min-width 276px: {card:?}"
+    );
+    let inset = 1. + (6. * 1.4f32).round();
+    // Vertical stack: the two 4-up tile rows + the separator and list rows.
     let mut surface = cx
         .update_window(fx.handle, |_, w, _| {
             layout::collect(w, "context menu", &["popup-menu"], card, Axis::Y, |id| {
-                id.starts_with("menu-row").then_some(Role::Item)
+                if id.starts_with("menu-grid-row") {
+                    Some(Role::Item)
+                } else if let Some(ix) = id.strip_prefix("menu-row").and_then(|rest| {
+                    rest.trim_matches(|c: char| !c.is_ascii_digit())
+                        .parse::<usize>()
+                        .ok()
+                }) {
+                    (ix >= 8).then_some(Role::Item)
+                } else {
+                    None
+                }
             })
         })
         .unwrap();
-    assert!(surface.nodes.len() > 8, "{:?}", surface.nodes.len());
-    let inset = 1. + (6. * 1.4f32).round();
+    assert!(surface.nodes.len() >= 5, "{:?}", surface.nodes.len());
     surface.spans.push(Span {
         name: "menu rows".into(),
         x0: card.x0 + inset,
         x1: card.x1 - inset,
         rows: surface.nodes.iter().map(|n| n.rect).collect(),
     });
-    layout::assert_clean(&surface, "context menu at 140%");
+    layout::assert_clean(&surface, "context menu vertical stack at 140%");
+
+    // Horizontal layout within each 4-tile grid row.
+    for r in 0usize..2 {
+        let row_bounds = Rect::of(find(cx, &fx, ("menu-grid-row", r)).expect("grid row"));
+        let row_surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(
+                    w,
+                    "context menu grid row",
+                    &["popup-menu"],
+                    row_bounds,
+                    Axis::X,
+                    |id| {
+                        id.strip_prefix("menu-row")
+                            .and_then(|rest| {
+                                rest.trim_matches(|c: char| !c.is_ascii_digit())
+                                    .parse::<usize>()
+                                    .ok()
+                            })
+                            .filter(|&ix| ix >= r * 4 && ix < (r + 1) * 4)
+                            .map(|_| Role::Item)
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(row_surface.nodes.len(), 4, "4 tiles in row {r}");
+        layout::assert_clean(&row_surface, &format!("context menu grid row {r} at 140%"));
+    }
 }
 
 /// `context-menu-island-position.spec.ts` (#1734, #1785): with three tabs

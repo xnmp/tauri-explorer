@@ -379,6 +379,28 @@ pub async fn clipboard_snapshot() -> Result<FileClipboardSnapshot, AppError> {
     FileClipboard::process().snapshot().await
 }
 
+/// Whether the file clipboard can be read without the user noticing, so an
+/// app may look at it unasked. macOS may ask permission for a read that no
+/// paste asked for; some Wayland sessions move the focus.
+pub async fn clipboard_reads_silently() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        false
+    }
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        // The session does not change while the app runs.
+        static SILENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        tokio::task::spawn_blocking(|| *SILENT.get_or_init(platform::reads_silently))
+            .await
+            .unwrap_or(false)
+    }
+}
+
 pub async fn clipboard_compare_and_clear(revision: u64) -> Result<bool, AppError> {
     FileClipboard::process().compare_and_clear(revision).await
 }

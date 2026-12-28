@@ -36,6 +36,7 @@ use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
+use crate::domain::sort_prefs::SortKey;
 use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::mutations::{self, TransferOutcome};
@@ -59,16 +60,19 @@ use inline_panel::{Panel, ScmResize};
 use spring::Zone;
 
 mod bin;
+mod clipboard_card;
 mod columns;
 pub mod drag_ghost;
 mod edit_field;
 mod file_view;
+mod folder_tile;
 mod git;
 mod inline_panel;
 mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod photos;
 mod spring;
 mod thumbnail;
 mod tile_anchor;
@@ -77,6 +81,7 @@ mod virtual_folder;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
+pub(crate) use clipboard_card::CLIPBOARD_ROOM;
 pub(crate) use marquee::rect;
 
 pub const LIST_COLUMN: f32 = 260.0;
@@ -269,6 +274,8 @@ pub enum PaneEvent {
     TileNamesHidden,
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
+    /// The home screen has given way to a folder.
+    LeftHome,
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
@@ -435,6 +442,12 @@ pub struct PaneView {
     /// pixels, as of the last render.
     zoom: f32,
     gutter: f32,
+    /// Design px the lists scroll past their end, clear of the clipboard icon.
+    clipboard_room: f32,
+    /// The pointer is on the clipboard icon or its card, which shows then.
+    clipboard_open: bool,
+    /// Its tab's active pane (set each frame by the workspace).
+    pub(crate) active: bool,
     /// Active layout tokens captured at the start of `PaneView::render`.
     layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
     /// The workspace draws this pane's Miller columns in its left island
@@ -535,6 +548,9 @@ pub struct PaneView {
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
+    /// A new tab's home screen, shown until the pane opens a folder (#2488):
+    /// meanwhile it lists nothing, so no command can reach a hidden entry.
+    pub(super) home: Option<crate::ui::workspace::Home>,
     /// What the load with this ticket says once it lands; a later load
     /// never says it.
     on_landing: Option<(u64, OnLanding)>,
@@ -557,6 +573,7 @@ pub struct PaneView {
     marquee: marquee::PaneMarquee,
     /// The plugin file view's session with its backend (ADR 0035).
     files: file_view::PaneFileView,
+    photos: photos::PhotosView,
     /// The Details column menu, open at this window point.
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
@@ -788,6 +805,9 @@ impl PaneView {
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).scrollbar().gutter,
+            clipboard_room: 0.,
+            clipboard_open: false,
+            active: false,
             layout: None,
             miller_hoisted: false,
             scm_resize: inline_panel::PanelResize::new(cx),
@@ -822,6 +842,7 @@ impl PaneView {
             editor_first_drawn: Default::default(),
             pending_select: Vec::new(),
             descent: None,
+            home: None,
             on_landing: None,
             ring_row: None,
             load_task: None,
@@ -836,6 +857,7 @@ impl PaneView {
             press_claimed: Press::Free,
             marquee: marquee::PaneMarquee::default(),
             files: file_view::PaneFileView::default(),
+            photos: photos::PhotosView::default(),
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -896,12 +918,27 @@ impl PaneView {
         if self.loaded {
             return;
         }
+        self.begin(cx);
+        let request = self.state.reload();
+        self.start_load(request, cx);
+    }
+
+    /// Readies a deferred pane for its first folder.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.home = None;
         self.loaded = true;
         self.state.set_capability(self.wanted_capability(cx));
         self.state.row_metrics = AppState::get(cx).settings.row_metrics();
         self.state.tile_layout = self.wanted_tile_layout(cx);
-        let request = self.state.reload();
-        self.start_load(request, cx);
+    }
+
+    /// The home screen gives way to the folder at `path`, the pane's first.
+    fn leave_home(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.home.is_some() {
+            self.begin(cx);
+            self.state.start_at(path);
+            cx.emit(PaneEvent::LeftHome);
+        }
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -930,6 +967,7 @@ impl PaneView {
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
             || self.section_stop.is_focused(window)
+            || (self.home.as_ref()).is_some_and(|h| h.holds_focus(window, cx))
             || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
@@ -937,9 +975,10 @@ impl PaneView {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self.graph() {
-            Some(graph) => graph.read(cx).focus_target(cx).focus(window, cx),
-            None => self.focus.focus(window, cx),
+        match (self.graph(), &self.home) {
+            (Some(graph), _) => graph.read(cx).focus_target(cx).focus(window, cx),
+            (None, Some(home)) => home.focus(window, cx),
+            (None, None) => self.focus.focus(window, cx),
         }
     }
 
@@ -948,6 +987,9 @@ impl PaneView {
     /// A header click or a palette "Sort by …": the same field again flips
     /// the direction (A:050), and the folder remembers it (RM-21).
     pub fn sort_by(&mut self, field: SortField, cx: &mut Context<Self>) {
+        if self.state.shows_images() {
+            return self.sort_photos(SortKey::Field(field), cx);
+        }
         self.state.click_sort(field);
         self.remember_sort(cx);
     }
@@ -956,6 +998,16 @@ impl PaneView {
     pub fn sort_by_meta(&mut self, field: MetaField, cx: &mut Context<Self>) {
         self.state.click_meta_sort(field);
         self.remember_sort(cx);
+    }
+
+    /// "Sort Images by Date Taken": shows the photos so sorted, or, shown
+    /// so already, the other way round.
+    fn sort_by_taken(&mut self, cx: &mut Context<Self>) {
+        let shown = self.state.shows_images();
+        self.set_view(ViewMode::Images, cx);
+        if shown || self.state.photo_sort().key != SortKey::Taken {
+            self.sort_photos(SortKey::Taken, cx);
+        }
     }
 
     /// `saveSortPref`: the folder's sort outlives navigation and restarts.
@@ -993,6 +1045,9 @@ impl PaneView {
         // A band belongs to the folder it was drawn over.
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);
+        }
+        if let Some(pref) = AppState::get(cx).store.photo_sort_prefs.get(&request.path) {
+            self.state.restore_photo_sort(&request.path, pref);
         }
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
@@ -1330,7 +1385,10 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.reload_folder(cx);
+        // A home screen has no folder to read.
+        if self.home.is_none() {
+            self.reload_folder(cx);
+        }
     }
 
     /// [`Self::refresh`], with the read's ticket.
@@ -1414,6 +1472,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+        self.leave_home(path, cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).
@@ -1584,7 +1643,7 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
-            ViewImages if !self.state.has_images() => {
+            ViewImages | SortByTaken if !self.state.has_images() => {
                 let none = "There are no images in this folder.".into();
                 cx.emit(PaneEvent::Toast(ToastKind::Info, none));
             }
@@ -1607,6 +1666,7 @@ impl PaneView {
             SortBySize => self.sort_by(SortField::Size, cx),
             SortByType => self.sort_by(SortField::Type, cx),
             SortByLength => self.sort_by_meta(MetaField::Length, cx),
+            SortByTaken => self.sort_by_taken(cx),
             GoHome => {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
@@ -1755,6 +1815,7 @@ impl PaneView {
                 ViewMode::Details => self
                     .rows_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest),
+                _ if self.state.shows_images() => self.reveal_photo(),
                 ViewMode::Tiles | ViewMode::Images => self.reveal_tile(c),
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
@@ -1775,13 +1836,10 @@ impl PaneView {
         if paths.is_empty() {
             return;
         }
-        let label = if paths.len() == 1 {
-            wire::display(paths::basename(&paths[0]))
-        } else {
-            format!("{} items", paths.len())
-        };
         let op = if cut { ClipOp::Cut } else { ClipOp::Copy };
-        let publish = crate::ui::clipboard::publish(paths, op, cx);
+        let content = clipboard::Content { paths, op };
+        let label = content.label();
+        let publish = crate::ui::clipboard::publish(content.paths, op, cx);
         cx.spawn(async move |this, cx| {
             let result = publish.await;
             this.update(cx, |_, cx| {
@@ -1801,6 +1859,16 @@ impl PaneView {
             .ok();
         })
         .detach();
+    }
+
+    /// The files on the clipboard, while this pane's folder is one to paste
+    /// them into (#2470), the active pane or not: room that came with the
+    /// focus would move the list under the click that gave it.
+    pub(crate) fn clipboard_offer<'a>(&self, cx: &'a App) -> Option<&'a clipboard::Offer> {
+        (AppState::get(cx).clipboard_offer.as_ref()).filter(|offer| {
+            let listing = self.graph().is_none() && self.state.picking().is_none();
+            listing && self.home.is_none() && offer.shows_in(self.state.path())
+        })
     }
 
     /// Paste (`explorer-clipboard.svelte.ts`): the worker's snapshot picks
@@ -1858,8 +1926,18 @@ impl PaneView {
                         ..
                     }
                     | PasteSource::External { paths } => {
-                        if let Some(task) = transfer(paths, mutations::TransferMode::Copy, cx) {
-                            task.await;
+                        let mode = mutations::TransferMode::Copy;
+                        let outcome = match transfer(paths.clone(), mode, cx) {
+                            Some(task) => task.await,
+                            None => None,
+                        };
+                        if outcome.is_some_and(|o| o.created.len() == paths.len()) {
+                            cx.update(|_, cx| {
+                                crate::ui::clipboard::update_offer(cx, |offer| {
+                                    offer.pasted_into(&paths, &dest)
+                                })
+                            })
+                            .ok();
                         }
                     }
                     PasteSource::Internal {
@@ -1905,7 +1983,7 @@ impl PaneView {
                             clipboard::cut_complete(
                                 attempted,
                                 o.moved_sources.len(),
-                                o.errors.len(),
+                                o.failures.len() + usize::from(o.error.is_some()),
                                 o.cancelled,
                             )
                         });
@@ -2119,37 +2197,33 @@ impl PaneView {
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        outcome: TransferOutcome,
+        outcome: &TransferOutcome,
         dest: &Path,
         mode: mutations::TransferMode,
         cx: &mut Context<Self>,
     ) {
-        let TransferOutcome {
-            created,
-            moved_sources,
-            errors,
-            warnings,
-            ..
-        } = outcome;
         if dest == native(self.state.path()) {
-            self.pending_select = created.clone();
+            self.pending_select = outcome.created.clone();
             self.refresh(cx);
-        } else if !moved_sources.is_empty() {
+        } else if !outcome.moved_sources.is_empty() {
             self.refresh(cx);
         }
-        if !moved_sources.is_empty() {
+        if !outcome.moved_sources.is_empty() {
             // Moved folders leave the history (A:034).
             AppState::request_prune(cx);
         }
-        if let Some(e) = errors.first() {
-            cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
-        } else if let Some(message) =
-            crate::ui::mutations::transfer_message(created.len(), mode, dest)
-        {
+        // The jobs panel keeps what failed until it is dismissed.
+        if let (None, Some(message)) = (
+            outcome.first_error(),
+            crate::ui::mutations::transfer_message(outcome.created.len(), mode, dest),
+        ) {
             cx.emit(PaneEvent::Toast(ToastKind::Info, message));
         }
-        if !warnings.is_empty() {
-            cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
+        if !outcome.warnings.is_empty() {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                outcome.warnings.join("\n"),
+            ));
         }
     }
 
@@ -2207,7 +2281,8 @@ impl PaneView {
             let forward = work.await;
             // App-level, so it happens even if this pane or window closed.
             app.update(|cx| {
-                let result = forward.result.as_ref().map(|_| ()).map_err(Clone::clone);
+                let result = forward.result.as_ref().map(|_| ());
+                let result = result.map_err(|e| e.clone().into());
                 crate::ui::jobs::finish(job, result, false, cx);
                 crate::ui::mutations::publish(forward.affected.clone(), cx);
                 // Deleted folders leave the history (A:034).
@@ -2278,16 +2353,16 @@ impl PaneView {
 
     fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Inline rename edits a tile's visible name: with names hidden
-        // (#2226) there is none, so say why instead.
-        if self.state.drawn_view() == ViewMode::Tiles && !self.state.tile_layout.show_names {
+        // (#2226) there is none, so say why instead. The Images view hides
+        // its photos' names alone.
+        let pos = self.state.position_of(&path);
+        let named = self.state.tile_layout.show_names
+            || self.state.shows_images() && pos.is_some_and(|p| !self.state.is_photo(p));
+        if self.state.drawn_view() == ViewMode::Tiles && !named {
             cx.emit(PaneEvent::TileNamesHidden);
             return;
         }
-        let Some(row) = self
-            .state
-            .position_of(&path)
-            .and_then(|p| self.state.row(p))
-        else {
+        let Some(row) = pos.and_then(|p| self.state.row(p)) else {
             return;
         };
         // The editor edits display text; `wire::edited_name` maps the edit
@@ -2569,11 +2644,13 @@ impl PaneView {
     }
 
     /// Where the open editor's box is drawn: a Tiles rename over its
-    /// tile's name, any other rename in its row, a new entry's name in its
+    /// tile's name (the Images view's folders have theirs in a row), any other rename in its row, a new entry's name in its
     /// row.
     fn edit_placement(&self) -> Option<EditPlacement> {
         Some(match self.state.edit.as_ref()? {
-            InlineEdit::Rename { .. } if self.state.drawn_view() == ViewMode::Tiles => {
+            InlineEdit::Rename { .. }
+                if self.state.drawn_view() == ViewMode::Tiles && !self.state.shows_images() =>
+            {
                 EditPlacement::Tile
             }
             InlineEdit::Rename { .. } => EditPlacement::Row,
@@ -3420,7 +3497,7 @@ impl PaneView {
         };
         self.pending_select = vec![path.clone()];
         self.state.revealed_path = Some(path.clone());
-        let ticket = if self.state.path() == parent {
+        let ticket = if self.home.is_none() && self.state.path() == parent {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {
@@ -3795,6 +3872,9 @@ impl PaneView {
         if self.state.shows_file_view() {
             return self.file_view_nav(key, mods, cx);
         }
+        if self.state.shows_images() {
+            return self.photo_nav(key, mods, cx);
+        }
         let count = self.state.len();
         let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty()
         {
@@ -3905,6 +3985,11 @@ impl PaneView {
         )
     }
 
+    /// The list's height above the clipboard icon, in design pixels.
+    fn clear_height(&self) -> f32 {
+        self.design_viewport().1 - self.clipboard_room
+    }
+
     /// The Tiles grid's columns: from the pane's width, as the WebView's
     /// `autoFillColumns` (`domain::tile_grid`).
     fn tile_columns(&self) -> usize {
@@ -3913,9 +3998,18 @@ impl PaneView {
 
     /// The column flow's content height in design pixels: the scroller's
     /// `contentRect` (`use-list-columns`), less its 6px padding and the 8px
-    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)).
+    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)). The flow
+    /// has no end below to scroll past, so its columns stop above the
+    /// clipboard icon where there is height for both.
     fn flow_height(&self) -> f32 {
-        self.design_viewport().1 - 2.0 * crate::domain::list_flow::PADDING_Y - self.gutter
+        use crate::domain::list_flow::{is_short, PADDING_Y};
+        let whole = self.design_viewport().1 - 2.0 * PADDING_Y - self.gutter;
+        let clear = whole - self.clipboard_room;
+        if is_short(clear, self.state.row_metrics.list_slot) {
+            whole
+        } else {
+            clear
+        }
     }
 
     /// Rows per List column, from the flow's content height.
@@ -4446,7 +4540,9 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> drag_ghost::GhostPicture {
-        let (box_size, glyph, thumb) = if self.state.drawn_view() == ViewMode::Tiles {
+        let in_square = self.state.drawn_view() == ViewMode::Tiles
+            && (!self.state.shows_images() || self.state.is_photo(pos));
+        let (box_size, glyph, thumb) = if in_square {
             let layout = self.state.tile_layout;
             let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
                 .then_some(layout.tile);
@@ -4599,7 +4695,13 @@ impl PaneView {
             })
         };
         if let Some(target) = self.row_drop_target(pos, &path, is_dir) {
-            el = self.drop_into(el, target, cx);
+            // The Images view's tiles light their own shape.
+            let tint = if self.state.shows_images() {
+                0.
+            } else {
+                DROP_TINT
+            };
+            el = self.drop_into_tinted(el, target, tint, cx);
         }
         // During a marquee drag entries take no hover highlight (#1169).
         let marquee = self.marquee_active();
@@ -4633,7 +4735,10 @@ impl PaneView {
                 .unwrap_or_else(|| tk.c(|t| t.selection()))
         };
         let sel_ring = sel_style.and_then(|s| s.ring).map(hsla);
-        el = if selected {
+        // The Images view's tiles show both on the picture.
+        el = if self.state.shows_images() {
+            el
+        } else if selected {
             el.bg(sel_bg)
                 .border_1()
                 .border_color(sel_ring.unwrap_or_else(transparent_black))
@@ -4653,11 +4758,12 @@ impl PaneView {
                     }])
                 })
         };
-        if AppState::get(cx).clipboard.is_copied(&path) {
-            el = el.child(self.copied_mark(&path, row_radius, tk));
-        }
-        if ring {
-            el = el.child(self.focus_ring(&path, selected, tk));
+        // They cover their boxes, so they draw their marks themselves.
+        if !self.state.shows_images() {
+            let copied = (AppState::get(cx).clipboard)
+                .is_copied(&path)
+                .then(|| self.copied_mark(&path, row_radius, tk));
+            el = (el.children(copied)).children(self.focus_mark(pos, &path, selected, tk));
         }
         // Where this entry was painted, for marquee hit testing.
         let hits = self.marquee.hits.clone();
@@ -4670,6 +4776,17 @@ impl PaneView {
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
         el
+    }
+
+    /// The ring on the entry under the keyboard cursor.
+    fn focus_mark(
+        &self,
+        pos: usize,
+        path: &str,
+        selected: bool,
+        tk: &Tokens,
+    ) -> Option<AnyElement> {
+        (self.ring_row == Some(pos)).then(|| self.focus_ring(path, selected, tk))
     }
 
     /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
@@ -4727,7 +4844,9 @@ impl PaneView {
             .border_1()
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
-            .rounded(tk.radius(if self.state.drawn_view() == ViewMode::Tiles {
+            .rounded(tk.radius(if self.state.shows_images() {
+                0.0
+            } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
                 row_radius
@@ -5003,11 +5122,24 @@ impl PaneView {
         target: String,
         cx: &mut Context<Self>,
     ) -> E {
+        self.drop_into_tinted(el, target, DROP_TINT, cx)
+    }
+
+    /// [`Self::drop_into`], lit by `percent` of the accent.
+    fn drop_into_tinted<
+        E: InteractiveElement + StatefulInteractiveElement + Styled + ParentElement,
+    >(
+        &self,
+        el: E,
+        target: String,
+        percent: f32,
+        cx: &mut Context<Self>,
+    ) -> E {
         // While a drag runs, a point on a drop target is in the folder it
         // drops into (lesson 1242: identity, not geometry).
         let el = self.spring_zone(el, target.clone(), Zone::Target, cx);
-        let tint = |s: StyleRefinement, cx: &App| {
-            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        let tint = move |s: StyleRefinement, cx: &App| {
+            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(percent)))
         };
         // A folder dragged over its own row cannot drop into itself.
         let native = crate::domain::wire::native(&target);
@@ -5673,7 +5805,8 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                count as f32 * self.state.row_metrics.details_row * tk.scale,
+                (count as f32 * self.state.row_metrics.details_row + self.clipboard_room)
+                    * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.scrollbar().gutter * tk.scale,
@@ -5786,7 +5919,8 @@ impl PaneView {
                                     ),
                                 )
                                 .track_scroll(&self.rows_scroll)
-                                .size_full(),
+                                .size_full()
+                                .pb(tk.px(self.clipboard_room)),
                             ),
                     ),
             )
@@ -5855,10 +5989,11 @@ impl PaneView {
             Some(p) => p,
             None if self.holds_for_file_view() => div().size_full().into_any_element(),
             None if self.state.shows_file_view() => self.render_file_view(&tk, cx),
+            None if self.state.shows_images() => self.render_photos(&tk, cx),
             None => match self.state.drawn_view() {
                 ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
-                ViewMode::Tiles | ViewMode::Images => self.render_tiles(&tk, cx),
+                ViewMode::Tiles | ViewMode::Images => self.render_tiles(&tk, window, cx),
             },
         }
     }
@@ -6384,6 +6519,9 @@ pub fn link_badge(texts: &RowTexts, tk: &Tokens) -> impl IntoElement {
         )
 }
 
+/// How much of the accent lights what takes a drop, in percent.
+const DROP_TINT: f32 = 18.0;
+
 pub struct RowTexts {
     pub path: String,
     pub name: String,
@@ -6602,6 +6740,7 @@ impl Render for PaneView {
             );
             self.state.set_manual_hidden(&hidden, show);
         }
+        self.sync_photos(cx);
         self.restore_graph_focus(window, cx);
         self.miller_focus_frame(window, cx);
         self.drop_orphaned_editor(window, cx);
@@ -6620,6 +6759,11 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.scrollbar().gutter;
+        self.clipboard_room = match self.clipboard_offer(cx) {
+            Some(_) => CLIPBOARD_ROOM,
+            None => 0.,
+        };
+        self.clipboard_open &= self.shows_clipboard_icon(cx);
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
@@ -6647,7 +6791,7 @@ impl Render for PaneView {
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
         self.begin_spring_frame(cx);
-        if self.state.drawn_view() != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles || self.state.shows_images() {
             self.tile_anchor = tile_anchor::TileAnchor::default();
         }
         self.sync_drive(cx);
@@ -6948,6 +7092,7 @@ impl Render for PaneView {
             )
             .child(body)
             .child(band)
+            .children(self.clipboard_icon(&tk, cx))
             // Painted last, so its Tab stop follows the separators. A list
             // with no rows has no row stop (KIT-C1-R3): Tab passes it.
             .child(

@@ -7,6 +7,8 @@
 
 use crate::domain::file_types::{self, extension, IconCategory};
 use crate::domain::format::format_size;
+use crate::domain::marquee::Rect;
+use crate::domain::pane_tree::Side;
 
 // ── Classification ────────────────────────────────────────────────────────
 
@@ -96,6 +98,19 @@ pub enum DockPosition {
 }
 
 impl DockPosition {
+    /// The sides of the panes it can stand on.
+    pub const SIDES: [Side; 3] = [Side::Right, Side::Down, Side::Up];
+
+    /// The dock on `side` of the panes; there is none on the left.
+    pub fn on(side: Side) -> Option<DockPosition> {
+        match side {
+            Side::Left => None,
+            Side::Right => Some(DockPosition::Right),
+            Side::Up => Some(DockPosition::Top),
+            Side::Down => Some(DockPosition::Bottom),
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         self != DockPosition::Right
     }
@@ -108,6 +123,16 @@ pub enum DockMode {
     Bottom,
     Top,
     Auto,
+}
+
+impl From<DockPosition> for DockMode {
+    fn from(position: DockPosition) -> DockMode {
+        match position {
+            DockPosition::Right => DockMode::Right,
+            DockPosition::Bottom => DockMode::Bottom,
+            DockPosition::Top => DockMode::Top,
+        }
+    }
 }
 
 impl DockMode {
@@ -167,6 +192,32 @@ pub fn auto_dock(width: f32, height: f32) -> DockPosition {
     }
 }
 
+/// The file area a top or bottom dock always leaves (#699), and the least
+/// height it takes itself, in design px.
+pub const DOCK_FILE_FLOOR: f32 = 120.0;
+pub const DOCK_LEAST: f32 = 4.0;
+
+/// The box a dock at `position` takes of `area`, `gap` from the panes it
+/// shares it with. `size`, its width or height, is what it asks for.
+pub fn dock_box(area: &Rect, position: DockPosition, size: f32, gap: f32, scale: f32) -> Rect {
+    let left = area.height() - gap - DOCK_FILE_FLOOR * scale;
+    let height = size.min(left.max(DOCK_LEAST * scale));
+    match position {
+        DockPosition::Right => Rect {
+            left: area.right - size,
+            ..*area
+        },
+        DockPosition::Bottom => Rect {
+            top: area.bottom - height,
+            ..*area
+        },
+        DockPosition::Top => Rect {
+            bottom: area.top + height,
+            ..*area
+        },
+    }
+}
+
 pub const DEFAULT_DOCK_WIDTH: f32 = 280.0;
 pub const DEFAULT_DOCK_HEIGHT: f32 = 240.0;
 const WIDTH_RANGE: (f32, f32) = (160.0, 600.0);
@@ -197,6 +248,72 @@ pub fn fit_image(image: (f32, f32), area: (f32, f32)) -> (f32, f32) {
     }
     let scale = (aw / iw).min(ah / ih).min(1.0);
     (iw * scale, ih * scale)
+}
+
+// ── The large card (#2435, #2479) ───────────────────────────────────────────
+
+/// The least a large preview card is: room for its close button and zoom
+/// readout, and no jumping about between small files.
+pub const CARD_MIN: (f32, f32) = (480.0, 320.0);
+/// Beside a picture on each side: the close button's column.
+pub const CARD_PICTURE_MARGIN: f32 = 52.0;
+/// The most characters a Markdown page is wide.
+pub const CARD_PAGE_COLUMNS: usize = 96;
+
+/// The large card's size for what it shows (`None`: something that takes
+/// whatever room there is), never past `room`.
+pub fn card_size(content: Option<(f32, f32)>, room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = content.unwrap_or(room);
+    (w.max(CARD_MIN.0).min(room.0), h.max(CARD_MIN.1).min(room.1))
+}
+
+/// A picture of `natural` size fitted in `room`, zoomed, with its margins.
+pub fn card_picture(natural: (f32, f32), zoom: f32, room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = fit_image(natural, room);
+    let margins = 2.0 * CARD_PICTURE_MARGIN;
+    (w * zoom + margins, h * zoom + margins)
+}
+
+/// The columns a monospace `line` takes: a tab up to eight, wide scripts
+/// and emoji two each.
+fn columns(line: &str) -> usize {
+    line.chars()
+        .map(|c| match c {
+            '\t' => 8,
+            '\u{1100}'.. => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// The columns and rows of `text` wrapped at `max` columns.
+pub fn text_extent(text: &str, max: usize) -> (usize, usize) {
+    let max = max.max(1);
+    text.split('\n')
+        .map(columns)
+        .fold((0, 0), |(wide, rows), n| {
+            (wide.max(n.min(max)), rows + n.div_ceil(max).max(1))
+        })
+}
+
+/// About how many lines of body text a Markdown page `max` columns wide is
+/// tall, rather over than under. `None` with a picture in it, whose size
+/// only its layout knows.
+pub fn markdown_lines(source: &str, max: usize) -> Option<f32> {
+    if source.contains("![") || source.contains("<img") {
+        return None;
+    }
+    let max = max.max(1);
+    let lines = source.lines().map(|line| {
+        let rows = columns(line).div_ceil(max).max(1) as f32;
+        match line.trim_start().chars().next() {
+            None => 0.6,
+            Some('#') => rows * 1.5 + 1.0,
+            Some('|') => rows + 0.9,
+            Some(_) => rows + 0.2,
+        }
+    });
+    Some(lines.sum())
 }
 
 // ── Image renditions (#1054, `domain/preview-rendition.ts`) ─────────────────
@@ -963,6 +1080,37 @@ mod tests {
     }
 
     #[test]
+    fn a_dock_takes_its_edge_and_yields_height_to_the_files() {
+        let area = Rect::new(100.0, 50.0, 1100.0, 650.0);
+        let at = |position, size| dock_box(&area, position, size, 8.0, 1.0);
+        let (right, bottom, top) = (DockPosition::Right, DockPosition::Bottom, DockPosition::Top);
+        assert_eq!(at(right, 240.0), Rect::new(860.0, 50.0, 1100.0, 650.0));
+        assert_eq!(at(bottom, 240.0), Rect::new(100.0, 410.0, 1100.0, 650.0));
+        assert_eq!(at(top, 240.0), Rect::new(100.0, 50.0, 1100.0, 290.0));
+        assert_eq!(at(bottom, 600.0).height(), 472.0, "the files keep 120");
+        assert_eq!(at(right, 600.0).height(), 600.0);
+        let zoomed = dock_box(&area, bottom, 600.0, 8.0, 1.5);
+        assert_eq!(zoomed.height(), 412.0, "by the zoom");
+        let short = Rect::new(0.0, 0.0, 400.0, 60.0);
+        assert_eq!(
+            dock_box(&short, top, 240.0, 8.0, 1.0).height(),
+            4.0,
+            "never nothing"
+        );
+    }
+
+    #[test]
+    fn each_dock_edge_is_a_side_of_the_panes() {
+        let docks = DockPosition::SIDES.map(DockPosition::on);
+        let all = [DockPosition::Right, DockPosition::Bottom, DockPosition::Top];
+        assert_eq!(docks, all.map(Some));
+        assert_eq!(DockPosition::on(Side::Left), None);
+        for position in all {
+            assert_eq!(DockMode::from(position).resolve(900.0, 900.0), position);
+        }
+    }
+
+    #[test]
     fn dock_modes_parse_cycle_and_resolve() {
         assert_eq!(DockMode::parse("garbage"), DockMode::Right);
         assert_eq!(DockMode::parse(""), DockMode::Right);
@@ -1306,6 +1454,46 @@ mod tests {
             Some(FullscreenKey::Scroll(KEY_SCROLL_STEP))
         );
         assert_eq!(fullscreen_key("a", PreviewKind::Text), None);
+    }
+
+    #[test]
+    fn the_large_card_is_as_large_as_its_content_and_no_larger_than_the_room() {
+        let room = (1000.0, 700.0);
+        assert_eq!(card_size(None, room), room);
+        assert_eq!(card_size(Some((600.0, 400.0)), room), (600.0, 400.0));
+        assert_eq!(card_size(Some((10.0, 0.0)), room), CARD_MIN);
+        assert_eq!(card_size(Some((5000.0, 400.0)), room), (1000.0, 400.0));
+        assert_eq!(
+            card_size(None, (300.0, 200.0)),
+            (300.0, 200.0),
+            "a tiny window"
+        );
+        // Pictures: their own size, a tall one no wider than it is drawn.
+        let picture = |natural, zoom| card_size(Some(card_picture(natural, zoom, room)), room);
+        assert_eq!(picture((600.0, 400.0), 1.0), (704.0, 504.0));
+        assert_eq!(picture((600.0, 400.0), 1.25), (854.0, 604.0));
+        assert_eq!(picture((3000.0, 7000.0), 1.0), (480.0, 700.0));
+        assert_eq!(picture((4000.0, 2800.0), 1.0), room);
+        assert_eq!(picture((0.0, 0.0), 1.0), CARD_MIN);
+    }
+
+    #[test]
+    fn text_extents_count_wrapped_rows_and_wide_characters() {
+        assert_eq!(text_extent("", 80), (0, 1));
+        assert_eq!(text_extent("ab\nabcd\n", 80), (4, 3));
+        assert_eq!(text_extent("abcdefghij", 4), (4, 3));
+        assert_eq!(text_extent("日本\n\tx", 80), (9, 2));
+        assert_eq!(text_extent("ab", 0), (1, 2), "no room at all");
+    }
+
+    #[test]
+    fn a_markdown_page_is_measured_unless_it_holds_a_picture() {
+        let short = markdown_lines("# Title\n\nBody", 96).unwrap();
+        assert!((3.0..6.0).contains(&short), "{short}");
+        let long = markdown_lines(&"word ".repeat(400), 96).unwrap();
+        assert!(long > 20.0, "it wraps: {long}");
+        assert_eq!(markdown_lines("text\n![a](b.png)", 96), None);
+        assert_eq!(markdown_lines("<img src=x>", 96), None);
     }
 
     #[test]

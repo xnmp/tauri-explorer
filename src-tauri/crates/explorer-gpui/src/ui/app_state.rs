@@ -111,6 +111,7 @@ pub fn app_updates() -> (UpdateChecker, UpdateInstaller) {
 
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
+use crate::domain::window_session::{ClosedTab, ClosedTabStack, SavedTab};
 use crate::model::git_graph_ops::UndoLedger;
 use crate::model::settings_file::{self, SettingsFile, SharedSettingsFile};
 use crate::model::shared_config::{self, KeyedDocument};
@@ -152,6 +153,8 @@ pub struct AppState {
     pub home: String,
     /// The file clipboard as last observed (`ui::clipboard` keeps it).
     pub clipboard: crate::domain::clipboard::Mirror,
+    /// What the clipboard card offers (`ui::clipboard` keeps it).
+    pub clipboard_offer: Option<crate::domain::clipboard::Offer>,
     /// Clipboard-image pastes still running, per window (#722).
     pub image_pastes: crate::domain::clipboard::ImagePastes,
     /// The OS file clipboard. [`AppState::new`] gives an in-process one,
@@ -173,7 +176,7 @@ pub struct AppState {
     pub open_history: crate::model::open_history::OpenHistory,
     pub open_history_file: crate::model::open_history::Persistence,
     /// Held by the running paste/move; the next one waits for it.
-    pub transfers: Rc<futures::lock::Mutex<()>>,
+    pub transfers: Arc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
@@ -733,6 +736,7 @@ impl AppState {
             quitting: false,
             home,
             clipboard: Default::default(),
+            clipboard_offer: None,
             image_pastes: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
@@ -744,7 +748,7 @@ impl AppState {
             open_with: crate::model::open_with::Apps::system(),
             open_history: Default::default(),
             open_history_file: crate::model::open_history::Persistence::memory().0,
-            transfers: Rc::new(futures::lock::Mutex::new(())),
+            transfers: Arc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
             git_graph_leases: Default::default(),
@@ -1265,13 +1269,16 @@ impl AppState {
 
     /// Pops the most recently closed tab or closed window from the app-wide
     /// stack and persists `store.closed_tabs`.
-    pub fn pop_closed_tab(
+    pub fn pop_closed_tab(cx: &mut App) -> Option<ClosedTab> {
+        Self::take_closed(cx, ClosedTabStack::pop)
+    }
+
+    /// Takes one out of the app-wide stack and persists what is left.
+    pub fn take_closed(
         cx: &mut App,
-    ) -> Option<(
-        crate::domain::window_session::ClosedTabRecord,
-        Vec<crate::domain::folder_peek::ExpandedPaths>,
-    )> {
-        let popped = cx.global_mut::<AppState>().closed_tabs.pop()?;
+        take: impl FnOnce(&mut ClosedTabStack) -> Option<ClosedTab>,
+    ) -> Option<ClosedTab> {
+        let popped = take(&mut cx.global_mut::<AppState>().closed_tabs)?;
         let records = AppState::get(cx).closed_tabs.records().to_vec();
         AppState::update_store(cx, |s| s.closed_tabs = records);
         Some(popped)
@@ -1517,6 +1524,7 @@ impl AppState {
         if let Some(win) = closed
             .session
             .filter(|_| closed.life != WindowLife::ClosingRecorded)
+            .filter(|win| !win.tabs.iter().all(SavedTab::is_home))
         {
             if let Some(active_tab) = win
                 .tabs

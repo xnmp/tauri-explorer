@@ -100,10 +100,10 @@ and the inverse could move data into an unrelated directory.
 
 The inverse now derives its original parent from `source_path`, matching the
 existing refresh contract. `original_dir` remains serialized legacy metadata;
-it no longer determines the filesystem request. The existing landed-basename
-semantics are preserved. The browser fixture follows the native path rule.
+it no longer determines the filesystem request. Since
+#2485 both recorded paths are used whole, names included. The browser fixture follows the native path rule.
 
-`move_history_uses_recorded_source_parent_despite_inconsistent_legacy_metadata`
+`move_history_uses_the_recorded_source_path_despite_inconsistent_legacy_metadata`
 in `src-tauri/test_support/file_history_uncertainty.rs` exercises renderer
 admission and real native Undo/Redo with exact bytes. It fails before the fix,
 then passes while leaving the unrelated directory's sentinel untouched.

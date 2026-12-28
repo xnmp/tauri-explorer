@@ -17,7 +17,7 @@ use crate::file_history::{action, execution, plan, MutationOutcome};
 use crate::file_mutation;
 use crate::files::batch::{BatchPlan, FileBatchOutcome};
 use crate::files::copy_session::{
-    self, Control, Event, ItemOutcome, Outcome as SessionOutcome, Request,
+    self, Control, Event, ItemOutcome, MergedItem, Outcome as SessionOutcome, Request,
 };
 use crate::files::entry_plan::EntryPlan;
 use crate::files::mutation::{FileMutationReceipt, PublishedEntry};
@@ -68,15 +68,34 @@ pub enum TransferMode {
     Move,
 }
 
+/// An item a copy or move did not finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferFailure {
+    pub source: String,
+    /// The folder it was to go into.
+    pub destination: String,
+    pub error: String,
+    /// It changed nothing, so it can run again. An uncertain effect must be
+    /// looked at first.
+    pub retryable: bool,
+}
+
 /// What a finished copy or move reports back to the pane.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TransferOutcome {
-    /// Entries created in the destination (wire paths).
+    /// Top-level entries created or merged into in the destination (wire
+    /// paths).
     pub created: Vec<String>,
     /// Requested sources that are no longer at their old path (moves).
     pub moved_sources: Vec<String>,
-    /// Items that failed, or whose effect is uncertain, and session errors.
-    pub errors: Vec<String>,
+    /// Every entry a move relocated, from and to.
+    pub moved: Vec<(String, String)>,
+    /// Entries that arrived, a merged folder's counted one by one.
+    pub done: usize,
+    pub skipped: usize,
+    pub failures: Vec<TransferFailure>,
+    /// Why the session as a whole did not run or finish.
+    pub error: Option<String>,
     /// Completed work's diagnostics.
     pub warnings: Vec<String>,
     pub cancelled: bool,
@@ -84,11 +103,47 @@ pub struct TransferOutcome {
     pub affected: Vec<String>,
 }
 
+impl TransferOutcome {
+    pub fn first_error(&self) -> Option<&str> {
+        let failed = self.failures.first().map(|failure| failure.error.as_str());
+        self.error.as_deref().or(failed)
+    }
+
+    /// One item that is not a merged folder itself.
+    fn item(&mut self, source: &str, destination: &str, outcome: ItemOutcome, mode: TransferMode) {
+        let mut failed = |error, retryable| {
+            self.failures.push(TransferFailure {
+                source: source.to_owned(),
+                destination: destination.to_owned(),
+                error,
+                retryable,
+            })
+        };
+        match outcome {
+            ItemOutcome::Succeeded { receipt } if receipt.unchanged => {}
+            ItemOutcome::Succeeded { receipt } => {
+                self.done += 1;
+                self.warnings.extend(receipt.warning);
+                if mode == TransferMode::Move {
+                    self.moved.push((source.to_owned(), receipt.path));
+                }
+            }
+            ItemOutcome::Failed { error } => failed(error, true),
+            ItemOutcome::Uncertain { error } => failed(error, false),
+            // Left over when an uncertain item stopped the session.
+            ItemOutcome::Unstarted if !self.cancelled => failed("Not started".into(), true),
+            ItemOutcome::Skipped => self.skipped += 1,
+            ItemOutcome::Unstarted | ItemOutcome::Emptied { .. } | ItemOutcome::Merged { .. } => {}
+        }
+    }
+}
+
 /// Reads a settled session: items are positional, so `sources[i]` is the
 /// requested spelling of item `i`.
 pub fn transfer_outcome(
     forward: Forward<SessionOutcome>,
     sources: &[String],
+    destination: &str,
     mode: TransferMode,
 ) -> TransferOutcome {
     let mut out = TransferOutcome {
@@ -96,28 +151,42 @@ pub fn transfer_outcome(
         warnings: forward.warning.into_iter().collect(),
         ..Default::default()
     };
-    match forward.result {
-        Err(error) => out.errors.push(error),
-        Ok(session) => {
-            out.cancelled = session.cancelled;
-            out.warnings.extend(session.warnings);
-            for (index, item) in session.items.into_iter().enumerate() {
-                match item {
-                    ItemOutcome::Succeeded { receipt } => {
-                        if receipt.unchanged {
-                            continue;
-                        }
-                        out.created.push(receipt.path.clone());
-                        if mode == TransferMode::Move {
-                            out.moved_sources.extend(sources.get(index).cloned());
-                        }
-                        out.warnings.extend(receipt.warning);
-                    }
-                    ItemOutcome::Failed { error } | ItemOutcome::Uncertain { error } => {
-                        out.errors.push(error)
-                    }
-                    ItemOutcome::Skipped | ItemOutcome::Unstarted => {}
+    let session = match forward.result {
+        Err(error) => {
+            out.error = Some(error);
+            return out;
+        }
+        Ok(session) => session,
+    };
+    out.cancelled = session.cancelled;
+    out.warnings.extend(session.warnings);
+    for (source, item) in sources.iter().zip(session.items) {
+        match item {
+            ItemOutcome::Merged { items, gone } => {
+                let before = out.done;
+                for MergedItem {
+                    source,
+                    destination,
+                    outcome,
+                } in items
+                {
+                    out.item(&source, &destination, outcome, mode);
                 }
+                if let (true, Some(name)) = (out.done > before, crate::wire_path::file_name(source))
+                {
+                    out.created.push(crate::wire_path::join(destination, name));
+                }
+                out.moved_sources.extend(gone.then(|| source.clone()));
+            }
+            item => {
+                if let ItemOutcome::Succeeded { receipt } = &item {
+                    if !receipt.unchanged {
+                        out.created.push(receipt.path.clone());
+                        let moved = mode == TransferMode::Move;
+                        out.moved_sources.extend(moved.then(|| source.clone()));
+                    }
+                }
+                out.item(source, destination, item, mode);
             }
         }
     }
@@ -246,8 +315,8 @@ impl execution::Operations for NativeOperations {
         }
     }
 
-    async fn move_entry(&self, path: String, destination: String) -> execution::MoveResult {
-        let plan = match move_plan::MovePlan::new(path, destination, false) {
+    async fn move_entry(&self, path: String, target: String) -> execution::MoveResult {
+        let plan = match move_plan::MovePlan::exact(path, target) {
             Ok(plan) => plan,
             Err(error) => {
                 return execution::MoveResult {
@@ -729,7 +798,7 @@ impl MutationService {
                     #[cfg(not(target_os = "linux"))]
                     let _ = runtime;
                     let result = copy_session::run(request, control, work, emit).await;
-                    file_mutation::copy_session_outcome(result, destination)
+                    file_mutation::copy_session_outcome(result, &sources, destination)
                 }
                 TransferMode::Move => {
                     let work = move_session::MoveWork { job_id, runtime };

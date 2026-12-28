@@ -61,6 +61,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     cx.executor().allow_parking();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
@@ -862,6 +863,7 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
         cx.executor().allow_parking();
         let opened = cx.update(|cx| {
             let mut state = AppState::new(None);
+            state.settings.new_tab_home = false;
             state.blocking = BlockingPool::Executor;
             state.home = s(&root);
             state.watcher = Rc::new(watcher.clone());
@@ -952,6 +954,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
         cx.executor().allow_parking();
         let opened = cx.update(|cx| {
             let mut state = AppState::new(None);
+            state.settings.new_tab_home = false;
             state.blocking = BlockingPool::Executor;
             state.home = s(&root);
             state.watcher = Rc::new(watcher.clone());
@@ -970,6 +973,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                                 git_graph: None,
                                 file_view: None,
                                 address_bar: None,
+                                home: false,
                             })),
                             second: Box::new(SavedNode::Leaf(SavedLeaf {
                                 path: s(&downloads),
@@ -977,6 +981,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                                 git_graph: None,
                                 file_view: None,
                                 address_bar: None,
+                                home: false,
                             })),
                         },
                         active_leaf: 1,
@@ -1055,6 +1060,7 @@ fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut Tes
     // Session 1: open main window with 2 tabs (root, alpha), plus child window at beta.
     let (win1, ws1) = cx.update(|cx| {
         let mut state = AppState::new(Some(store_path.clone()));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1102,6 +1108,7 @@ fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut Tes
 
     let restored = cx.update(|cx| {
         let mut state = AppState::new(Some(quit_store.clone()));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1148,6 +1155,7 @@ fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut Tes
     // CLI path overrides only the primary window's active pane on restore.
     let cli_restored = cx.update(|cx| {
         let mut state = AppState::new(Some(cli_store.clone()));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1177,6 +1185,7 @@ fn launch(
     cx.executor().allow_parking();
     let opened = cx.update(|cx| {
         let mut state = AppState::new(Some(store.to_path_buf()));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(home);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -2180,6 +2189,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
     cx.executor().allow_parking();
     let opened = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = repo.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -2193,6 +2203,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
                     git_graph: Some(repo.clone()),
                     file_view: None,
                     address_bar: None,
+                    home: false,
                 }),
                 active_leaf: 0,
                 name: None,
@@ -2735,6 +2746,7 @@ fn tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection
             cx.executor().allow_parking();
             let (handle, ws) = cx.update(|cx| {
                 let mut state = AppState::new(None);
+                state.settings.new_tab_home = false;
                 state.blocking = BlockingPool::Executor;
                 state.home = s(&root);
                 state.watcher = Rc::new(ManualWatcher::default());
@@ -3078,6 +3090,7 @@ fn launch_at(
     cx.executor().allow_parking();
     let opened = cx.update(|cx| {
         let mut state = AppState::new(Some(store.to_path_buf()));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(home);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -3550,9 +3563,8 @@ fn a_zip_made_in_one_window_appears_in_another_on_the_same_folder(cx: &mut TestA
     cx.update_window(fx.handle, |_, w, cx| w.right_click(id.clone(), cx))
         .unwrap();
     settle(cx, fx.handle);
-    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
-    // ─, Compress to ZIP.
-    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(11, cx))
+    // 4×2 tile grid(0..8), ─(8), Compress to ZIP(9).
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(9, cx))
         .unwrap();
     for _ in 0..1000 {
         settle(cx, fx.handle);
@@ -4166,6 +4178,7 @@ fn a_window_reopens_where_it_was_closed(cx: &mut TestAppContext) {
     };
     cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(ManualWatcher::default());
@@ -4335,6 +4348,7 @@ fn the_address_bar_toggles_in_one_pane_only(cx: &mut TestAppContext) {
         let (handle, _) = cx
             .update(|cx| {
                 let mut state = AppState::new(Some(store.clone()));
+                state.settings.new_tab_home = false;
                 state.blocking = BlockingPool::Executor;
                 state.home = s(&root);
                 state.watcher = Rc::new(ManualWatcher::default());

@@ -56,6 +56,7 @@ fn fixture(
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -661,7 +662,7 @@ fn dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio(cx: &mut TestA
 /// down the same way.
 #[gpui_kit::test]
 fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200., |_| {});
+    let fx = fixture(cx, 1200., |s| s.dim_unfocused_panes = true);
     run(cx, &fx, CommandId::SplitRight);
     cx.update(|cx| cx.set_reduce_motion(false));
     let fills = |cx: &mut TestAppContext, ms: u64| {
@@ -686,6 +687,30 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
         "pane 2 fading down: {falling}"
     );
     assert_eq!(end, [active, inactive], "settled");
+}
+
+/// #2480: the panes of a split are drawn alike until "Dim Unfocused Panes"
+/// is on; its palette command switches it either way at once.
+#[gpui_kit::test]
+fn unfocused_panes_dim_only_when_the_setting_asks(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    let ratio = |cx: &mut TestAppContext| {
+        let [unfocused, focused] = pane_fills(cx, &fx, 200).map(|f| f.expect("both panes drawn"));
+        unfocused / focused
+    };
+    assert_eq!(ratio(cx), 1.0, "off by default");
+    cx.update_window(fx.handle, |_, w, cx| w.hover("pane-frame-1", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(ratio(cx), 1.0, "nor does the pointer change it");
+    cx.update_window(fx.handle, |_, w, cx| w.hover("pane-frame-2", cx))
+        .unwrap();
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ToggleDimUnfocusedPanes);
+    assert!((ratio(cx) - 0.7).abs() < 0.01, "on");
+    run(cx, &fx, CommandId::ToggleDimUnfocusedPanes);
+    assert_eq!(ratio(cx), 1.0, "off again");
 }
 
 /// The painted alpha of each pane frame's own fill (panes 1 and 2), `ms`
@@ -720,7 +745,7 @@ fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [Option<f32>; 2
 /// snapping to inactive on its first frame.
 #[gpui_kit::test]
 fn splitting_dims_the_source_pane_over_the_fast_transition(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200., |_| {});
+    let fx = fixture(cx, 1200., |s| s.dim_unfocused_panes = true);
     cx.update(|cx| cx.set_reduce_motion(false));
     cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
     let [source, _] = pane_fills(cx, &fx, 0);
@@ -3067,7 +3092,7 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
 /// computed value; it never dips back to the resting 0.7 first.
 #[gpui_kit::test]
 fn clicking_a_hovered_inactive_pane_does_not_dip(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200., |_| {});
+    let fx = fixture(cx, 1200., |s| s.dim_unfocused_panes = true);
     run(cx, &fx, CommandId::SplitRight);
     cx.update(|cx| cx.set_reduce_motion(false));
     let fills = |cx: &mut TestAppContext, ms: u64| {

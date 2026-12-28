@@ -6,11 +6,8 @@
 //! photo's shape, or whose EXIF block records another size, is not used; an
 //! edit that keeps both and the old preview shows the picture from before it.
 
+use crate::exif::{exif_block, jpeg_size, Tiff, DETAILS};
 use image::RgbImage;
-
-/// How much of the file to look in. An EXIF block is under 64 KiB and comes
-/// first; the photo's size follows the blocks after it.
-pub const HEAD: u64 = 128 * 1024;
 
 /// The largest preview to decode, either side.
 const MAX_SIDE: u32 = 1024;
@@ -28,20 +25,10 @@ pub struct Preview<'a> {
 /// The preview in the JPEG that starts with `head`, if it is the photo's and
 /// its longer side covers `target` pixels.
 pub fn find(head: &[u8], target: u32) -> Option<Preview<'_>> {
-    let mut exif = None;
-    let mut photo = None;
-    for (marker, body) in segments(head) {
-        if is_frame(marker) {
-            photo = frame_size(body);
-            break;
-        }
-        if marker == 0xE1 && exif.is_none() {
-            exif = body.strip_prefix(b"Exif\0\0");
-        }
-    }
-    let (photo, tiff) = (photo?, Tiff::new(exif?)?);
-    let first = tiff.directory(tiff.u32(4)?)?;
-    if let Some(details) = first.value(0x8769).and_then(|at| tiff.directory(at)) {
+    let photo = jpeg_size(head)?;
+    let tiff = Tiff::new(exif_block(head)?)?;
+    let first = tiff.first()?;
+    if let Some(details) = first.directory(DETAILS) {
         let recorded = (details.value(0xA002), details.value(0xA003));
         if let (Some(w @ 1..), Some(h @ 1..)) = recorded {
             if (w, h) != photo {
@@ -53,9 +40,7 @@ pub fn find(head: &[u8], target: u32) -> Option<Preview<'_>> {
     let start = second.value(0x0201)? as usize;
     let len = second.value(0x0202)? as usize;
     let jpeg = tiff.bytes.get(start..start.checked_add(len)?)?;
-    let (width, height) = segments(jpeg)
-        .find(|(marker, _)| is_frame(*marker))
-        .and_then(|(_, body)| frame_size(body))?;
+    let (width, height) = jpeg_size(jpeg)?;
     let longer = width.max(height);
     (longer >= target && longer <= MAX_SIDE).then_some(Preview {
         jpeg,
@@ -92,112 +77,6 @@ impl Preview<'_> {
         let checked = solid_x.max(solid_y) > 0 && black;
         (checked && inner_w.max(inner_h) >= self.target)
             .then(|| image::imageops::crop_imm(&preview, left, top, inner_w, inner_h).to_image())
-    }
-}
-
-/// A JPEG's marker segments, up to its compressed data or the bytes' end.
-fn segments(jpeg: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
-    let mut rest = jpeg.strip_prefix(&[0xFF, 0xD8]).unwrap_or_default();
-    std::iter::from_fn(move || {
-        while let [0xFF, 0xFF, ..] = rest {
-            rest = &rest[1..];
-        }
-        let [0xFF, marker @ 0xC0..=0xFE, hi, lo, ..] = *rest else {
-            return None;
-        };
-        let len = usize::from(u16::from_be_bytes([hi, lo]));
-        let body = rest.get(4..2 + len)?;
-        rest = &rest[2 + len..];
-        (marker != 0xDA).then_some((marker, body))
-    })
-}
-
-/// Whether `marker` starts a frame, whose header has the picture's size.
-fn is_frame(marker: u8) -> bool {
-    matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC)
-}
-
-fn frame_size(body: &[u8]) -> Option<(u32, u32)> {
-    let [_, h1, h2, w1, w2, ..] = *body else {
-        return None;
-    };
-    let size = (
-        u32::from(u16::from_be_bytes([w1, w2])),
-        u32::from(u16::from_be_bytes([h1, h2])),
-    );
-    (size.0 > 0 && size.1 > 0).then_some(size)
-}
-
-/// An EXIF block's TIFF structure: offsets count from its first byte.
-#[derive(Clone, Copy)]
-struct Tiff<'a> {
-    bytes: &'a [u8],
-    little_endian: bool,
-}
-
-impl<'a> Tiff<'a> {
-    fn new(bytes: &'a [u8]) -> Option<Self> {
-        let little_endian = match bytes.get(..4)? {
-            b"II*\0" => true,
-            b"MM\0*" => false,
-            _ => return None,
-        };
-        Some(Self {
-            bytes,
-            little_endian,
-        })
-    }
-
-    fn u16(&self, at: usize) -> Option<u16> {
-        let b = self.bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(match self.little_endian {
-            true => u16::from_le_bytes(b),
-            false => u16::from_be_bytes(b),
-        })
-    }
-
-    fn u32(&self, at: usize) -> Option<u32> {
-        let b = self.bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(match self.little_endian {
-            true => u32::from_le_bytes(b),
-            false => u32::from_be_bytes(b),
-        })
-    }
-
-    fn directory(self, at: u32) -> Option<Directory<'a>> {
-        let at = at as usize;
-        Some(Directory {
-            tiff: self,
-            entries: at.checked_add(2)?,
-            count: usize::from(self.u16(at)?),
-        })
-    }
-}
-
-struct Directory<'a> {
-    tiff: Tiff<'a>,
-    entries: usize,
-    count: usize,
-}
-
-impl Directory<'_> {
-    /// The number stored in the entry `tag` (a SHORT or a LONG).
-    fn value(&self, tag: u16) -> Option<u32> {
-        let at = (0..self.count)
-            .map(|i| self.entries + i * 12)
-            .find(|&at| self.tiff.u16(at) == Some(tag))?;
-        match self.tiff.u16(at + 2)? {
-            3 => self.tiff.u16(at + 8).map(u32::from),
-            4 => self.tiff.u32(at + 8),
-            _ => None,
-        }
-    }
-
-    /// Where the next directory starts.
-    fn next(&self) -> Option<u32> {
-        self.tiff
-            .u32(self.entries + self.count * 12)
-            .filter(|&at| at != 0)
     }
 }
 

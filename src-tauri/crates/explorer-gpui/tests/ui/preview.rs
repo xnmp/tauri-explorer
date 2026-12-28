@@ -88,6 +88,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
@@ -2168,7 +2169,8 @@ fn press_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>) 
 #[gpui_kit::test]
 fn ctrl_enter_opens_a_large_preview_over_the_window(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    fs::write(fx.root.join("report.txt"), "line\n".repeat(500)).unwrap();
+    let line = "a line as wide as the window ".repeat(8) + "\n";
+    fs::write(fx.root.join("report.txt"), line.repeat(500)).unwrap();
     fx.watcher.changed(&fx.root);
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
@@ -2208,6 +2210,69 @@ fn ctrl_enter_opens_a_large_preview_over_the_window(cx: &mut TestAppContext) {
     }
     keys(cx, &fx, "up");
     assert_ne!(selected_name(cx, &fx), ["report.txt"], "the list's keys");
+}
+
+/// #2479: the large card is as large as what it shows: a note or a small
+/// picture gets a small one in the middle of the window, a long document or
+/// a big picture the room there is, and zooming in makes it grow.
+#[gpui_kit::test]
+fn the_large_preview_is_as_large_as_its_content(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("report.txt"), "short\n".repeat(500)).unwrap();
+    fs::write(fx.root.join("wide.txt"), "wide ".repeat(400)).unwrap();
+    image::RgbaImage::new(600, 400)
+        .save(fx.root.join("small.png"))
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let card = |cx: &mut TestAppContext, name: &str| {
+        select(cx, &fx, name);
+        keys(cx, &fx, "ctrl-enter");
+        settle(cx, &fx);
+        let card = bounds(cx, &fx, "preview-card");
+        let centre = card.center() - point(px(600.), px(400.));
+        assert!(centre.x.abs() < px(1.) && centre.y.abs() < px(1.), "{name}");
+        card.size
+    };
+    let least = |s: gpui_kit::Size<gpui_kit::Pixels>| s.width < px(520.) && s.height < px(360.);
+
+    let note = card(cx, "notes");
+    assert!(least(note), "a two-line note: {note:?}");
+    let line = bounds(cx, &fx, "preview-text");
+    assert!(bounds(cx, &fx, "preview-card").contains(&line.bottom_right()));
+    keys(cx, &fx, "escape");
+
+    let long = card(cx, "rep");
+    assert!(long.width < px(520.) && long.height > px(680.), "{long:?}");
+    keys(cx, &fx, "escape");
+    let wide = card(cx, "wide");
+    assert!(wide.width > px(1000.) && wide.height < px(520.), "{wide:?}");
+    keys(cx, &fx, "escape");
+    let page = card(cx, "read");
+    assert!(page.width < px(1000.) && page.height < px(520.), "{page:?}");
+    keys(cx, &fx, "escape");
+    let folder = card(cx, "doc");
+    assert!(least(folder), "{folder:?}");
+    keys(cx, &fx, "escape");
+
+    // The 600 x 400 picture is drawn at its own size, clear of the edges.
+    let picture = card(cx, "small");
+    let shown = bounds(cx, &fx, "preview-image");
+    assert_eq!(shown.size, size(px(600.), px(400.)));
+    assert!(picture.width > px(650.) && picture.width < px(760.));
+    assert!(picture.height > px(450.) && picture.height < px(560.));
+    keys(cx, &fx, "=");
+    let zoomed = bounds(cx, &fx, "preview-card").size;
+    assert!(zoomed.width > picture.width && zoomed.height > picture.height);
+    let shown = bounds(cx, &fx, "preview-image");
+    assert!((shown.size.width - px(750.)).abs() < px(1.), "{shown:?}");
+    // A press beside it, well inside the window, closes it.
+    press_at(cx, &fx, point(px(120.), px(400.)));
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+
+    let big = card(cx, "pic1");
+    assert!(big.width > px(900.) && big.height > px(680.), "{big:?}");
 }
 
 /// Fullscreen images zoom and pan (#219, #236): +/- zoom about the

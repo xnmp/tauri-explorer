@@ -9,8 +9,9 @@
 //! a package job is its own. Pure: times are milliseconds, passed in.
 
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
-use gpui_kit::Task;
+use gpui_kit::{App, Task, Window};
 
 use crate::domain::native_jobs::{self, settled, NativeEvent, NativeView, Timing};
 use crate::domain::toast::ToastKind;
@@ -81,11 +82,43 @@ impl ImageJob {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobStatus {
+    /// Behind the transfers started before it.
+    Waiting,
     Running,
     Complete,
     Failed(String),
     /// An image job the user stopped: not a failure to report.
     Cancelled,
+}
+
+/// Runs what failed again, in the window it was asked in.
+pub type RetryFn = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A failed file operation's retry action, and what stays on the row when some
+/// failed items are not retried.
+#[derive(Clone)]
+pub struct Retry {
+    pub run: RetryFn,
+    pub left: Option<(String, Vec<(String, String)>)>,
+}
+
+/// How a file operation failed.
+#[derive(Clone, Default)]
+pub struct Failure {
+    /// The error, or what came of each part ("488 copied, 9 failed").
+    pub text: String,
+    /// Each failed item and why, when there is more to it than `text`.
+    pub items: Vec<(String, String)>,
+    pub retry: Option<Retry>,
+}
+
+impl From<String> for Failure {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Default::default()
+        }
+    }
 }
 
 /// Asks a running job to stop. `false`: it is past the point of cancelling.
@@ -133,6 +166,9 @@ pub struct Job {
     pub items_done: Option<usize>,
     pub items_total: Option<usize>,
     pub status: JobStatus,
+    /// A failed file operation's items, and how to run them again.
+    failed: Vec<(String, String)>,
+    retry: Option<Retry>,
     /// `None` for a job that cannot be cancelled (a delete).
     cancel: Option<Canceller>,
     start_ms: u64,
@@ -156,7 +192,12 @@ impl Job {
 
     /// Running, or a Retry is starting: it is not dismissed.
     fn active(&self) -> bool {
-        self.status == JobStatus::Running || self.image().is_some_and(|i| i.retrying)
+        self.pending() || self.image().is_some_and(|i| i.retrying)
+    }
+
+    /// It has yet to end.
+    fn pending(&self) -> bool {
+        matches!(self.status, JobStatus::Waiting | JobStatus::Running)
     }
 
     fn timing(&self, kind: ImageKind) -> Timing {
@@ -165,7 +206,7 @@ impl Job {
             estimate_key: None,
             model_estimate_ms: None,
             completed: self.status == JobStatus::Complete,
-            settled: self.status != JobStatus::Running,
+            settled: !self.pending(),
             start_ms: self.start_ms,
             end_ms: self.end_ms,
         }
@@ -176,6 +217,7 @@ impl Job {
     fn row(&self, history: &[Timing], now_ms: u64) -> Row {
         let running = self.status == JobStatus::Running;
         let (icon, status, failure) = match &self.status {
+            JobStatus::Waiting => (RowIcon::Waiting, "Waiting", None),
             JobStatus::Running => (RowIcon::Running, "", None),
             JobStatus::Complete => (RowIcon::Complete, "Complete", None),
             JobStatus::Failed(e) => (RowIcon::Failed, "", Some(e.clone())),
@@ -203,8 +245,10 @@ impl Job {
                 progress,
                 progress_detail,
                 error: failure,
-                cancel: (running && self.cancel.is_some()).then_some(true),
-                dismiss: (!running).then_some(true),
+                failed: self.failed.clone(),
+                retry: self.retry.is_some().then_some(true),
+                cancel: (self.pending() && self.cancel.is_some()).then_some(true),
+                dismiss: (!self.pending()).then_some(true),
                 ..row
             };
         };
@@ -257,7 +301,7 @@ pub enum RowIcon {
     Running,
     Complete,
     Failed,
-    /// Active but not running (preparing, recovering).
+    /// Active but not running (queued, preparing, recovering).
     Waiting,
     /// Settled otherwise (cancelled, discarded, parked).
     Settled,
@@ -285,6 +329,8 @@ pub struct Row {
     pub status: String,
     /// A file operation's or package job's own error.
     pub error: Option<String>,
+    /// A file operation's failed items, each with its reason.
+    pub failed: Vec<(String, String)>,
     /// Why the last Cancel/Dismiss failed.
     pub control_error: Option<String>,
     /// "1m 1s elapsed · US$0.08", or the cost alone.
@@ -317,6 +363,7 @@ impl Row {
             progress_detail: None,
             status: String::new(),
             error: None,
+            failed: Vec::new(),
             control_error: None,
             timing: None,
             output: None,
@@ -394,11 +441,48 @@ impl Jobs {
             kind,
             label,
             status: JobStatus::Running,
+            failed: Vec::new(),
+            retry: None,
             cancel,
             start_ms: now_ms,
             end_ms: None,
         });
         self.next
+    }
+
+    /// Registers a job waiting its turn behind earlier transfers.
+    pub fn start_waiting(
+        &mut self,
+        kind: JobKind,
+        label: String,
+        cancel: Option<Canceller>,
+        now_ms: u64,
+    ) -> u64 {
+        let id = self.start(kind, label, cancel, now_ms);
+        self.jobs.last_mut().expect("just pushed").status = JobStatus::Waiting;
+        id
+    }
+
+    /// Its turn came.
+    pub fn begin(&mut self, id: u64, now_ms: u64) {
+        if let Some(job) = self.job(id) {
+            job.status = JobStatus::Running;
+            job.start_ms = now_ms;
+        }
+    }
+
+    /// Takes a failed file operation's Retry: if some failed items are not
+    /// retried the row stays with only those and no Retry; otherwise it goes.
+    pub fn take_retry(&mut self, id: u64) -> Option<RetryFn> {
+        let job = self.job(id)?;
+        let Retry { run, left } = job.retry.take()?;
+        if let Some((text, items)) = left {
+            job.status = JobStatus::Failed(text);
+            job.failed = items;
+        } else {
+            self.jobs.retain(|j| j.id != id);
+        }
+        Some(run)
     }
 
     fn job(&mut self, id: u64) -> Option<&mut Job> {
@@ -443,7 +527,7 @@ impl Jobs {
     /// The file operation ended: it reads "Complete" for a moment, or its
     /// error until cleared, and a failure shows the panel at once
     /// (`failOperation`). A cancelled one leaves at once.
-    pub fn finish(&mut self, id: u64, outcome: Result<(), String>, cancelled: bool, now_ms: u64) {
+    pub fn finish(&mut self, id: u64, outcome: Result<(), Failure>, cancelled: bool, now_ms: u64) {
         if cancelled {
             self.jobs.retain(|j| j.id != id);
             return;
@@ -455,8 +539,10 @@ impl Jobs {
                 job.status = JobStatus::Complete;
                 job.percent = Some(100.);
             }
-            Err(e) => {
-                job.status = JobStatus::Failed(e);
+            Err(failure) => {
+                job.status = JobStatus::Failed(failure.text);
+                job.failed = failure.items;
+                job.retry = failure.retry;
                 self.shown = true;
             }
         }
@@ -515,9 +601,10 @@ impl Jobs {
     /// output. An image job is asked until the platform accepts, then waits
     /// for its outcome.
     pub fn cancel(&mut self, id: u64) {
-        let Some(job) = self.job(id).filter(|j| {
-            j.status == JobStatus::Running && j.image().is_none_or(|i| !i.cancel_requested)
-        }) else {
+        let Some(job) = self
+            .job(id)
+            .filter(|j| j.pending() && j.image().is_none_or(|i| !i.cancel_requested))
+        else {
             return;
         };
         let accepted = job.cancel.as_ref().is_some_and(|cancel| cancel());
@@ -566,9 +653,9 @@ impl Jobs {
                 || j.end_ms
                     .is_none_or(|at| now_ms.saturating_sub(at) < LINGER_MS)
         });
-        let past_gate = self.files().any(|j| {
-            j.status == JobStatus::Running && now_ms.saturating_sub(j.start_ms) >= GATE_MS
-        });
+        let past_gate = self
+            .files()
+            .any(|j| j.pending() && now_ms.saturating_sub(j.start_ms) >= GATE_MS);
         self.shown = self.files().next().is_some() && (self.shown || past_gate);
         before != (self.jobs.len(), self.shown)
     }
@@ -899,7 +986,7 @@ mod tests {
         let done = jobs.start(JobKind::Copy, "a".into(), None, t0);
         let failed = jobs.start(JobKind::Compress, "b".into(), None, t0);
         jobs.finish(done, Ok(()), false, t0);
-        jobs.finish(failed, Err("disk full".into()), false, t0);
+        jobs.finish(failed, Err("disk full".to_string().into()), false, t0);
         jobs.tick(t0);
         assert_eq!(jobs.visible().len(), 2, "shown at once, under the gate");
         jobs.tick(t0 + 1499);
@@ -1059,7 +1146,7 @@ mod tests {
         assert!(job_ids(&jobs, 8).is_empty() && jobs.busy_windows().is_empty());
         jobs.tick(GATE_MS);
         assert_eq!(jobs.visible()[0].id, file);
-        jobs.finish(file, Err("disk full".into()), false, GATE_MS);
+        jobs.finish(file, Err("disk full".to_string().into()), false, GATE_MS);
         jobs.dismiss();
         assert!(jobs.visible().is_empty());
         assert_eq!(job_ids(&jobs, W).len(), 3);
@@ -1239,5 +1326,85 @@ mod tests {
             rows[0].progress_detail,
             Some(("1 of 4 items".into(), "about 30s left".into()))
         );
+    }
+
+    #[test]
+    fn take_retry_keeps_unretried_items_and_drops_the_row_when_all_retry() {
+        let mut jobs = Jobs::default();
+        let partial = jobs.start(JobKind::Copy, "2 items".into(), None, 0);
+        jobs.finish(
+            partial,
+            Err(Failure {
+                text: "1 copied, 2 failed".into(),
+                items: vec![
+                    ("uncertain.txt".into(), "inspect destination".into()),
+                    ("missing.txt".into(), "Not started".into()),
+                ],
+                retry: Some(Retry {
+                    run: Rc::new(|_, _| {}),
+                    left: Some((
+                        "1 failed".into(),
+                        vec![("uncertain.txt".into(), "inspect destination".into())],
+                    )),
+                }),
+            }),
+            false,
+            10,
+        );
+        assert!(jobs.take_retry(partial).is_some());
+        assert!(jobs.take_retry(partial).is_none(), "no second retry");
+        let rows = jobs.file_rows(10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].error.as_deref(), Some("1 failed"));
+        assert_eq!(
+            rows[0].failed,
+            [("uncertain.txt".into(), "inspect destination".into())]
+        );
+        assert_eq!(rows[0].retry, None);
+        assert_eq!(rows[0].dismiss, Some(true));
+
+        let full = jobs.start(JobKind::Move, "a.txt".into(), None, 20);
+        jobs.finish(
+            full,
+            Err(Failure {
+                text: "permission denied".into(),
+                items: Vec::new(),
+                retry: Some(Retry {
+                    run: Rc::new(|_, _| {}),
+                    left: None,
+                }),
+            }),
+            false,
+            30,
+        );
+        assert!(jobs.take_retry(full).is_some());
+        let ids: Vec<u64> = jobs.all().iter().map(|j| j.id).collect();
+        assert_eq!(ids, [partial]);
+    }
+
+    #[test]
+    fn a_waiting_job_registers_as_waiting_until_its_turn_begins() {
+        let mut jobs = Jobs::default();
+        let id = jobs.start_waiting(
+            JobKind::Copy,
+            "queued.txt".into(),
+            Some(Box::new(|| true)),
+            1_000,
+        );
+        assert!(jobs.files_timed());
+        jobs.tick(1_000 + GATE_MS);
+        assert!(!jobs.files_running(), "waiting is not running");
+        let row = &jobs.file_rows(1_000 + GATE_MS)[0];
+        assert_eq!(row.icon, RowIcon::Waiting);
+        assert_eq!(row.status, "Waiting");
+        assert_eq!(row.progress, None);
+        assert_eq!(row.cancel, Some(true));
+
+        jobs.begin(id, 5_000);
+        assert!(jobs.files_running());
+        let row = &jobs.file_rows(5_000)[0];
+        assert_eq!(row.icon, RowIcon::Running);
+        assert_eq!(row.status, "");
+        assert_eq!(row.progress, Some((0, "0%".into())));
     }
 }

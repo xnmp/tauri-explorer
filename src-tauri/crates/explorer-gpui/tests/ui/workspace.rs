@@ -70,6 +70,7 @@ fn fixture_at(
     let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(store);
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
@@ -254,11 +255,12 @@ fn all_three_view_modes_render_entries(cx: &mut TestAppContext) {
     }
 }
 
-/// #2442: Images shows the folder's images alone, without names, and is
+/// #2442, #2476: Images shows the folder's folders and its images, the
+/// images without names, and no other file; it is
 /// refused where there are none. A folder without images is drawn as Tiles,
 /// and the pane shows images again where there are some.
 #[gpui_kit::test]
-fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
+fn images_view_shows_folders_and_images_only(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewImages);
     assert_eq!(pane(cx, &fx, |p| p.view), ViewMode::Details, "none here");
@@ -278,15 +280,11 @@ fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
     select(cx, &fx, "alpha");
     keys(cx, &fx, "enter");
     run(cx, &fx, CommandId::ViewImages);
-    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
-    assert!(!says(cx, "a.png"), "no names");
-    let first = with_window(cx, &fx, |w, _| {
-        let id = SharedString::from(entry_id(&photos.join("a.png")));
-        w.try_find(id).map(|e| e.bounds()).expect("drawn")
-    });
-    assert!(first.size.width >= px(96.) && first.size.height >= px(96.));
+    run(cx, &fx, CommandId::SortByName);
+    assert_eq!(names(cx, &fx), ["more.png", "a.png", "b.jpg"]);
+    assert!(says(cx, "more.png") && !says(cx, "a.png"), "folders' names");
     run(cx, &fx, CommandId::ToggleHidden);
-    assert_eq!(names(cx, &fx).len(), 3);
+    assert_eq!(names(cx, &fx).len(), 4);
     run(cx, &fx, CommandId::ToggleHidden);
 
     // The arrow keys go through what is shown.
@@ -298,7 +296,7 @@ fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
     assert!(says(cx, "beta"), "Tiles, with its names");
     run(cx, &fx, CommandId::GoBack);
-    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
+    assert_eq!(names(cx, &fx), ["more.png", "a.png", "b.jpg"]);
     run(cx, &fx, CommandId::ViewList);
     assert_eq!(names(cx, &fx).len(), 5, "everything again");
 }
@@ -1215,8 +1213,8 @@ fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
         ["notes.txt"],
         "right-click selects the row"
     );
-    // Open, Open with…, ─, Cut, Copy, Copy Path
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(5usize, cx));
+    // 4×2 tile grid: Open(0), Open with(1), Cut(2), Copy(3) / Copy path(4), ...
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(4usize, cx));
     settle(cx, &fx);
     let text = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(
@@ -1272,12 +1270,9 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
             && menu.left() < row.right(),
         "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
     );
-    // The first item is lit: Down passes Open with… and skips the
-    // separator, so four steps reach Copy Path. Open with… is disabled on
-    // macOS, which Down skips too: three steps there.
-    for _ in 0..if cfg!(target_os = "macos") { 3 } else { 4 } {
-        keys(cx, &fx, "down");
-    }
+    // The top-left tile (Open, r0 c0) is lit: one Down moves directly to
+    // Copy path (r1 c0) in the 4×2 grid.
+    keys(cx, &fx, "down");
     press(cx, &fx, "enter");
     assert!(
         with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_none()),
@@ -1303,9 +1298,9 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
 }
 
 /// `audit-frontend-batch.spec.ts` "context menu hints follow rebound and
-/// unbound commands": the menu reads each hint from the live keymap, so a
-/// rebound Copy shows its new key, an unbound Cut shows none, and Rename
-/// keeps its default.
+/// unbound commands": the 4×2 tile grid reads each hint from the live keymap
+/// for its hover tooltip, so a rebound Copy shows its new key, an unbound Cut
+/// shows no tooltip, and Rename keeps its default.
 #[gpui_kit::test]
 fn context_menu_hints_follow_rebound_and_unbound_commands(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |state| {
@@ -1318,20 +1313,18 @@ fn context_menu_hints_follow_rebound_and_unbound_commands(cx: &mut TestAppContex
     let id = entry_id(&fx.root.join("notes.txt"));
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
     settle(cx, &fx);
-    let texts = texts_in(cx, &fx, "popup-menu");
-    let after = |label: &str| {
-        let at = texts.iter().position(|t| t == label).expect(label);
-        texts.get(at + 1).cloned().unwrap_or_default()
+    let hover_tip = |cx: &mut TestAppContext, ix: usize| -> Vec<String> {
+        with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(ix, cx));
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, &fx);
+        texts_in(cx, &fx, "tooltip-label")
     };
-    assert_eq!(after("Copy"), "Ctrl+Shift+Y", "{texts:?}");
-    assert_eq!(after("Rename"), "F2", "{texts:?}");
+    assert_eq!(hover_tip(cx, 3), ["Copy (Ctrl+Shift+Y)"]);
+    assert_eq!(hover_tip(cx, 5), ["Rename (F2)"]);
     assert!(
-        !texts.iter().any(|t| t == "Ctrl+X"),
-        "an unbound Cut shows no hint: {texts:?}"
-    );
-    assert!(
-        !texts.iter().any(|t| t == "Ctrl+C"),
-        "the old Copy key is gone: {texts:?}"
+        hover_tip(cx, 2).is_empty(),
+        "an unbound Cut shows no shortcut tooltip"
     );
 }
 
@@ -1343,22 +1336,65 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
     settle(cx, &fx);
     let menu = find_bounds(cx, &fx, "popup-menu");
-    assert!(menu.size.width >= px(220.), "220px minimum: {menu:?}");
+    assert!(menu.size.width >= px(276.), "276px grid minimum: {menu:?}");
     assert!(
         near(menu.left(), row.center().x, 1.0) && near(menu.top(), row.center().y, 1.0),
         "a pointer menu opens at the pointer: {menu:?}, row {row:?}"
     );
-    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
-    // ─, Compress to ZIP, Create Symlink.
-    let rows = [0usize, 1, 3, 4, 5, 7, 8, 9, 11, 12];
-    let items: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
-        rows.into_iter()
+    // 4×2 tile grid (0..8): 4 equal columns per row, 54px tall, 17px centered glyphs.
+    let tiles: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        (0usize..8)
             .map(|i| w.within("popup-menu").find(i).bounds())
             .collect()
     });
-    // Every row leads with its 16px glyph, in one column, 14px in.
+    let tile_icons: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        (0usize..8)
+            .map(|i| w.within("popup-menu").find(("menu-icon", i)).bounds())
+            .collect()
+    });
+    for (tile, icon) in tiles.iter().zip(&tile_icons) {
+        assert!(
+            near(tile.size.height, px(54.), 0.5),
+            "tile height: {tile:?}"
+        );
+        assert_eq!(icon.size, size(px(17.), px(17.)), "{icon:?}");
+        assert!(
+            near(icon.center().x, tile.center().x, 0.5),
+            "centred icon: {icon:?} in {tile:?}"
+        );
+    }
+    for row_tiles in tiles.chunks(4) {
+        for pair in row_tiles.windows(2) {
+            assert!(
+                near(pair[0].top(), pair[1].top(), 0.5),
+                "same grid row: {pair:?}"
+            );
+            assert!(
+                pair[1].left() >= pair[0].right(),
+                "non-overlapping columns: {pair:?}"
+            );
+            assert!(
+                near(pair[0].size.width, pair[1].size.width, 1.0),
+                "equal column widths: {pair:?}"
+            );
+        }
+    }
+    assert!(
+        tiles[4].top() >= tiles[0].bottom(),
+        "second tile row sits below first"
+    );
+
+    // Contextual list rows below separator 8: Compress to ZIP(9), Create Symlink(10).
+    let list_rows = [9usize, 10];
+    let items: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        list_rows
+            .into_iter()
+            .map(|i| w.within("popup-menu").find(i).bounds())
+            .collect()
+    });
     let icons: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
-        rows.into_iter()
+        list_rows
+            .into_iter()
             .map(|i| w.within("popup-menu").find(("menu-icon", i)).bounds())
             .collect()
     });
@@ -1376,7 +1412,7 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     for item in &items {
         assert!(
             near(item.size.height, px(34.), 0.5),
-            "9px padding around the 16px glyph (a button's normal line height): {item:?}"
+            "9px padding around the 16px glyph: {item:?}"
         );
         assert!(
             near(item.left(), menu.left() + px(7.), 0.5)
@@ -1386,20 +1422,18 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     }
     let texts = texts_in(cx, &fx, "popup-menu");
     for label in [
-        "Open with\u{2026}",
+        "Open",
+        "Open with",
+        "Cut",
+        "Copy",
+        "Copy path",
+        "Rename",
         "Hide",
+        "Delete",
         "Compress to ZIP",
         "Create Symlink",
     ] {
         assert!(texts.iter().any(|t| t == label), "{label} shown: {texts:?}");
-    }
-    for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Del")] {
-        let at = texts.iter().position(|t| t == label).expect(label);
-        assert_eq!(
-            texts.get(at + 1).map(String::as_str),
-            Some(hint),
-            "{texts:?}"
-        );
     }
 }
 
@@ -1436,19 +1470,29 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     assert_eq!(ring_on(cx), Some(first_item(cx)), "hover leaves focus");
     press(cx, &fx, "escape");
 
-    // After a click, a right-click focuses Open without the ring; Down
-    // shows it on the next item (Open with…; on macOS that is disabled
-    // and Down skips it and the separator after it, to item 3).
+    // After a click, a right-click focuses Open without the ring; Right moves
+    // across row 0 (Open with, or Cut on macOS) and Down moves from Open (r0 c0)
+    // to Copy path (r1 c0 = 4).
     with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
     settle(cx, &fx);
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
     settle(cx, &fx);
     assert!(ring_on(cx).is_none(), "no visible focus after a click");
-    keys(cx, &fx, "down");
+    keys(cx, &fx, "right");
     assert_eq!(selected(cx, &fx), ["notes.txt"], "the menu has the keys");
-    let next = if cfg!(target_os = "macos") { 3usize } else { 1 };
-    let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(next).bounds());
-    assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
+    let right_ix = if cfg!(target_os = "macos") { 2usize } else { 1 };
+    let right_tile = with_window(cx, &fx, |w, _| {
+        w.within("popup-menu").find(right_ix).bounds()
+    });
+    assert_eq!(ring_on(cx), Some(right_tile), "Right moves from Open");
+    keys(cx, &fx, "left");
+    keys(cx, &fx, "down");
+    let below = with_window(cx, &fx, |w, _| w.within("popup-menu").find(4usize).bounds());
+    assert_eq!(
+        ring_on(cx),
+        Some(below),
+        "Down moves from Open to Copy path"
+    );
 }
 
 /// `fixedMenuPosition(..., 12)`: a menu that would overflow the window is
@@ -1458,7 +1502,7 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_menu_near_the_bottom_is_clamped_twelve_pixels_inside_the_window(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.simulate_window_resize(fx.handle, size(px(1200.), px(560.)));
+    cx.simulate_window_resize(fx.handle, size(px(1200.), px(340.)));
     settle(cx, &fx);
     let id = entry_id(&fx.root.join("notes.txt"));
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
@@ -1483,8 +1527,8 @@ fn an_unported_menu_item_is_inert(cx: &mut TestAppContext) {
     let id = entry_id(&fx.root.join("notes.txt"));
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
     settle(cx, &fx);
-    // AI ›.
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(14usize, cx));
+    // AI › (after 8 tiles, separator 8, Compress 9, Symlink 10, separator 11).
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(12usize, cx));
     settle(cx, &fx);
     assert!(
         with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
@@ -1520,17 +1564,16 @@ fn zip_names(path: &Path) -> Vec<String> {
 #[gpui_kit::test]
 fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
-    // ─, Compress to ZIP.
-    menu_item(cx, &fx, "notes.txt", 11);
+    // 8 tiles(0..8), ─(8), Compress to ZIP(9).
+    menu_item(cx, &fx, "notes.txt", 9);
     let zip = fx.root.join("notes.zip");
     wait_for(cx, &fx, "the archive", |cx, fx| {
         names(cx, fx).contains(&"notes.zip".to_string())
     });
     assert_eq!(zip_names(&zip), ["notes.txt"]);
 
-    // A ZIP adds ─, Extract Here, Extract to Folder after Hide.
-    menu_item(cx, &fx, "notes.zip", 12);
+    // A ZIP puts Extract Here(9), Extract to Folder(10) below the separator.
+    menu_item(cx, &fx, "notes.zip", 10);
     wait_for(cx, &fx, "the extracted folder", |cx, fx| {
         names(cx, fx).contains(&"notes".to_string())
     });
@@ -1540,7 +1583,7 @@ fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppCon
     );
 
     fs::write(fx.root.join("notes.txt"), "kept").unwrap();
-    menu_item(cx, &fx, "notes.zip", 11);
+    menu_item(cx, &fx, "notes.zip", 9);
     wait_for(cx, &fx, "the refusal", |cx, fx| {
         toasts(cx, fx)
             .iter()
@@ -1569,7 +1612,7 @@ fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    menu_item(cx, &fx, "notes.txt", 11);
+    menu_item(cx, &fx, "notes.txt", 9);
     // Before the worker runs: the registry keeps an early cancel.
     cx.update(|cx| {
         let id = AppState::get(cx).jobs.all()[0].id;
@@ -1590,8 +1633,8 @@ fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn create_symlink_links_the_entry_beside_it(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    // … ─, Compress to ZIP, Create Symlink.
-    menu_item(cx, &fx, "notes.txt", 12);
+    // 8 tiles(0..8), ─(8), Compress to ZIP(9), Create Symlink(10).
+    menu_item(cx, &fx, "notes.txt", 10);
     wait_for(cx, &fx, "the link", |cx, fx| {
         names(cx, fx).contains(&"notes - Link.txt".to_string())
     });
@@ -1630,14 +1673,14 @@ fn set_as_desktop_background_goes_through_the_wallpaper_backend(cx: &mut TestApp
     wait_for(cx, &fx, "the images", |cx, fx| {
         names(cx, fx).contains(&"photo.png".to_string())
     });
-    // Open, Open with…, Set as Desktop Background.
-    menu_item(cx, &fx, "photo.png", 2);
+    // 8 tiles(0..8), ─(8), Set as Desktop Background(9).
+    menu_item(cx, &fx, "photo.png", 9);
     wait_for(cx, &fx, "the notice", |cx, fx| {
         toasts(cx, fx)
             .iter()
             .any(|(_, m)| m == "Could only change wallpaper on some displays")
     });
-    menu_item(cx, &fx, "bad.png", 2);
+    menu_item(cx, &fx, "bad.png", 9);
     wait_for(cx, &fx, "the failure", |cx, fx| {
         toasts(cx, fx)
             .iter()
@@ -1661,8 +1704,8 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
     });
     // The WebView hid something elsewhere since this shell started.
     fs::write(&file, r#"{"/elsewhere": ["kept"]}"#).unwrap();
-    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide.
-    menu_item(cx, &fx, "notes.txt", 9);
+    // 4×2 tile grid: Hide is slot 6.
+    menu_item(cx, &fx, "notes.txt", 6);
     settle(cx, &fx);
     assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
     let cursor = pane(cx, &fx, |st| st.cursor().map(|i| st.path_at(i)));
@@ -1692,7 +1735,7 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
         "shown ghosted: {ghost:?}"
     );
     // The same slot now reads Unhide.
-    menu_item(cx, &fx, "notes.txt", 9);
+    menu_item(cx, &fx, "notes.txt", 6);
     settle(cx, &fx);
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -1713,7 +1756,7 @@ fn a_broken_manual_hidden_file_is_never_overwritten(cx: &mut TestAppContext) {
         state.config_watcher = Rc::new(ManualConfigWatcher::default());
     });
     fs::write(&file, "{broken").unwrap();
-    menu_item(cx, &fx, "notes.txt", 9);
+    menu_item(cx, &fx, "notes.txt", 6);
     settle(cx, &fx);
     assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
     assert_eq!(fs::read_to_string(&file).unwrap(), "{broken");
@@ -1834,12 +1877,12 @@ fn the_context_menu_closes_after_cut_and_copy(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let open =
         |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some());
-    // Open, Open with…, ─, Cut, Copy
-    menu_item(cx, &fx, "notes.txt", 3);
+    // 4×2 tile grid: Cut(2), Copy(3).
+    menu_item(cx, &fx, "notes.txt", 2);
     settle(cx, &fx);
     assert!(!open(cx), "Cut closed the menu");
     assert!(is_cut(cx, &fx.root.join("notes.txt")));
-    menu_item(cx, &fx, "zeta.md", 4);
+    menu_item(cx, &fx, "zeta.md", 3);
     settle(cx, &fx);
     assert!(!open(cx), "Copy closed the menu");
     assert!(!is_cut(cx, &fx.root.join("zeta.md")));
@@ -6933,12 +6976,12 @@ fn an_open_menus_own_rows_keep_their_tooltips(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(600));
         settle(cx, &fx);
     };
-    // A folder's menu starts with a disabled Open with…, its reason titled.
+    // A folder's 4×2 grid keeps Open with disabled at slot 1, its reason titled.
     let alpha = format!("entry-{}", s(&fx.root.join("alpha")));
     with_window(cx, &fx, |w, cx| w.right_click(alpha, cx));
     settle(cx, &fx);
     assert!(menu_open(cx, &fx));
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(0usize, cx));
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(1usize, cx));
     settle(cx, &fx);
     wait(cx);
     let reason = shown(cx);
@@ -9087,8 +9130,8 @@ fn the_context_menu_opens_for_the_right_clicked_row_in_every_view(cx: &mut TestA
     ] {
         run(cx, &fx, view);
         for name in ["notes.txt", "zeta.md"] {
-            // Open, Open with…, ─, Cut, Copy, Copy Path
-            menu_item(cx, &fx, name, 5);
+            // 4×2 tile grid: Copy path is slot 4.
+            menu_item(cx, &fx, name, 4);
             settle(cx, &fx);
             let text = cx.read_from_clipboard().and_then(|c| c.text());
             assert_eq!(

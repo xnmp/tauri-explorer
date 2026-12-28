@@ -128,17 +128,6 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// A row glyph's slot in design px: the `width` of its `<svg>`
-/// (`FilesSidebarView.svelte`). Documents is 15px, so its label starts a
-/// pixel sooner than the other rows'.
-fn glyph_slot(name: &str) -> f32 {
-    if name == "document" {
-        15.
-    } else {
-        16.
-    }
-}
-
 /// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
 const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
 /// Removable drive glyph colour.
@@ -899,6 +888,34 @@ pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
         .over(t.card.over(t.background))
 }
 
+/// What pressing `row` does: mounts its drive, folds its bookmark folder or
+/// goes to its folder.
+pub(super) fn press_row(row: &Row) -> keyed::Press {
+    let (path, mount) = (row.path.clone(), row.mount.clone());
+    let folder = row.fold.map(|_| row.label.clone());
+    std::rc::Rc::new(move |window, cx| match (&mount, &folder) {
+        (Some(device), _) => {
+            window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
+        }
+        (None, Some(name)) => {
+            handle(&SidebarAction::FoldBookmarkFolder(name.clone()), cx);
+            window.refresh();
+        }
+        (None, None) => window.dispatch_action(Box::new(NavigateTo(path.clone())), cx),
+    })
+}
+
+/// `row`'s icon in `color`, `size` across. A bookmarked or recent special
+/// folder takes the icon pack's own (`NamedFolderIcon.svelte`, #1499).
+fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
+    let special = matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
+        && crate::domain::special_folders::special_folder_kind(&row.label).is_some();
+    match special {
+        true => crate::ui::icons::entry_icon(tk, &row.label, true, false, false, size, cx),
+        false => crate::ui::icons::named_image(row.glyph, color, size, tk),
+    }
+}
+
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
 /// (overridden by `LayoutTokens::sidebar_style` for Compact / Terminal / Soft Cards).
 #[allow(clippy::too_many_arguments)]
@@ -928,7 +945,6 @@ fn render_row(
         .filter(|_| named.is_none())
         .map(|(_, ink)| tk.on_accent(ink));
     let tk = inked.as_ref().unwrap_or(tk);
-    let target = row.path.clone();
     let target_path = row.path.clone();
     let mount = row.mount.clone();
     let mounting = mount
@@ -954,14 +970,8 @@ fn render_row(
             .size(tk.px(8.))
             .bg(crate::ui::theme::hsla(color))
             .into_any_element()
-    } else if matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
-        && crate::domain::special_folders::special_folder_kind(&row.label).is_some()
-    {
-        // `NamedFolderIcon.svelte` (#1499): a bookmarked or recent special
-        // folder takes the icon pack's own special folder.
-        crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
-        crate::ui::icons::named_image(row.glyph, color, glyph_slot(row.glyph), tk)
+        row_picture(&row, color, 16., tk, cx)
     };
     let rename = ws.sidebar_rename.as_ref().filter(|_| !narrow);
     if let Some(input) = rename.and_then(|r| r.field(&row)) {
@@ -969,32 +979,20 @@ fn render_row(
     }
     let radius = style.item_radius;
     let folder = row.fold.map(|open| (row.label.clone(), open));
-    let pressed_folder = folder.clone();
     let carries = match row.drag {
         RowDrag::Folder => row.label.clone(),
         _ => row.path.clone(),
     };
     let dragged = (row.drag, carries, row.label.clone());
     let opens = card.clone().map(|card| (cx.weak_entity(), card));
-    let press: keyed::Press = std::rc::Rc::new(move |window, cx| match &mount {
-        _ if opens.is_some() => {
-            if let Some((ws, card)) = &opens {
-                let card = card.clone();
-                ws.update(cx, |ws, cx| ws.toggle_card(card, window, cx))
-                    .ok();
-            }
-        }
-        Some(device) => {
-            window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
-        }
-        None => match &pressed_folder {
-            Some((name, _)) => {
-                handle(&SidebarAction::FoldBookmarkFolder(name.clone()), cx);
-                window.refresh();
-            }
-            None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
-        },
-    });
+    let press: keyed::Press = match opens {
+        Some((ws, card)) => std::rc::Rc::new(move |window, cx| {
+            let card = card.clone();
+            ws.update(cx, |ws, cx| ws.toggle_card(card, window, cx))
+                .ok();
+        }),
+        None => press_row(&row),
+    };
     let row_el = div()
         .id(id.clone())
         .test_support()
@@ -1338,25 +1336,13 @@ where
             )
         })
         .on_drag(drag, move |_, pointer, _, cx| {
-            let picture = crate::ui::pane::drag_ghost::GhostPicture {
-                name: label.clone(),
-                is_dir: true,
-                is_git: false,
-                is_symlink: false,
-                box_size: 16.,
-                glyph: 16.,
-                thumb: None,
-                folder: None,
-            };
-            cx.new(|_| {
-                crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer)
-            })
+            cx.new(|_| crate::ui::pane::drag_ghost::DragGhost::folder(&label, pointer))
         })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bookmarks_menu, glyph_slot, recent_menu, row_menu};
+    use super::{bookmarks_menu, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
     use crate::domain::theme::Rgba;
@@ -1367,7 +1353,7 @@ mod tests {
         entries
             .into_iter()
             .map(|e| match e {
-                MenuEntry::Item(i) => (i.label, i.checked, i.disabled),
+                MenuEntry::Item(i) | MenuEntry::Tile(i) => (i.label, i.checked, i.disabled),
                 MenuEntry::Label(l) => (format!("label:{l}"), None, false),
                 MenuEntry::Separator => ("---".into(), None, false),
             })
@@ -1513,7 +1499,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_documents_glyph_has_a_narrower_slot_and_draws_unscaled() {
+    fn every_glyph_is_centred_in_its_slot_and_fills_it_alike() {
         for name in [
             "download",
             "document",
@@ -1521,10 +1507,23 @@ mod tests {
             "video",
             "music",
             "recycle-bin",
+            "bookmark-folder",
+            "drive",
+            "cloud",
+            "recent",
         ] {
             let svg = crate::ui::icons::glyph_svg(name).expect(name);
-            assert!(!svg.contains("transform="), "{name} scales inside its slot");
-            assert_eq!(glyph_slot(name), if name == "document" { 15. } else { 16. });
+            let svg = svg.replace("currentColor", "#000000");
+            let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect(name);
+            assert_eq!(tree.size().width(), 16., "{name}'s grid");
+            let ink = tree.root().abs_stroke_bounding_box();
+            let centre = (ink.x() + ink.width() / 2., ink.y() + ink.height() / 2.);
+            assert!(
+                (centre.0 - 8.).abs() <= 0.5 && (centre.1 - 8.).abs() <= 0.5,
+                "{name} is centred on {centre:?}"
+            );
+            let side = ink.width().max(ink.height());
+            assert!((12. ..=14.).contains(&side), "{name} is {side} across");
         }
     }
 

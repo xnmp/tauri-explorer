@@ -1,6 +1,6 @@
 //! Bookmarks, Miller folders and tabs dropped on a pane's edge
-//! open in a new pane there (#2369): the right folder, side and pane, a
-//! highlight exactly where the pane then stands, and nothing lit or changed
+//! open in a new pane there (#2369), and another pane moves there (#2466): the right folder, side and pane, a
+//! highlight under the pointer, where a new pane (or the preview, #2469) then stands, and nothing lit or changed
 //! by any other release.
 
 use crate::common;
@@ -54,6 +54,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
     let home = common::wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = ui::app_state::BlockingPool::Executor;
         state.home = home;
         state.watcher = Rc::new(ManualWatcher::default());
@@ -587,7 +588,7 @@ fn only_the_pane_under_the_pointer_divides(cx: &mut TestAppContext) {
     let untouched = frame(cx, &fx, right);
     let from = bookmark(cx, &fx);
     // The unfocused pane: the drop goes where the pointer is.
-    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    let to = edge(frame(cx, &fx, left), Side::Down, 90.);
     hold(cx, &fx, from, to);
     let highlight = lit(cx, &fx).expect("lit");
     release(cx, &fx, to);
@@ -792,6 +793,961 @@ fn a_file_picker_never_splits(cx: &mut TestAppContext) {
     assert_eq!(lit(cx, &fx), None);
     release(cx, &fx, to);
     assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+// ── A pane onto another (#2466) ──────────────────────────────────────────
+
+/// What a pane is dragged by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Grip {
+    /// The address bar's empty part.
+    Bar,
+    /// The current folder's breadcrumb, in the bar.
+    Crumb,
+    Title,
+}
+
+/// A window whose tab has two panes side by side, on work/proj and docs,
+/// with the address bar or the title showing.
+fn two_panes(cx: &mut TestAppContext, layout: &str, grip: Grip) -> (Fixture, PaneId, PaneId) {
+    let fx = fixture_with(cx, |s| {
+        s.layout_theme = layout.into();
+        s.show_address_bar = grip != Grip::Title;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    let [left, right] = panes(cx, &fx)[..] else {
+        panic!("two panes")
+    };
+    let docs = common::wire(&fx.root.join("docs"));
+    cx.dispatch_action(fx.handle, NavigateTo(docs));
+    settle(cx, &fx);
+    (fx, left, right)
+}
+
+/// The breadcrumbs drawn in `area`, in their order.
+fn crumbs(w: &gpui_kit::Window, area: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    let named = |i| w.find_all(SharedString::from(format!("crumb-{i}")));
+    let all = (0..20).flat_map(named).map(|c| c.bounds());
+    all.filter(|b| area.contains(&b.center())).collect()
+}
+
+/// Where `grip` of `pane` is: the first one drawn inside its box.
+fn grip_at(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId, grip: Grip) -> Point<Pixels> {
+    if grip == Grip::Title {
+        let id = ElementId::from(SharedString::from(format!("pane-title-{pane}")));
+        if let Some(title) = find(cx, fx, id) {
+            return title.center();
+        }
+    }
+    let name = folder(cx, fx, pane);
+    let name = name.rsplit('/').next().unwrap().to_string();
+    let area = match find(cx, fx, SharedString::from(format!("pane-slot-{pane}"))) {
+        Some(slot) => slot,
+        None => frame(cx, fx, pane),
+    };
+    cx.update_window(fx.handle, |_, w, _| match grip {
+        Grip::Bar => {
+            let bars = w.find_all("breadcrumbs");
+            let bar = bars.iter().map(|b| b.bounds());
+            let bar = { bar }.find(|b| area.contains(&b.center())).expect("a bar");
+            point(bar.right() - px(16.), bar.center().y)
+        }
+        Grip::Crumb => crumbs(w, area).last().expect("a crumb").center(),
+        // A framed layout's title is a text in its frame.
+        Grip::Title => gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.text() == name && area.contains(&t.bounds().center()))
+            .map(|t| t.bounds().center())
+            .min_by(|a, b| a.y.partial_cmp(&b.y).unwrap())
+            .expect("its name"),
+    })
+    .unwrap()
+}
+
+/// The box of `pane` with its title, whatever the layout.
+fn whole_box(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> Bounds<Pixels> {
+    let slot = SharedString::from(format!("pane-slot-{pane}"));
+    match find(cx, fx, slot) {
+        Some(slot) => slot,
+        None => frame(cx, fx, pane),
+    }
+}
+
+/// Dragged by its address bar, a breadcrumb in it or its title, a pane goes
+/// to the side of the other the pointer is nearest to, whole, into the box
+/// that was lit.
+#[gpui_kit::test]
+fn a_pane_moves_beside_another_by_its_bar_or_title(cx: &mut TestAppContext) {
+    let layouts = [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        "soft-cards",
+        TERMINAL_ID,
+        "bevel",
+    ];
+    for layout in layouts {
+        for grip in [Grip::Bar, Grip::Crumb, Grip::Title] {
+            for side in [Side::Right, Side::Up, Side::Down] {
+                let (fx, left, right) = two_panes(cx, layout, grip);
+                let case = format!("{layout}, {grip:?}, {side:?}");
+                let entity = fx
+                    .ws
+                    .read_with(cx, |ws, _| ws.pane(left).unwrap().entity_id());
+                let from = grip_at(cx, &fx, left, grip);
+                let to = edge(whole_box(cx, &fx, right), side, 90.);
+                hold(cx, &fx, from, to);
+                let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+                assert_eq!(panes(cx, &fx), [left, right], "{case}: nothing moves yet");
+                let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+                assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed there");
+                release(cx, &fx, to);
+
+                assert_side(cx, &fx, (left, right), side, &case);
+                let now = whole_box(cx, &fx, left);
+                assert_same_box(highlight, now, &case);
+                assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+                let same = fx
+                    .ws
+                    .read_with(cx, |ws, _| ws.pane(left).unwrap().entity_id());
+                assert_eq!(same, entity, "{case}: the same live pane");
+                assert_eq!(folder(cx, &fx, left), "work/proj", "{case}");
+                assert_eq!(folder(cx, &fx, right), "docs", "{case}");
+                assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "{case}");
+                assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: over");
+                assert_eq!(fx.ws.read_with(cx, |ws, cx| ws.address_field(cx)), None);
+                let saved = cx.update(|cx| {
+                    let tab = &AppState::get(cx).store.session[0].tabs[0];
+                    let leaves = tab.layout.leaves();
+                    leaves.iter().map(|p| p.path.clone()).collect::<Vec<_>>()
+                });
+                let first = if side == Side::Up {
+                    "work/proj"
+                } else {
+                    "docs"
+                };
+                let first = common::wire(&fx.root.join(first));
+                assert_eq!(saved[0], first, "{case}: the session has the move");
+                cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// Of three panes, the one that leaves gives its room to its neighbour. The
+/// light is on the half of the pane under the pointer.
+#[gpui_kit::test]
+fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    run(cx, &fx, CommandId::SplitDown);
+    let [_, upper, lower] = panes(cx, &fx)[..] else {
+        panic!("three panes")
+    };
+    assert_eq!(upper, right);
+    let tall = frame(cx, &fx, left);
+    let from = grip_at(cx, &fx, lower, Grip::Bar);
+    let to = edge(tall, Side::Left, 60.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [lower, left, upper]);
+    assert_side(cx, &fx, (lower, left), Side::Left, "nested");
+    let now = frame(cx, &fx, lower);
+    assert_same_box(highlight, now, "nested");
+    assert!(highlight.contains(&to), "{highlight:?} at {to:?}");
+    let grown = frame(cx, &fx, upper);
+    assert_eq!(grown.size.height, tall.size.height, "it has the column");
+
+    // And back under it: its old place.
+    let from = grip_at(cx, &fx, lower, Grip::Crumb);
+    let to = edge(grown, Side::Down, 60.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, upper, lower]);
+    let now = frame(cx, &fx, lower);
+    assert_same_box(highlight, now, "back");
+}
+
+/// Over itself a pane goes above or below the one that takes its room, into
+/// the box that was lit.
+#[gpui_kit::test]
+fn a_pane_held_over_itself_moves_above_or_below(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        for side in [Side::Up, Side::Down] {
+            let (fx, left, right) = two_panes(cx, layout, Grip::Bar);
+            let case = format!("{layout}, {side:?}");
+            let from = grip_at(cx, &fx, right, Grip::Bar);
+            let own = whole_box(cx, &fx, right);
+            let to = point(own.center().x, edge(own, side, 90.).y);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            assert!(highlight.size.width > own.size.width * 1.5, "{case}: wide");
+            let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+            assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed");
+            release(cx, &fx, to);
+            assert_side(cx, &fx, (right, left), side, &case);
+            assert_same_box(highlight, whole_box(cx, &fx, right), &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+
+    // Beside two others, it goes below them both.
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    run(cx, &fx, CommandId::SplitDown);
+    let lower = panes(cx, &fx)[2];
+    let from = grip_at(cx, &fx, left, Grip::Bar);
+    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [right, lower, left]);
+    assert_same_box(highlight, frame(cx, &fx, left), "nested");
+    assert_eq!(highlight.size.width, pane_column(cx, &fx).size.width);
+}
+
+/// Next to the line between two panes, as anywhere on them, the lower part of
+/// either is the bottom and the upper the top: over the other pane or over
+/// itself the pointer need not go near the edge. At the far edge of either, it
+/// is for that side.
+#[gpui_kit::test]
+fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    let (a, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
+    let halfway = a.center().y;
+    let quarter = a.size.height / 4.;
+    for x in [a.center().x, a.right() - px(16.), b.left(), b.center().x] {
+        for (y, down) in [
+            (halfway - quarter * 0.6, false),
+            (halfway + quarter * 0.6, true),
+        ] {
+            hold(cx, &fx, from, point(x + px(8.), y));
+            let lit = lit(cx, &fx).expect("lit");
+            assert!(lit.size.width > a.size.width * 1.5, "{x}, {y}: {lit:?}");
+            assert_eq!(lit.top() > halfway - px(8.), down, "{x}, {y}: {lit:?}");
+            cx.simulate_keystrokes(fx.handle, "escape");
+            release(cx, &fx, point(x + px(8.), y));
+        }
+    }
+    for (area, x) in [(a, a.left() + px(8.)), (b, b.right() - px(8.))] {
+        let at = point(x, halfway + quarter * 0.6);
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), area, "the far edge");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        release(cx, &fx, at);
+    }
+    let to = point(a.right() - px(12.), halfway + quarter * 0.6);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_side(cx, &fx, (right, left), Side::Down, "dropped");
+}
+
+/// Two panes side by side above a third: the window, then the three.
+fn two_above_one(cx: &mut TestAppContext) -> (Fixture, [PaneId; 3]) {
+    let (fx, below, upper) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    // docs above work/proj, over the whole width, then split in two.
+    let from = grip_at(cx, &fx, upper, Grip::Bar);
+    let to = edge(whole_box(cx, &fx, below), Side::Up, 90.);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    run(cx, &fx, CommandId::SplitRight);
+    let three = panes(cx, &fx)[..].try_into().expect("three panes");
+    (fx, three)
+}
+
+/// Whatever is dragged, wherever it is, what is lit is under the pointer. Off
+/// the middle of a pane, where the side lit last holds a little longer.
+#[gpui_kit::test]
+fn what_is_lit_is_under_the_pointer(cx: &mut TestAppContext) {
+    let (fx, three) = two_above_one(cx);
+    let picked_up = |from: Point<Pixels>, at: Point<Pixels>| (at - from).magnitude() < 60.;
+    for moved in three {
+        let from = grip_at(cx, &fx, moved, Grip::Bar);
+        for over in three {
+            let area = whole_box(cx, &fx, over);
+            for fx_ in [0.03, 0.2, 0.42, 0.6, 0.8, 0.97] {
+                for fy in [0.03, 0.2, 0.42, 0.6, 0.8, 0.97] {
+                    let at = area.origin + point(area.size.width * fx_, area.size.height * fy);
+                    if picked_up(from, at) {
+                        continue;
+                    }
+                    let case = format!("{moved} over {over} at {fx_}, {fy}");
+                    hold(cx, &fx, from, at);
+                    let lit = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+                    assert!(lit.contains(&at), "{case}: {lit:?} and {at:?}");
+                    cx.simulate_keystrokes(fx.handle, "escape");
+                    release(cx, &fx, at);
+                }
+            }
+        }
+    }
+    assert_eq!(panes(cx, &fx), three, "nothing moved");
+}
+
+/// The gutter between two panes is no gap in what lights: a bookmark or a tab
+/// let go there opens a pane, and no window.
+#[gpui_kit::test]
+fn the_gutter_between_panes_is_part_of_them(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture_with(cx, |s| s.layout_theme = FLOATING_ISLANDS_ID.into());
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let (a, b) = (whole_box(cx, &fx, old[0]), whole_box(cx, &fx, old[1]));
+        assert!(b.left() > a.right(), "a gutter");
+        let to = point((a.right() + b.left()) / 2., a.center().y);
+        if tab {
+            hold_tab(cx, &fx, 1, to);
+        } else {
+            let from = bookmark(cx, &fx);
+            hold(cx, &fx, from, to);
+        }
+        assert!(lit(cx, &fx).is_some(), "tab: {tab}");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], new, old[1]], "between them");
+        assert_eq!(cx.windows().len(), 1, "no window");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Dropped on a half of a pane, a pane from elsewhere lands on that side of
+/// it, though both then grow into the room it left.
+#[gpui_kit::test]
+fn the_half_of_a_pane_under_the_pointer_lights(cx: &mut TestAppContext) {
+    let (fx, [left, right, below]) = two_above_one(cx);
+    let half = whole_box(cx, &fx, right);
+    let from = grip_at(cx, &fx, below, Grip::Bar);
+    let to = edge(half, Side::Down, 30.);
+    hold(cx, &fx, from, to);
+    let lit = lit(cx, &fx).expect("lit");
+    assert_eq!((lit.left(), lit.right()), (half.left(), half.right()));
+    assert_eq!(lit.bottom(), half.bottom());
+    assert!((lit.size.height / half.size.height - 0.5).abs() < 0.02);
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, right, below]);
+    assert_side(cx, &fx, (below, right), Side::Down, "below one");
+    assert_side(cx, &fx, (below, left), Side::Right, "beside the other");
+}
+
+/// Between its top and bottom the pane next to the one dragged is a place
+/// whole: dropped anywhere there, the two change places.
+#[gpui_kit::test]
+fn a_pane_changes_places_with_its_neighbour(cx: &mut TestAppContext) {
+    for inset in [40., 200.] {
+        let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+        let other = whole_box(cx, &fx, right);
+        let from = grip_at(cx, &fx, left, Grip::Bar);
+        let to = edge(other, Side::Left, inset);
+        hold(cx, &fx, from, to);
+        assert_same_box(lit(cx, &fx).expect("lit"), other, "its whole box");
+        release(cx, &fx, to);
+        assert_eq!(panes(cx, &fx), [right, left]);
+        assert_same_box(whole_box(cx, &fx, left), other, "in its place");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// #2486: at an edge several panes share, a strip along it is for them all
+/// together. Of two panes above a third, one can so have the whole right,
+/// over itself, over the third and past the edge; further in it goes beside
+/// the one pane, as before.
+#[gpui_kit::test]
+fn a_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    let all = |cx: &mut TestAppContext, fx: &Fixture, ids: &[PaneId]| {
+        let boxes: Vec<_> = ids.iter().map(|id| whole_box(cx, fx, *id)).collect();
+        boxes.into_iter().reduce(|a, b| a.union(&b)).unwrap()
+    };
+    for (case, side) in [
+        ("over itself", Side::Right),
+        ("over the one below", Side::Right),
+        ("past the edge", Side::Right),
+        ("over the other", Side::Left),
+    ] {
+        let (fx, [left, right, below]) = two_above_one(cx);
+        let room = all(cx, &fx, &[left, right, below]);
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let to = match case {
+            "over itself" => edge(whole_box(cx, &fx, right), side, 20.),
+            "over the one below" => edge(whole_box(cx, &fx, below), side, 20.),
+            "past the edge" => edge(whole_box(cx, &fx, right), side, -4.),
+            _ => edge(whole_box(cx, &fx, left), side, 20.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(highlight.size.height, room.size.height, "{case}: all of it");
+        release(cx, &fx, to);
+        assert_side(cx, &fx, (right, left), side, case);
+        assert_side(cx, &fx, (right, below), side, case);
+        assert_same_box(highlight, whole_box(cx, &fx, right), case);
+        let (l, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, below));
+        assert_eq!(
+            (l.left(), l.right()),
+            (b.left(), b.right()),
+            "{case}: a column"
+        );
+
+        // There already: the same strip keeps it where it is.
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let own = whole_box(cx, &fx, right);
+        let to = edge(own, side, 20.);
+        hold(cx, &fx, from, to);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, case);
+        release(cx, &fx, to);
+        assert_eq!(whole_box(cx, &fx, right), own, "{case}");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+
+    // Further in it is beside the one below alone.
+    let (fx, [left, right, below]) = two_above_one(cx);
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    let to = edge(whole_box(cx, &fx, below), Side::Right, 120.);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_side(cx, &fx, (right, below), Side::Right, "beside one");
+    assert_eq!(panes(cx, &fx), [left, below, right]);
+    let (l, r) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
+    assert!(l.right() == r.right() && l.bottom() <= r.top());
+}
+
+/// What opens in a new pane can take a whole side too: a bookmark below two
+/// panes side by side, and a tab.
+#[gpui_kit::test]
+fn a_new_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture_without_controls(cx);
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            // A third tab keeps the strip, so the panes' area, as it was.
+            open_tab(cx, &fx, "work/other");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let to = edge(whole_box(cx, &fx, old[0]), Side::Down, 20.);
+        match tab {
+            true => hold_tab(cx, &fx, 1, to),
+            false => {
+                let from = bookmark(cx, &fx);
+                hold(cx, &fx, from, to);
+            }
+        }
+        let highlight = lit(cx, &fx).expect("lit");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], old[1], new], "{tab}");
+        for old in &old {
+            assert_side(cx, &fx, (new, *old), Side::Down, "below both");
+        }
+        assert_same_box(highlight, whole_box(cx, &fx, new), "where it was lit");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// The side a pane is on already is offered over itself: its own box lights, and a drop there changes nothing. Where it was picked
+/// up, off the panes and after Escape nothing lights.
+#[gpui_kit::test]
+fn a_pane_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    let from = grip_at(cx, &fx, left, Grip::Bar);
+    let (own, other) = (frame(cx, &fx, left), frame(cx, &fx, right));
+    for at in [edge(own, Side::Left, 40.), edge(own, Side::Right, 40.)] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow));
+        release(cx, &fx, at);
+        assert_eq!(panes(cx, &fx), [left, right]);
+        assert_eq!(frame(cx, &fx, left), own);
+        assert_eq!(active(cx, &fx), right, "nor is it focused");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    let near = from + point(px(-30.), px(10.));
+    for at in [near, point(other.center().x, px(799.))] {
+        hold(cx, &fx, from, at);
+        assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::OperationNotAllowed));
+        release(cx, &fx, at);
+        assert_eq!(panes(cx, &fx), [left, right]);
+        assert_eq!(active(cx, &fx), right, "nor is it focused");
+    }
+    let to = edge(other, Side::Right, 40.);
+    hold(cx, &fx, from, to);
+    assert!(lit(cx, &fx).is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "Escape");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, right]);
+}
+
+/// The bar and its breadcrumbs still take a click, and a lone pane's bar
+/// drags nothing.
+#[gpui_kit::test]
+fn a_click_on_the_bar_is_still_a_click(cx: &mut TestAppContext) {
+    let (fx, left, _) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    let bar = grip_at(cx, &fx, left, Grip::Bar);
+    press(cx, &fx, bar);
+    release(cx, &fx, bar);
+    assert_eq!(active(cx, &fx), left);
+    let editing = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, cx| ws.address_field(cx));
+    assert!(editing(cx).is_some(), "the bar edits");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+
+    let area = frame(cx, &fx, left);
+    let all = cx.update_window(fx.handle, |_, w, _| crumbs(w, area));
+    let crumb = all.unwrap().iter().rev().nth(1).expect("a parent").center();
+    press(cx, &fx, crumb);
+    release(cx, &fx, crumb);
+    assert_eq!(folder(cx, &fx, left), "work", "the crumb opens");
+
+    let fx = fixture(cx);
+    let pane = active(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let bar = find(cx, &fx, "breadcrumbs").unwrap();
+    let from = point(bar.right() - px(16.), bar.center().y);
+    hold(cx, &fx, from, area.center());
+    assert!(cx.update(|cx| !cx.has_active_drag()), "a lone pane");
+    release(cx, &fx, area.center());
+    assert_eq!(panes(cx, &fx), [pane]);
+}
+
+// ── The preview to another edge (#2469) ──────────────────────────────────
+
+/// What the preview is dragged by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PreviewGrip {
+    /// The dots at its top, over a file with the info rows hidden.
+    Handle,
+    /// The name over a file.
+    Header,
+    /// Nothing selected: the whole pane.
+    Empty,
+    /// The title in a framed layout's border.
+    Title,
+}
+
+fn with_preview(
+    cx: &mut TestAppContext,
+    grip: PreviewGrip,
+    settings: impl FnOnce(&mut Settings),
+) -> Fixture {
+    let fx = fixture_with(cx, |s| {
+        s.show_preview_pane = true;
+        s.show_preview_info = grip == PreviewGrip::Header;
+        settings(s);
+    });
+    if grip != PreviewGrip::Empty {
+        cx.simulate_keystrokes(fx.handle, "n o");
+        settle(cx, &fx);
+        let empty = find(cx, &fx, "preview-empty");
+        assert_eq!(empty, None, "notes.txt is previewed");
+    }
+    fx
+}
+
+fn preview_grip_at(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip) -> Point<Pixels> {
+    let id = match grip {
+        PreviewGrip::Handle => "preview-move",
+        PreviewGrip::Header => "preview-header",
+        PreviewGrip::Empty => "preview-empty",
+        PreviewGrip::Title => {
+            let texts = cx.update_window(fx.handle, |_, w, _| {
+                let texts = gpui_kit::base::test_support::texts(w);
+                let title = texts.into_iter().find(|t| t.text() == "Preview");
+                title.map(|t| t.bounds().center())
+            });
+            return texts.unwrap().expect("its title");
+        }
+    };
+    let grip = find(cx, fx, id).unwrap_or_else(|| panic!("{id} drawn"));
+    grip.center()
+}
+
+/// The preview's whole box, its frame with it.
+fn preview_box(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let framed = find(cx, fx, "preview-box");
+    framed.or_else(|| find(cx, fx, "preview-dock")).unwrap()
+}
+
+/// The room the preview shares with the panes.
+fn dock_room(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let main = find(cx, fx, "main-content").unwrap();
+    let column = pane_column(cx, fx);
+    column.union(&preview_box(cx, fx)).intersect(&main)
+}
+
+fn position(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone())
+}
+
+fn preview_side(dock: &str) -> Side {
+    match dock {
+        "right" => Side::Right,
+        "bottom" => Side::Down,
+        _ => Side::Up,
+    }
+}
+
+/// Carries the preview from `from` to each other dock and drops it there:
+/// it lands in the box that was lit, and its position is saved.
+fn assert_docks(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip, case: &str) {
+    for dock in ["bottom", "top", "right", "top", "bottom", "right"] {
+        let case = format!("{case}, {grip:?} to {dock}");
+        let (before, tab) = (position(cx), panes(cx, fx));
+        let from = preview_grip_at(cx, fx, grip);
+        let to = edge(dock_room(cx, fx), preview_side(dock), 30.);
+        hold(cx, fx, from, to);
+        let highlight = lit(cx, fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(position(cx), before, "{case}: nothing moves yet");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed there");
+        release(cx, fx, to);
+
+        assert_eq!(position(cx), dock, "{case}");
+        let (landed, files) = (preview_box(cx, fx), pane_column(cx, fx));
+        assert_same_box(highlight, landed, &case);
+        let beyond = match preview_side(dock) {
+            Side::Right => landed.left() >= files.right(),
+            Side::Down => landed.top() >= files.bottom(),
+            _ => landed.bottom() <= files.top(),
+        };
+        assert!(beyond, "{case}: {landed:?} beside {files:?}");
+        assert_eq!(panes(cx, fx), tab, "{case}: no pane opens");
+        assert_eq!((lit(cx, fx), glow(cx, fx)), (None, None), "{case}");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: over");
+    }
+}
+
+#[gpui_kit::test]
+fn the_preview_docks_at_the_edge_it_is_dragged_to(cx: &mut TestAppContext) {
+    let layouts = [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        "soft-cards",
+        TERMINAL_ID,
+        "bevel",
+    ];
+    for layout in layouts {
+        let framed = [TERMINAL_ID, "bevel"].contains(&layout);
+        let grips = [PreviewGrip::Handle, PreviewGrip::Header, PreviewGrip::Empty];
+        let title = framed.then_some(PreviewGrip::Title);
+        for grip in grips.into_iter().chain(title) {
+            let fx = with_preview(cx, grip, |s| s.layout_theme = layout.into());
+            assert_docks(cx, &fx, grip, layout);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// Zoomed, over a split and taller than the file list lets it be, it still
+/// lands in the lit box.
+#[gpui_kit::test]
+fn a_tall_preview_docks_in_the_box_that_was_lit(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+            s.layout_theme = layout.into();
+            s.zoom_level = 140.;
+            s.preview_pane_height = 600.;
+        });
+        run(cx, &fx, CommandId::SplitDown);
+        cx.simulate_keystrokes(fx.handle, "n o");
+        settle(cx, &fx);
+        assert_docks(cx, &fx, PreviewGrip::Handle, layout);
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Over itself the preview goes to the edges next to its own, by its own box.
+#[gpui_kit::test]
+fn the_preview_held_over_itself_moves_to_the_next_edge(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |_| {});
+    for (dock, side) in [
+        ("bottom", Side::Down),
+        ("right", Side::Right),
+        ("top", Side::Up),
+        ("right", Side::Right),
+    ] {
+        let own = preview_box(cx, &fx);
+        let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
+        // Well along the edge from the handle, where nothing is lit yet.
+        let to = match side {
+            Side::Up | Side::Down => edge(own, side, 12.) + point(px(80.), px(0.)),
+            Side::Left | Side::Right => edge(own, side, 12.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{dock}: lit"));
+        release(cx, &fx, to);
+        assert_eq!(position(cx), dock);
+        assert_same_box(highlight, preview_box(cx, &fx), dock);
+    }
+}
+
+/// The edge the preview is on is offered too, and a drop there changes
+/// nothing, Auto included. Where it was picked up, off the panes and after
+/// Escape nothing lights.
+#[gpui_kit::test]
+fn the_preview_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+        s.preview_pane_position = "auto".into();
+    });
+    let own = preview_box(cx, &fx);
+    let room = dock_room(cx, &fx);
+    let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
+    let side = find(cx, &fx, "sidebar").expect("sidebar").center();
+    let beside = point(own.left() - px(20.), room.center().y);
+    for at in [edge(own, Side::Right, 40.), beside] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        release(cx, &fx, at);
+        assert_eq!(position(cx), "auto");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    for at in [from + point(px(10.), px(30.)), side] {
+        hold(cx, &fx, from, at);
+        assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::OperationNotAllowed));
+        release(cx, &fx, at);
+        assert_eq!(position(cx), "auto");
+    }
+    let to = edge(room, Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    assert!(lit(cx, &fx).is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "Escape");
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "auto");
+
+    // Dropped, Auto gives way to the edge chosen.
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "bottom");
+}
+
+/// Below a bottom dock's separator the handle leaves it its press, and full
+/// screen has no handle.
+#[gpui_kit::test]
+fn the_preview_handle_leaves_the_separator_and_full_screen_alone(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+        s.preview_pane_position = "bottom".into();
+    });
+    let own = preview_box(cx, &fx);
+    let at = point(own.center().x, own.top() + px(1.));
+    let to = point(at.x, at.y - px(50.));
+    hold(cx, &fx, at, to);
+    assert_eq!(lit(cx, &fx), None, "a resize");
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "bottom");
+    let grown = preview_box(cx, &fx).size.height - own.size.height;
+    assert!((f32::from(grown) - 50.).abs() < 1., "{grown:?}");
+
+    run(cx, &fx, CommandId::OpenLargePreview);
+    assert_eq!(find(cx, &fx, "preview-move"), None);
+}
+
+// ── From any empty space on the preview (#2473) ──────────────────────────
+
+const MARKDOWN: &str = "Alpha beta gamma\n\nend\n";
+
+/// Shows `name`, made of `bytes` (a folder without), in the preview.
+fn previewing(cx: &mut TestAppContext, name: &str, bytes: Option<&[u8]>, info: bool) -> Fixture {
+    let fx = with_preview(cx, PreviewGrip::Empty, |s| s.show_preview_info = info);
+    let path = fx.root.join("docs/inner").join(name);
+    match bytes {
+        Some(bytes) => fs::write(&path, bytes).unwrap(),
+        None => {
+            for child in ["child", "other"] {
+                fs::create_dir_all(path.join(child)).unwrap();
+            }
+        }
+    }
+    cx.dispatch_action(fx.handle, NavigateTo(common::wire(path.parent().unwrap())));
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, &name[..1]);
+    settle(cx, &fx);
+    assert_eq!(find(cx, &fx, "preview-empty"), None, "{name} is previewed");
+    fx
+}
+
+fn picture() -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([90, 120, 200, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+/// The middle of the preview's text that contains `part`.
+fn preview_text(cx: &mut TestAppContext, fx: &Fixture, part: &str) -> Bounds<Pixels> {
+    let own = preview_box(cx, fx);
+    let texts = cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.text().contains(part) && own.contains(&t.bounds().center()))
+            .map(|t| t.bounds())
+            .collect::<Vec<_>>()
+    });
+    *texts
+        .unwrap()
+        .first()
+        .unwrap_or_else(|| panic!("{part:?} drawn in the preview"))
+}
+
+fn selected_text(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    cx.update_window(fx.handle, |_, w, cx| {
+        gpui_kit::base::TextSelection::selected_text(w, cx)
+    })
+    .unwrap()
+}
+
+fn is_fullscreen(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.preview().read(cx).is_fullscreen())
+}
+
+/// Carries the preview from `from` to the bottom, then puts it back.
+fn assert_drags(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, case: &str) {
+    let to = edge(dock_room(cx, fx), Side::Down, 30.);
+    hold(cx, fx, from, to);
+    let highlight = lit(cx, fx).unwrap_or_else(|| panic!("{case}: lit"));
+    release(cx, fx, to);
+    assert_eq!(position(cx), "bottom", "{case}");
+    assert_same_box(highlight, preview_box(cx, fx), case);
+    assert_eq!(selected_text(cx, fx), "", "{case}: selects nothing");
+    assert!(!is_fullscreen(cx, fx), "{case}: clicks nothing");
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| s.preview_pane_position = "right".into());
+    });
+    settle(cx, fx);
+}
+
+/// A press at `from` moved to `to` is not the preview's drag.
+fn assert_stays(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    case: &str,
+) {
+    let before = position(cx);
+    hold(cx, fx, from, to);
+    assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: no drag");
+    assert_eq!(lit(cx, fx), None, "{case}");
+    release(cx, fx, to);
+    assert_eq!(position(cx), before, "{case}");
+}
+
+/// Blank space below any file's content drags the preview, and so does
+/// content with nothing to select: plain text, code, cells, a folder's rows,
+/// a picture, the name and the details.
+#[gpui_kit::test]
+fn the_preview_drags_from_any_empty_space(cx: &mut TestAppContext) {
+    let png = picture();
+    let files: [(&str, Option<&[u8]>, &str); 6] = [
+        ("page.md", Some(MARKDOWN.as_bytes()), ""),
+        ("words.txt", Some(b"plain words"), "plain words"),
+        ("code.rs", Some(b"fn main() {}"), "main"),
+        ("table.csv", Some(b"name,size\nplum,3\n"), "plum"),
+        ("folder", None, ""),
+        ("image.png", Some(&png), ""),
+    ];
+    for (name, bytes, content) in files {
+        for info in [false, true] {
+            let fx = previewing(cx, name, bytes, info);
+            let case = |at: &str| format!("{name}, info {info}, {at}");
+            let area = find(cx, &fx, "preview-content").expect("content");
+            let below = edge(area, Side::Down, 12.);
+            assert_drags(cx, &fx, below, &case("below"));
+            assert_drags(cx, &fx, edge(area, Side::Right, 3.), &case("its margin"));
+            if !content.is_empty() {
+                let at = preview_text(cx, &fx, content).center();
+                assert_drags(cx, &fx, at, &case("on its content"));
+            }
+            if name == "folder" {
+                let row = find(cx, &fx, ("preview-folder-row", 0usize)).expect("a row");
+                assert_drags(cx, &fx, row.center(), &case("a folder's row"));
+            }
+            if info {
+                let header = find(cx, &fx, "preview-header").unwrap().center();
+                assert_drags(cx, &fx, header, &case("header"));
+                let details = find(cx, &fx, "preview-info").unwrap().center();
+                assert_drags(cx, &fx, details, &case("details"));
+            }
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// Text that selects still does, and beside a short line there is no text.
+#[gpui_kit::test]
+fn text_that_selects_keeps_its_press_and_the_space_beside_it_drags(cx: &mut TestAppContext) {
+    let fx = previewing(cx, "page.md", Some(MARKDOWN.as_bytes()), false);
+    let line = preview_text(cx, &fx, "Alpha beta gamma");
+    let from = point(line.left() + px(2.), line.center().y);
+    let to = edge(dock_room(cx, &fx), Side::Down, 30.);
+    assert_stays(cx, &fx, from, to, "over the text");
+    let text = selected_text(cx, &fx);
+    assert!(text.contains("Alpha"), "selected {text:?}");
+
+    let area = find(cx, &fx, "preview-content").unwrap();
+    let short = preview_text(cx, &fx, "end");
+    let beside = point(area.right() - px(24.), short.center().y);
+    assert_drags(cx, &fx, beside, "beside a short line");
+}
+
+/// A picture's click opens it large; let go of where the preview would not
+/// move, the drag that began on it is no click. Large, nothing drags.
+#[gpui_kit::test]
+fn a_drag_from_a_picture_is_not_its_click(cx: &mut TestAppContext) {
+    let png = picture();
+    let fx = previewing(cx, "image.png", Some(&png), false);
+    let at = find(cx, &fx, "preview-image")
+        .expect("the picture")
+        .center();
+    let near = at + point(px(20.), px(8.));
+    hold(cx, &fx, at, near);
+    assert!(cx.update(|cx| cx.has_active_drag()));
+    release(cx, &fx, near);
+    assert!(!is_fullscreen(cx, &fx), "a drag");
+    assert_eq!(position(cx), "right");
+
+    // A shaky click is still one.
+    hold(cx, &fx, at, at + point(px(3.), px(2.)));
+    release(cx, &fx, at + point(px(3.), px(2.)));
+    settle(cx, &fx);
+    assert!(is_fullscreen(cx, &fx), "a click");
+    let area = find(cx, &fx, "preview-image-area").unwrap();
+    let from = edge(area, Side::Down, 8.);
+    assert_stays(cx, &fx, from, area.center(), "large");
+}
+
+/// A long text's scroll bar scrolls it.
+#[gpui_kit::test]
+fn the_previews_scroll_bar_keeps_its_press(cx: &mut TestAppContext) {
+    let long = "a line\n".repeat(400);
+    let fx = previewing(cx, "words.txt", Some(long.as_bytes()), false);
+    let bar = find(cx, &fx, "preview-text-vbar").expect("its bar");
+    let from = point(bar.right() - px(4.), bar.top() + px(12.));
+    let top = preview_text(cx, &fx, "a line").top();
+    assert_stays(cx, &fx, from, from + point(px(0.), px(120.)), "scrolls");
+    let scrolled = preview_text(cx, &fx, "a line").top();
+    assert!(scrolled < top, "{scrolled:?} above {top:?}");
 }
 
 // ── The highlight itself ─────────────────────────────────────────────────

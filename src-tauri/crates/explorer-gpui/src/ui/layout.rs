@@ -26,6 +26,7 @@ use crate::domain::layout::{
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::{hsla, ActiveTheme, Tokens};
 
 /// What the tokens were resolved for.
@@ -34,6 +35,7 @@ struct Key {
     layout: String,
     theme: String,
     premium: bool,
+    dim_unfocused: bool,
     context: LayoutContext,
     backdrop: BackdropInputs,
     layouts: u64,
@@ -142,6 +144,7 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         layout: requested(cx),
         theme: theme_id.clone(),
         premium: settings.premium_theme,
+        dim_unfocused: settings.dim_unfocused_panes,
         context: LayoutContext {
             compact: settings.compact,
             dppx: window.scale_factor(),
@@ -176,13 +179,18 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         premium: settings.premium_theme,
         lookup: &lookup,
     };
-    let resolved = Rc::new(LayoutTokens::resolve(
+    let mut resolved = LayoutTokens::resolve(
         &state.layouts,
         &key.layout,
         &vars,
         key.context,
         key.backdrop,
-    ));
+    );
+    if !key.dim_unfocused {
+        resolved.split_pane.opacity = 1.;
+        resolved.split_hover.opacity = 1.;
+    }
+    let resolved = Rc::new(resolved);
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         *active.cached.borrow_mut() = Some((key, resolved.clone()));
     }
@@ -324,6 +332,8 @@ pub struct FrameText {
     pub flush: bool,
     /// The picture beside the title, in a bevelled frame's title bar.
     pub icon: Option<Picture>,
+    /// What the title moves, dragged.
+    pub grip: Option<PaneGrip>,
 }
 
 /// What `f` adds to the size of a panel's content, across and down (design
@@ -399,7 +409,11 @@ pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx:
             edge()
                 .top_0()
                 .when(!text.title.is_empty(), |d| {
-                    d.child(stub()).child(label(text.title))
+                    let title = label(text.title);
+                    d.child(stub()).child(match text.grip {
+                        Some(grip) => grip.on(title.id("frame-title")).into_any_element(),
+                        None => title.into_any_element(),
+                    })
                 })
                 .child(run()),
         )

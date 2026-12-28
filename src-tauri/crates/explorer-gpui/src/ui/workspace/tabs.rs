@@ -402,6 +402,7 @@ impl WorkspaceView {
                 path: tab
                     .panes()
                     .iter()
+                    .filter(|p| !self.pane_at_home(**p, cx))
                     .filter_map(|p| self.panes.get(p))
                     .map(|p| wire::display(p.read(cx).state.path()))
                     .collect::<Vec<_>>()
@@ -1066,10 +1067,14 @@ impl WorkspaceView {
     // ── Rendering ────────────────────────────────────────────────────
 
     /// Tab `id`'s active pane and its folder, where a drop on the tab goes
-    /// (`windowTabsManager.getTabPath`).
+    /// (`windowTabsManager.getTabPath`). A home screen has none: the folder
+    /// behind it is out of sight.
     fn tab_folder(&self, id: u64, cx: &App) -> Option<FolderDest> {
         let tab = self.model.tabs().iter().find(|t| t.id == id)?;
         let pane = self.panes.get(&tab.active)?.clone();
+        if self.pane_at_home(tab.active, cx) {
+            return None;
+        }
         let path = pane.read(cx).state.path().to_string();
         (!path.is_empty() && !crate::model::trash::is_location(&path)).then_some((pane, path))
     }
@@ -1139,6 +1144,7 @@ impl WorkspaceView {
             .zip(&splits)
             .filter(|(_, split)| split.is_none())
             .map(|(t, _)| match self.panes.get(&t.active) {
+                Some(_) if self.pane_at_home(t.active, cx) => (super::home::TITLE.into(), None),
                 Some(p) => {
                     let pane = p.read(cx);
                     (

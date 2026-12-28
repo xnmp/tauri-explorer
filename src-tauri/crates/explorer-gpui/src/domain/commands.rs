@@ -47,6 +47,7 @@ pub enum CommandId {
     SortBySize,
     SortByType,
     SortByLength,
+    SortByTaken,
     ToggleHidden,
     ToggleManuallyHidden,
     ToggleSidebar,
@@ -55,6 +56,8 @@ pub enum CommandId {
     SidebarIcons,
     ToggleAddressBar,
     ToggleFolderTitle,
+    ToggleNewTabHome,
+    ToggleDimUnfocusedPanes,
     ToggleStatusBar,
     ToggleWindowControls,
     TogglePreviewPane,
@@ -486,6 +489,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(SortBySize, "view.sortBySize", "Sort by Size", View),
     cmd!(SortByType, "view.sortByType", "Sort by Type", View),
     cmd!(SortByLength, "view.sortByLength", "Sort by Length", View),
+    cmd!(
+        SortByTaken,
+        "view.sortByDateTaken",
+        "Sort Images by Date Taken",
+        View
+    ),
     // `view.focusFilesSidebar` (`view-commands.ts:182-195`): hides the
     // sidebar when it shows the Files view, else shows it on that view;
     // Files is the only sidebar view (`sidebar-views.svelte.ts`), so it
@@ -664,6 +673,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Toggle Folder Title",
         View,
         ["pane title", "caption"]
+    ),
+    // Not in the WebView, which always dims them (#2480).
+    cmd!(
+        ToggleDimUnfocusedPanes,
+        "view.toggleDimUnfocusedPanes",
+        "Toggle Dim Unfocused Panes",
+        View,
+        ["split", "inactive", "blur", "fade"]
+    ),
+    cmd!(
+        ToggleNewTabHome,
+        "view.toggleNewTabHome",
+        "Toggle Home Screen in New Tabs and Panes",
+        View,
+        ["start page"]
     ),
     cmd!(
         TogglePreviewPane,
@@ -1189,6 +1213,8 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::ToggleWindowControls, K::ShowWindowControls),
         (C::ToggleAddressBar, K::ShowAddressBar),
         (C::ToggleFolderTitle, K::ShowFolderTitle),
+        (C::ToggleNewTabHome, K::NewTabHome),
+        (C::ToggleDimUnfocusedPanes, K::DimUnfocusedPanes),
         (C::TogglePreviewInfo, K::ShowPreviewInfo),
         (C::ToggleStatusBar, K::ShowStatusBar),
         (C::ToggleGitStatus, K::GitStatus),
@@ -1306,6 +1332,8 @@ pub struct Availability {
     /// The active tab is split (switch, focus, close and cross-pane
     /// commands need a second pane).
     pub split: bool,
+    /// Another pane has a folder to copy or move the selection to.
+    pub transfer_target: bool,
     /// The active pane's selection is one image the crop encoder keeps
     /// (`selectedCropImage`).
     pub crop_target: bool,
@@ -1324,6 +1352,8 @@ pub struct Availability {
     /// command registry: only its own keys and the list's run
     /// ([`runs_in_picker`]).
     pub picking: bool,
+    /// The active pane shows the home screen: it has no folder yet (#2488).
+    pub home: bool,
 }
 
 /// The commands a file picker window runs: the keys `FilePicker.svelte`
@@ -1347,12 +1377,64 @@ pub fn runs_in_picker(id: CommandId) -> bool {
     )
 }
 
+/// The commands that act on or look at the folder a pane shows. A pane on
+/// its home screen has none.
+fn needs_folder(id: CommandId) -> bool {
+    use CommandId::*;
+    if matches!(
+        spec(id).category,
+        Category::File | Category::Edit | Category::Selection | Category::Bookmarks
+    ) {
+        return true;
+    }
+    matches!(
+        id,
+        FocusAddressBar
+            | GoUp
+            | Refresh
+            | PeekFolder
+            | CollapseAllPeeks
+            | ToggleLineage
+            | ViewDetails
+            | ViewList
+            | ViewTiles
+            | ViewImages
+            | SetDefaultViewMode
+            | SortByName
+            | SortByModified
+            | SortBySize
+            | SortByType
+            | SortByLength
+            | SortByTaken
+            | SetListColumns
+            | SetTileSize
+            | ToggleMillerColumns
+            | MillerLayers0
+            | MillerLayers1
+            | MillerLayers2
+            | MillerLayers3
+            | ToggleScmPanel
+            | ToggleAddressBar
+            | OpenLargePreview
+            | GitShowGraph
+            | GitFetch
+            | GitOpenIssues
+            | OpenTerminal
+            | InsertPathsIntoTerminal
+            | OpenContentSearch
+            | FilterCurrentDir
+    )
+}
+
 /// Whether `id` is offered right now. Graph commands need the graph; the
 /// file list's Refresh gives F5 to the graph while it is shown; the graph
 /// toggle needs its feature flag (`when: settingsStore.enableGitGraph`).
 pub fn available(id: CommandId, ctx: Availability) -> bool {
     use CommandId::*;
     if ctx.picking && !runs_in_picker(id) {
+        return false;
+    }
+    if ctx.home && needs_folder(id) {
         return false;
     }
     match id {
@@ -1380,7 +1462,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         OpenWorkspace => ctx.has_workspaces,
         ClearRecentFiles => ctx.has_recent,
         FocusNextPane | FocusPaneLeft | FocusPaneRight | FocusPaneUp | FocusPaneDown
-        | ClosePane | CopyToOtherPane | MoveToOtherPane => ctx.split,
+        | ClosePane => ctx.split,
+        CopyToOtherPane | MoveToOtherPane => ctx.transfer_target,
         PeekFolder => ctx.peek_target,
         CollapseAllPeeks => ctx.peek_enabled,
         ToggleLineage => ctx.lineage_offered,
@@ -1815,6 +1898,7 @@ mod tests {
             several_tabs: true,
             can_restore_tab: true,
             split: true,
+            transfer_target: true,
             ..fresh
         };
         for id in [
@@ -2173,9 +2257,10 @@ mod tests {
         // the rest hold t-a-b as a subsequence (15).
         let tab = ranked("tab");
         assert_eq!(
-            tab[..6],
+            tab[..7],
             [
                 (NewTab, 140),
+                (ToggleNewTabHome, 115),
                 (ToggleTabTitleGitRoot, 115),
                 (CloseTab, 115),
                 (RestoreClosedTab, 115),
@@ -2183,7 +2268,7 @@ mod tests {
                 (PrevTab, 115),
             ]
         );
-        assert!(tab[6..].iter().all(|(_, s)| *s == 15), "{tab:?}");
+        assert!(tab[7..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     /// `command-definitions.test.ts` "gives fresh installs VSCode's panel

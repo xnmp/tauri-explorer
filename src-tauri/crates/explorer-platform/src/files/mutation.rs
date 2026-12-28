@@ -34,6 +34,14 @@ pub struct CopyObservation {
 #[cfg(not(target_os = "linux"))]
 pub enum CopyObservation {}
 
+/// An entry an effect moved to the trash, and what Undo restores it from.
+#[derive(Clone, Debug)]
+pub struct Trashed {
+    /// Its physical wire path before.
+    pub path: String,
+    pub artifact: std::sync::Arc<super::trash_artifact::TrashArtifact>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct FileMutationReceipt {
     pub path: String,
@@ -48,6 +56,10 @@ pub struct FileMutationReceipt {
     pub warning: Option<String>,
     #[serde(skip)]
     pub publication: Option<std::sync::Arc<PublishedEntry>>,
+    /// The entry this effect replaced: Undo restores it after removing the
+    /// replacement.
+    #[serde(skip)]
+    pub displaced: Option<Trashed>,
     /// A relocation whose entry was already at the requested destination. It
     /// changed nothing, so it must produce no inverse and must not advance
     /// history — path comparison cannot decide this, because the requested
@@ -135,6 +147,7 @@ impl FileMutationReceipt {
             relocation: None,
             warning: None,
             publication: None,
+            displaced: None,
             unchanged: false,
         }
     }

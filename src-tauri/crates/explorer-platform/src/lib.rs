@@ -29,6 +29,7 @@ pub mod durable_dir;
 pub mod environment;
 pub mod error;
 pub mod executor;
+pub mod exif;
 pub mod fal;
 pub mod file_history;
 pub mod file_mutation;

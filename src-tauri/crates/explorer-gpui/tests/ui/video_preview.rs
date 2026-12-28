@@ -101,6 +101,7 @@ fn fixture_with(
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = blocking;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());

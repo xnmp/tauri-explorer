@@ -11,6 +11,8 @@ pub const MIN_PANEL_COLUMNS: usize = 3;
 pub const PANEL_INSET: f32 = 12.0;
 /// Whitespace between a band and its row, and after a band.
 pub const BAND_GAP: f32 = 12.0;
+/// The grid's padding above its first row and below its last.
+pub const GRID_PAD: f32 = 8.0;
 /// A stacked panel's label, and the whitespace above it.
 pub const STACKED_LABEL_HEIGHT: f32 = 30.0;
 pub const STACKED_MARGIN: f32 = STACKED_LABEL_HEIGHT + 16.0;
@@ -319,7 +321,9 @@ pub fn panel_content_rows(count: usize, cols: usize) -> usize {
     count.div_ceil(cols.max(1)).max(1)
 }
 
-/// One tile row up to 70% of the scrollport.
+/// One tile row up to 70% of the scrollport, or less where that would not
+/// fit under its folder's row: opening a folder of the first row then never
+/// has to scroll that row away to show the panel (#2508).
 pub fn height_bounds(row_height: f32, viewport_height: f32) -> (f32, f32) {
     let min = row_height + PANEL_PAD_Y;
     let viewport = if viewport_height.is_finite() {
@@ -327,7 +331,8 @@ pub fn height_bounds(row_height: f32, viewport_height: f32) -> (f32, f32) {
     } else {
         0.0
     };
-    (min, min.max((0.7 * viewport).round()))
+    let beside_row = viewport - 2.0 * GRID_PAD - row_height - BAND_GAP;
+    (min, min.max((0.7 * viewport).min(beside_row).round()))
 }
 
 /// Default preferred height: min(panel width, 3.5 tile rows + padding).
@@ -1325,6 +1330,15 @@ pub(crate) mod tests {
         );
         assert_eq!(band_height(&[(f32::NAN, 50.0)], bounds), 122.0);
         assert_eq!(default_height(1000.0, 102.0), 3.5 * 102.0 + PANEL_PAD_Y);
+        // A short viewport: a panel at its tallest still fits under its row,
+        // both inside the grid's padding; never less than one tile row.
+        for viewport in [260.0, 300.0, 380.0, 450.0] {
+            let (min, max) = height_bounds(102.0, viewport);
+            assert!(max >= min);
+            assert!(max + 102.0 + BAND_GAP + 2.0 * GRID_PAD <= viewport + 0.5);
+        }
+        assert_eq!(height_bounds(102.0, 100.0), (122.0, 122.0));
+        assert_eq!(height_bounds(102.0, f32::NAN), (122.0, 122.0));
     }
 
     fn input(columns: usize) -> TileInput {

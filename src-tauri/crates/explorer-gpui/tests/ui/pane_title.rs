@@ -52,6 +52,7 @@ fn fixture(
     let home = common::wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = ui::app_state::BlockingPool::Executor;
         state.home = home;
         state.watcher = Rc::new(ManualWatcher::default());
@@ -264,6 +265,7 @@ fn default_splits_one_flat_surface(cx: &mut TestAppContext) {
             s.zoom_level = zoom;
             s.translucency = translucency;
             s.show_address_bar = address_bar;
+            s.dim_unfocused_panes = true;
         });
         run(cx, &fx, view);
         run(cx, &fx, CommandId::SplitRight);
@@ -308,7 +310,7 @@ fn default_splits_one_flat_surface(cx: &mut TestAppContext) {
             colour(cx, &fx, point(f.left() + px(3.), f.bottom() - px(9.)))
         };
         let (idle, focused) = (fill(cx, &frames[0]), fill(cx, &frames[2]));
-        assert_ne!(idle, focused, "{case}: the focused pane is lighter");
+        assert_ne!(idle, focused, "{case}: the others are dimmed");
         // Untitled, a line along its top tells the focus.
         for id in &ids {
             let line = find(cx, &fx, format!("pane-focus-line-{id}"));

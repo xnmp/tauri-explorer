@@ -880,15 +880,20 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
                 });
             }
         }
+        // Photos sit in rows of their own widths, on no tracks.
+        ViewMode::Tiles if state.shows_images() => {}
         ViewMode::Tiles if state.tree().is_none() => {
             // `autoFillColumns(contentWidth - 16, gridMinWidth, gap)` over
             // the pane's width (not the scrollport's), and tracks of
-            // `minmax(0, 1fr)` over what the scrollbar leaves.
+            // `minmax(0, 1fr)` over what the scrollbar leaves. What a bar
+            // wider than the padding needs beyond it stays clear without
+            // one too, for the bar a peek may bring (#2508).
             let layout = state.tile_layout;
             let design = list.width() / tk.scale - 16.0;
             let columns =
                 (((design + layout.gap) / (layout.min_width + layout.gap)).floor() as usize).max(1);
-            let right = vbar.map_or(list.x1, |b| b.x0);
+            let spare = (tk.scrollbar().gutter - 8.0).max(0.0) * tk.scale;
+            let right = vbar.map_or(list.x1 - spare, |b| b.x0);
             let gutter = list.x1 - right;
             s.grids.push(Grid {
                 name: "tiles".into(),

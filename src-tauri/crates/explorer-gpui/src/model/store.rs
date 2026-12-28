@@ -136,6 +136,9 @@ pub struct Store {
     /// shape (`domain::sort_prefs`).
     #[serde(default, deserialize_with = "lenient_or_default")]
     pub sort_prefs: crate::domain::sort_prefs::SortPrefs,
+    /// Per-folder sorts of the Images view (`model::photos`).
+    #[serde(default, deserialize_with = "lenient_or_default")]
+    pub photo_sort_prefs: crate::domain::sort_prefs::SortPrefs,
     /// Saved named workspaces (`explorer-workspaces`, #228): renaming a
     /// split tab saves one; "Workspaces: Open..." restores it.
     #[serde(default, deserialize_with = "lenient_or_default")]

@@ -99,6 +99,7 @@ fn fixture(cx: &mut TestAppContext, saved: impl FnOnce(&Path) -> Option<String>)
     let store_for_app = store.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(store_for_app));
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());

@@ -109,6 +109,7 @@ fn fixture_config_watch(
     }
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(store));
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();

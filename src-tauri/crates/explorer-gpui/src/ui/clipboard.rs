@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, AsyncApp, AsyncWindowContext, Task, WeakEntity};
 
-use crate::domain::clipboard::{Content, Op, Snapshot};
+use crate::domain::clipboard::{Content, Lead, Offer, Op, Snapshot};
 use crate::domain::wire;
 use crate::model::clipboard::OsClipboard;
 use crate::ui::app_state::AppState;
@@ -16,6 +16,72 @@ use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 /// Applies an observation and repaints every window when it changed.
 pub fn apply(snapshot: &Snapshot, cx: &mut App) {
     if cx.global_mut::<AppState>().clipboard.apply(snapshot) {
+        changed(cx);
+    }
+}
+
+/// The mirror changed: repaints every window and brings the card's offer in
+/// step. The offer waits for a look at its first file, and there is none for
+/// a file that is gone, as a finished Cut's are from the OS clipboard's list.
+fn changed(cx: &mut App) {
+    cx.refresh_windows();
+    let state = cx.global_mut::<AppState>();
+    let wanted = state.clipboard.offered();
+    if wanted.as_ref() == state.clipboard_offer.as_ref().map(|o| &o.content) {
+        return;
+    }
+    state.clipboard_offer = None;
+    let Some(content) = wanted else { return };
+    let first = wire::native(&content.paths[0]);
+    let look = AppState::spawn_blocking(cx, move || {
+        let meta = std::fs::metadata(first).ok()?;
+        let modified = meta.modified().ok();
+        let since = modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok());
+        Some(Lead {
+            is_dir: meta.is_dir(),
+            version: (
+                since.map(|d| d.as_secs() as i64),
+                since.map_or(0, |d| d.subsec_nanos()),
+                meta.len(),
+            ),
+        })
+    });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let Some(lead) = look.await else { return };
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            if state.clipboard.offered().as_ref() == Some(&content) {
+                state.clipboard_offer = Offer::new(content, lead);
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Shows the card for what was just copied or cut, also when it was
+/// dismissed, or pasted, for the same files before.
+fn offer_anew(cx: &mut App) {
+    cx.global_mut::<AppState>().clipboard_offer = None;
+    changed(cx);
+}
+
+/// Looks for another program's files as a window gains focus, where that
+/// goes unnoticed ([`OsClipboard::observe`]).
+pub fn observe(cx: &mut App) {
+    let read = AppState::get(cx).os_clipboard.observe();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Ok(Some(snapshot)) = read.await {
+            cx.update(|cx| apply(&snapshot, cx));
+        }
+    })
+    .detach();
+}
+
+/// Changes the card's offer, if there is one, in every window.
+pub fn update_offer(cx: &mut App, change: impl FnOnce(&mut Offer)) {
+    if let Some(offer) = &mut cx.global_mut::<AppState>().clipboard_offer {
+        change(offer);
         cx.refresh_windows();
     }
 }
@@ -35,11 +101,14 @@ pub fn reconcile(cx: &mut App) -> Task<Option<Snapshot>> {
 /// shows once the worker proved it owns the OS clipboard. The latest job
 /// re-reads the worker afterwards, success or not.
 pub fn publish(paths: Vec<String>, op: Op, cx: &mut App) -> Task<Result<Snapshot, String>> {
-    let job = cx.global_mut::<AppState>().clipboard.begin(Content {
+    let state = cx.global_mut::<AppState>();
+    let job = state.clipboard.begin(Content {
         paths: paths.clone(),
         op,
     });
-    cx.refresh_windows();
+    if op == Op::Copy {
+        offer_anew(cx);
+    }
     let write = AppState::get(cx).os_clipboard.publish(paths, op);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = write.await;
@@ -48,11 +117,15 @@ pub fn publish(paths: Vec<String>, op: Op, cx: &mut App) -> Task<Result<Snapshot
                 .global_mut::<AppState>()
                 .clipboard
                 .finish(job, result.as_ref().ok());
-            cx.refresh_windows();
+            match latest && op == Op::Cut && result.is_ok() {
+                true => offer_anew(cx),
+                false => cx.refresh_windows(),
+            }
             latest
         });
-        if latest {
-            cx.update(reconcile).await;
+        // The card waits for this: a refused Cut leaves what was offered.
+        if latest && cx.update(reconcile).await.is_none() {
+            cx.update(changed);
         }
         result
     })

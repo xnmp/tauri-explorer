@@ -632,11 +632,11 @@ fn each_plugin_row_shows_its_manifest_description(cx: &mut TestAppContext) {
     for (row, want) in [
         (
             "plugin-row-ai-rename",
-            "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to the language model you set up in Settings → AI, only when you invoke the action.",
         ),
         (
             "plugin-row-ai-organize",
-            "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to the language model you set up in Settings → AI, only when you invoke the action.",
         ),
         (
             "plugin-row-ai-columns",

@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::tiles::{row_edges, GRID_TOP, GRID_X};
 use super::{PaneEvent, PaneView, RowTexts};
-use crate::domain::file_view::{Cell, ItemSizes, Layout, Move, Rect, Row, Sizes};
+use crate::domain::file_view::{Cell, ItemSizes, Layout, Move, Rect, Row, Sizes, Spots};
 use crate::domain::file_view::{ITEM_BORDER, ITEM_HINT, ITEM_LABEL, ITEM_PAD};
 use crate::domain::linked_tiles::{Band, EndAt, Net, ARROW_LENGTH, ARROW_WIDTH};
 use crate::domain::menu::{MenuEntry, MenuItem};
@@ -523,13 +523,8 @@ impl PaneView {
     }
 
     fn reveal_file_rect(&self, rect: Rect) {
-        let view = self.design_viewport().1;
-        let top = self.file_scroll_top();
-        if rect.y < top + GRID_TOP {
-            self.set_file_scroll_top(rect.y - GRID_TOP);
-        } else if rect.y + rect.height > top + view - GRID_TOP {
-            self.set_file_scroll_top(rect.y + rect.height + GRID_TOP - view);
-        }
+        let (top, view) = (self.file_scroll_top(), self.clear_height());
+        self.set_file_scroll_top(reveal_top(top, view, rect.y, rect.y + rect.height));
     }
 
     // ── Keyboard ──────────────────────────────────────────────────────────
@@ -544,6 +539,22 @@ impl PaneView {
         let Some(layout) = self.drawn_file_layout().filter(|_| !mods.alt) else {
             return false;
         };
+        if let Some(next) = self.step_spots(layout.spots(), key, mods) {
+            self.files.revealed = Some(layout.spots().path(next));
+            self.reveal_file_tile();
+            cx.notify();
+        }
+        true
+    }
+
+    /// Moves the cursor among `spots`, selecting as the modifiers say;
+    /// returns where it went.
+    pub(super) fn step_spots(
+        &mut self,
+        spots: &Spots,
+        key: NavKey,
+        mods: NavModifiers,
+    ) -> Option<usize> {
         let step = match key {
             NavKey::Up => Move::Up,
             NavKey::Down => Move::Down,
@@ -554,15 +565,12 @@ impl PaneView {
             NavKey::PageUp => Move::PageUp,
             NavKey::PageDown => Move::PageDown,
         };
-        let spots = layout.spots();
         let cursor = self
             .state
             .selection
             .cursor()
             .and_then(|c| spots.index_of(c));
-        let Some(next) = spots.step(step, cursor, self.design_viewport().1) else {
-            return true;
-        };
+        let next = spots.step(step, cursor, self.design_viewport().1)?;
         let change = if mods.shift {
             SelectionChange::Extend
         } else if mods.ctrl {
@@ -571,10 +579,7 @@ impl PaneView {
             SelectionChange::Replace
         };
         self.state.selection.move_to(spots, next, change);
-        self.files.revealed = Some(spots.path(next));
-        self.reveal_file_tile();
-        cx.notify();
-        true
+        Some(next)
     }
 
     // ── Pointer ───────────────────────────────────────────────────────────
@@ -826,7 +831,7 @@ impl PaneView {
         };
         self.hold_file_view_anchor(anchor, &layout);
         let view = self.design_viewport().1;
-        let max = (layout.height - view).max(0.0);
+        let max = (layout.height - self.clear_height()).max(0.0);
         if self.file_scroll_top() > max {
             self.set_file_scroll_top(max);
         }
@@ -909,7 +914,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.height))
+                    .h(tk.px(layout.height + self.clipboard_room))
                     .child(self.scroller_probe())
                     // Connectors first, so every tile paints over them.
                     .children(lines)
@@ -1259,7 +1264,7 @@ impl PaneView {
             size,
             form: ThumbForm::Full,
         };
-        self.covering_thumbnail(key, name, (width, height), tk, cx)
+        self.covering_thumbnail(key, name, (width, height), px(0.), tk, cx)
     }
 
     /// In place of a picture there is none of: a spinner while it is made.
@@ -1314,7 +1319,7 @@ impl PaneView {
             .filter(|_| !item.busy)
             .and_then(|p| match (entry, &texts) {
                 (Some(pos), Some(texts)) => self.thumb_key(pos, texts, tile_size).and_then(|k| {
-                    self.covering_thumbnail(k, &texts.name, (inner, sizes.image), tk, cx)
+                    self.covering_thumbnail(k, &texts.name, (inner, sizes.image), px(0.), tk, cx)
                 }),
                 _ => self.loose_thumbnail(p, item.version, tile_size, (inner, sizes.image), tk, cx),
             })
@@ -1775,6 +1780,18 @@ impl PaneView {
             drawing.step((step.x0, step.x1, step.y), on);
         }
         drawing.element(row.band_top, band, tk)
+    }
+}
+
+/// Where a list `view` high, scrolled to `top`, scrolls to show what lies
+/// between `y0` and `y1`: no further than it must.
+pub(super) fn reveal_top(top: f32, view: f32, y0: f32, y1: f32) -> f32 {
+    if y0 < top + GRID_TOP {
+        y0 - GRID_TOP
+    } else if y1 > top + view - GRID_TOP {
+        y1 + GRID_TOP - view
+    } else {
+        top
     }
 }
 

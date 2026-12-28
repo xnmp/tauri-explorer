@@ -109,11 +109,12 @@ impl WorkspaceView {
     /// setting (#2387). A picker's always does.
     pub(crate) fn shows_address_bar(&self, pane: PaneId, cx: &App) -> bool {
         self.file_picker.is_some()
-            || self
-                .panes
-                .get(&pane)
-                .and_then(|p| p.read(cx).state.address_bar)
-                .unwrap_or(AppState::get(cx).settings.show_address_bar)
+            || !self.pane_at_home(pane, cx)
+                && self
+                    .panes
+                    .get(&pane)
+                    .and_then(|p| p.read(cx).state.address_bar)
+                    .unwrap_or(AppState::get(cx).settings.show_address_bar)
     }
 
     /// The picker's panel switches as drawn.

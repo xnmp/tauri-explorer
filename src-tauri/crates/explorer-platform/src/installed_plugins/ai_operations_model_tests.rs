@@ -3184,7 +3184,22 @@ impl Machine {
                     let operation = {
                         let ops = self.operations.borrow();
                         let op = &ops[index];
-                        (!op.removed && !op.paid_success)
+                        // Until the ledger has the provider's rejection, a
+                        // successful process reply may be the paid original,
+                        // and settlement refuses to release it (#2528).
+                        let unproven = op.captured_process_reply
+                            && op.spool_status == 0
+                            && checked(
+                                self.store()
+                                    .provider_receipt(&op.consumer.package_id, &op.id),
+                            )?
+                            .is_none_or(|r| {
+                                !matches!(
+                                    r["execution"]["state"].as_str(),
+                                    Some("failed" | "cancelled")
+                                )
+                            });
+                        (!op.removed && !op.paid_success && !unproven)
                             .then(|| (op.consumer.package_id.clone(), op.id.clone()))
                     };
                     if let Some((consumer, operation)) = operation {
@@ -5147,6 +5162,40 @@ fn model_issue_1405_counterexample() {
     }
     m.quiesce()
         .unwrap_or_else(|cause| panic!("quiesce: {cause}"));
+}
+/// #2528: the write of the provider's rejection is lost, so the ledger holds
+/// a successful process reply and nothing against it. Settlement must refuse
+/// until the rejection lands, and then release the reply.
+#[test]
+fn model_reply_outlives_a_rejection_the_ledger_never_recorded() {
+    use Command::*;
+    let mut m = Machine::new();
+    for command in [
+        Admit(2, false),
+        Sweep,
+        Publish(2, 2, true),
+        FencedRepair(2),
+        SettlementCrash(2),
+    ] {
+        m.apply(command)
+            .unwrap_or_else(|cause| panic!("at={command:?}: {cause}"));
+    }
+    let (consumer, operation) = {
+        let ops = m.operations.borrow();
+        (ops[0].consumer.package_id.clone(), ops[0].id.clone())
+    };
+    let retained = |m: &Machine| {
+        m.store()
+            .has_retained_output(&consumer, &operation)
+            .unwrap()
+    };
+    assert!(retained(&m), "the reply must survive the crash");
+    m.apply(Publish(2, 2, false)).unwrap();
+    assert!(!retained(&m), "a recorded rejection supersedes the reply");
+    m.quiesce()
+        .unwrap_or_else(|cause| panic!("quiesce: {cause}"));
+    assert_eq!(m.charges(), 0);
+    assert_eq!(m.disk_bytes(), 0);
 }
 /// Shrunk counterexample from a Windows `Rust platforms` dev-push run
 /// (2026-11-12). A bound CLI reservation is still waiting for its reply when

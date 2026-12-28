@@ -230,16 +230,17 @@ pub fn tile_layout_with(size: ThumbnailSize, compact: bool, show_names: bool) ->
     }
 }
 
-/// The Images view's grid at an Icon Size (#2442): bigger pictures than
-/// Tiles', close together and without names.
+/// The Images view at an Icon Size (#2442): the height its rows of photos
+/// stay near (`domain::photo_rows`), without names. A thumbnail's longer
+/// side is what is generated, for a landscape photo to stay sharp.
 pub fn image_layout(size: ThumbnailSize) -> TileLayout {
     let (display, generate) = match size {
-        ThumbnailSize::Small => (96, 192),
-        ThumbnailSize::Medium => (144, 288),
-        ThumbnailSize::Large => (192, 384),
-        ThumbnailSize::XLarge => (256, 512),
+        ThumbnailSize::Small => (120, 288),
+        ThumbnailSize::Medium => (160, 384),
+        ThumbnailSize::Large => (210, 512),
+        ThumbnailSize::XLarge => (280, 640),
     };
-    // Round the picture, for the selection's fill to show.
+    // The rest is the tile a new entry is named in.
     const PAD: f32 = 4.0;
     TileLayout {
         size,
@@ -305,6 +306,9 @@ pub enum ThumbForm {
     /// The micro thumbnail of a back photo, pixelated and then turned the
     /// same way.
     TiltedMicro(crate::domain::folder_preview::Tilt),
+    /// Not of a file: the tile of the folder at the key's path, whose
+    /// version tells its pictures' (`FolderImages::version`).
+    Folder(crate::domain::folder_tile::Art),
 }
 
 impl ThumbForm {
@@ -319,7 +323,7 @@ impl ThumbKey {
     pub fn micro(&self) -> Self {
         let form = match self.form {
             ThumbForm::Tilted(t) | ThumbForm::TiltedMicro(t) => ThumbForm::TiltedMicro(t),
-            ThumbForm::Full | ThumbForm::Micro => ThumbForm::Micro,
+            _ => ThumbForm::Micro,
         };
         Self {
             form,

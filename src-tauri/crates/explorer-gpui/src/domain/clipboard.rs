@@ -5,6 +5,10 @@
 //! revision, and leases a Cut to exactly one paste (#835, #865, #871).
 //! This module decides what the shell shows and which source a paste uses.
 
+use std::collections::BTreeSet;
+
+use crate::domain::{paths, wire};
+
 /// Copy or Cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
@@ -50,6 +54,98 @@ pub struct Content {
     /// Wire paths.
     pub paths: Vec<String>,
     pub op: Op,
+}
+
+impl Content {
+    /// What it is called: the one file's name, or how many there are.
+    pub fn label(&self) -> String {
+        match self.paths.as_slice() {
+            [one] => wire::display(paths::basename(one)),
+            many => format!("{} items", many.len()),
+        }
+    }
+}
+
+/// What the clipboard card draws of the first file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lead {
+    pub is_dir: bool,
+    /// As [`crate::domain::thumbnails::ThumbKey::version`].
+    pub version: (Option<i64>, u32, u64),
+}
+
+/// The files the clipboard card offers to paste (#2470): those of the last
+/// Copy or Cut, or another program's, shown in folders they did not come
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub content: Content,
+    pub lead: Lead,
+    /// The folders the files are in ([`paths::directory_key`]).
+    sources: BTreeSet<String>,
+    /// The folders a Copy was pasted into already.
+    pasted: BTreeSet<String>,
+    dismissed: bool,
+}
+
+impl Offer {
+    /// `None` without files.
+    pub fn new(content: Content, lead: Lead) -> Option<Self> {
+        let sources: BTreeSet<String> = (content.paths.iter())
+            .filter_map(|p| paths::parent(p))
+            .map(|dir| paths::directory_key(&dir))
+            .collect();
+        (!sources.is_empty()).then_some(Self {
+            content,
+            lead,
+            sources,
+            pasted: BTreeSet::new(),
+            dismissed: false,
+        })
+    }
+
+    /// The first file (wire).
+    pub fn first(&self) -> &str {
+        &self.content.paths[0]
+    }
+
+    /// The name of the first file's folder.
+    pub fn source_name(&self) -> String {
+        let dir = paths::parent(self.first()).unwrap_or_default();
+        match paths::basename(&dir) {
+            "" => wire::display(&dir),
+            name => wire::display(name),
+        }
+    }
+
+    /// Whether `folder` (wire) shows the icon: not the folder the files are
+    /// all in, a copied folder itself, one they were pasted into, or one that
+    /// takes no paste (the Recycle Bin).
+    pub fn shows_in(&self, folder: &str) -> bool {
+        if self.dismissed || folder.contains("://") || self.holds(folder) {
+            return false;
+        }
+        let folder = paths::directory_key(folder);
+        !self.pasted.contains(&folder) && self.sources.iter().any(|s| *s != folder)
+    }
+
+    /// Whether `folder` is, or is in, one of the files.
+    fn holds(&self, folder: &str) -> bool {
+        (self.content.paths.iter()).any(|file| paths::is_within(folder, file))
+    }
+
+    /// `files` were pasted into `folder` (wire). The clipboard may hold
+    /// others by now: those are still to paste there.
+    pub fn pasted_into(&mut self, files: &[String], folder: &str) {
+        if self.content.paths == files {
+            self.pasted.insert(paths::directory_key(folder));
+        }
+    }
+
+    /// Hides the icon until the clipboard changes.
+    pub fn dismiss(&mut self) {
+        self.dismissed = true;
+    }
 }
 
 /// Which source a Paste consumes (`selectPasteSource`, #865).
@@ -144,6 +240,8 @@ pub fn cut_complete(attempted: usize, moved: usize, errors: usize, cancelled: bo
 pub struct Mirror {
     revision: u64,
     content: Option<Content>,
+    /// Another program's files, while the app holds none of its own.
+    external: Vec<String>,
     pending_copy: bool,
     latest_job: u64,
 }
@@ -163,7 +261,22 @@ impl Mirror {
             }),
             _ => None,
         };
+        self.external = match self.content {
+            Some(_) => Vec::new(),
+            None => snapshot.paths.clone(),
+        };
         true
+    }
+
+    /// What Paste would take: the app's own Copy or Cut, or another
+    /// program's files as a Copy.
+    pub fn offered(&self) -> Option<Content> {
+        self.content.clone().or_else(|| {
+            (!self.external.is_empty()).then(|| Content {
+                paths: self.external.clone(),
+                op: Op::Copy,
+            })
+        })
     }
 
     /// Starts a publish: a Copy shows at once; a Cut only once the worker
@@ -379,6 +492,82 @@ mod tests {
         assert_eq!(m.content().unwrap().paths, ["/b"], "the newer copy stays");
         assert!(m.finish(second, None), "a failed write");
         assert_eq!(m.content(), None);
+    }
+
+    const LEAD: Lead = Lead {
+        is_dir: false,
+        version: (Some(1), 0, 1),
+    };
+
+    fn offer(paths: &[&str]) -> Offer {
+        let content = Content {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            op: Op::Copy,
+        };
+        Offer::new(content, LEAD).unwrap()
+    }
+
+    #[test]
+    fn an_offer_shows_away_from_the_files_folder() {
+        let o = offer(&["/home/u/Downloads/a.jpg"]);
+        assert!(o.shows_in("/home/u/Pictures") && o.shows_in("/home/u"));
+        assert!(!o.shows_in("/home/u/Downloads"));
+        assert!(!o.shows_in("/home/u/Downloads/"), "a trailing slash");
+        assert!(!o.shows_in("trash://"), "nothing pastes there");
+        assert_eq!(o.source_name(), "Downloads");
+        assert_eq!(o.content.label(), "a.jpg");
+    }
+
+    #[test]
+    fn a_copied_folder_is_not_offered_inside_itself() {
+        let o = offer(&["/a/trip"]);
+        assert!(!o.shows_in("/a/trip") && !o.shows_in("/a/trip/day 1"));
+        assert!(o.shows_in("/a/trip 2"));
+        let o = offer(&["/a/1", "/b/trip"]);
+        assert!(!o.shows_in("/b/trip"), "nor when it is not the first");
+    }
+
+    #[test]
+    fn files_of_several_folders_show_in_each_of_them() {
+        let o = offer(&["/a/1", "/b/2"]);
+        assert!(o.shows_in("/a") && o.shows_in("/b"));
+        assert_eq!(o.content.label(), "2 items");
+    }
+
+    #[test]
+    fn a_pasted_offer_stays_away_there_and_a_dismissed_one_everywhere() {
+        let mut o = offer(&["/a/1"]);
+        // An earlier paste of other files ends.
+        o.pasted_into(&["/a/2".into()], "/b");
+        assert!(o.shows_in("/b"));
+        o.pasted_into(&["/a/1".into()], "/b/");
+        assert!(!o.shows_in("/b") && o.shows_in("/c"));
+        o.dismiss();
+        assert!(!o.shows_in("/c"));
+    }
+
+    #[test]
+    fn files_at_the_root_and_an_empty_list() {
+        assert_eq!(offer(&["/a"]).source_name(), "/");
+        let none = Content {
+            paths: Vec::new(),
+            op: Op::Copy,
+        };
+        assert_eq!(Offer::new(none, LEAD), None);
+    }
+
+    #[test]
+    fn another_programs_files_are_offered_until_the_app_copies() {
+        let mut m = Mirror::default();
+        assert_eq!(m.offered(), None);
+        assert!(m.apply(&snap(1, None, &["/x"], None)));
+        let offered = m.offered().unwrap();
+        assert_eq!((offered.paths, offered.op), (vec!["/x".into()], Op::Copy));
+        assert_eq!(m.content(), None, "rows do not mark them");
+        assert!(m.apply(&snap(2, Some(&["/a"]), &["/a"], Some(Op::Cut))));
+        assert_eq!(m.offered().unwrap().op, Op::Cut);
+        assert!(m.apply(&snap(3, None, &[], None)));
+        assert_eq!(m.offered(), None);
     }
 
     #[test]

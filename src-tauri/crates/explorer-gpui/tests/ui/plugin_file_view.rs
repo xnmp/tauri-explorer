@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 
 use common::ai::{fixture, Fixture, Scripted};
 use common::layout::{self, Axis, Role};
+use explorer_gpui::domain::clipboard::Op;
 use explorer_gpui::domain::commands::{CommandId, Origin};
 use explorer_gpui::domain::navigation::ViewMode;
 use explorer_gpui::model::plugins::{Memory, Package};
-use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins;
+use explorer_gpui::ui::{self, actions::Run};
 use explorer_platform::installed_plugins::file_view::{FileViewUpdate, UPDATE};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -642,6 +643,35 @@ fn renaming_a_tile_edits_the_file(cx: &mut TestAppContext) {
     assert!(!v.fx.root.join("b.png").exists());
 }
 
+/// The last tile scrolls clear of the clipboard icon (#2470).
+#[gpui_kit::test]
+fn the_last_tile_scrolls_clear_of_the_clipboard_icon(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..300).map(|i| format!("f{i:03}.txt")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let v = View::open(cx, &refs, &[]);
+    v.push(
+        cx,
+        json!({"reset": true, "groups": [{"id": "g0", "title": "cover",
+            "path": v.fx.path(&names[0]), "available": true, "count": 2,
+            "members": [v.fx.path(&names[1])]}]}),
+    );
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copied = elsewhere.path().join("photo.txt");
+    std::fs::write(&copied, "").unwrap();
+    let copied = vec![copied.to_str().unwrap().to_string()];
+    cx.update(|cx| ui::clipboard::publish(copied, Op::Copy, cx).detach());
+    v.fx.settle(cx);
+    v.fx.keys(cx, "end");
+    let pane = v.fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane());
+    let last = v.entry(&names[299]);
+    let (last, icon) = v.fx.with_window(cx, |w, _| {
+        let icon = gpui_kit::SharedString::from(format!("clipboard-icon-{pane}"));
+        let last = gpui_kit::SharedString::from(last);
+        (w.find(last).bounds(), w.find(icon).bounds())
+    });
+    assert!(last.bottom() <= icon.top(), "{last:?} {icon:?}");
+}
+
 #[gpui_kit::test]
 fn a_large_folder_draws_only_the_tiles_near_the_viewport(cx: &mut TestAppContext) {
     let names: Vec<String> = (0..10_000).map(|i| format!("f{i:05}.txt")).collect();
@@ -934,7 +964,19 @@ fn preview_info_follows_the_record_and_shows_the_files_it_names(cx: &mut TestApp
     cx.update(|cx| cx.global_mut::<AppState>().provenance_revision += 1);
     v.fx.settle(cx);
     assert!(shows(cx, "Second") && !shows(cx, "First"));
-    v.click(cx, "preview-section-test.graph:graph.info-file-0".into());
+    // Its press is its own: it does not drag the pane it is on (#2473).
+    let file = "preview-section-test.graph:graph.info-file-0";
+    let (from, files) = v.fx.with_window(cx, |w, _| {
+        let id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(file));
+        let from = w.find(id).bounds().center();
+        (from, w.find("pane-column").bounds())
+    });
+    let to = gpui_kit::point(files.center().x, files.bottom() - gpui_kit::px(30.));
+    common::drag(cx, v.fx.handle, from, to);
+    v.fx.settle(cx);
+    let docked = cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone());
+    assert_eq!(docked, "right");
+    v.click(cx, file.into());
     assert_eq!(v.selected(cx), ["zeta.md"]);
 }
 

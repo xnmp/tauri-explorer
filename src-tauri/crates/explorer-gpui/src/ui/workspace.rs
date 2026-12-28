@@ -22,14 +22,14 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
-use crate::domain::preview::{DockMode, DockPosition};
+use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
 use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
-    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedFrame,
-    SavedLeaf, SavedTab, SavedWindow,
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTab, ClosedTabRecord,
+    SavedFrame, SavedLeaf, SavedTab, SavedWindow,
 };
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -51,6 +51,7 @@ use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
+use crate::ui::pane_grip::{Moves, PaneGrip};
 use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
@@ -68,15 +69,14 @@ mod ai_filter;
 mod caret_picker;
 mod file_picker;
 mod history_menu;
+mod home;
 mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
 
+pub(super) use home::Home;
 pub use notices::ShowToast;
-
-/// The file area a top or bottom preview dock always leaves (#699).
-const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
 /// view, 1.5-unit round stroke (the kit's chevron was thinner, lighter and
@@ -204,6 +204,8 @@ enum FocusReturn {
 /// its navigation bar.
 #[derive(Default)]
 struct PaneHead {
+    /// What stands in the pane's place: the home screen.
+    body: Option<AnyElement>,
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
@@ -217,19 +219,22 @@ struct SplitOwner {
     this: WeakEntity<WorkspaceView>,
     tab: u64,
     epoch: u64,
-    /// Each pane's title and frame foot.
-    captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
+    /// Each pane's title, frame foot and grip.
+    captions: HashMap<PaneId, Caption>,
 }
+
+type Caption = (SharedString, Option<SharedString>, Option<PaneGrip>);
 
 impl SplitOwner {
     /// What pane `id`'s frame says.
     fn frame_text(&self, id: PaneId, active: bool) -> Option<FrameText> {
-        let (title, foot) = self.captions.get(&id)?.clone();
+        let (title, foot, grip) = self.captions.get(&id)?.clone();
         Some(FrameText {
             title,
             foot,
             active,
             icon: Some(Picture::Folder),
+            grip,
             ..Default::default()
         })
     }
@@ -450,7 +455,8 @@ impl WorkspaceView {
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
         crate::ui::jobs::open_window(client, cx);
-        let preview = cx.new(PreviewView::new);
+        let grip = PaneGrip::preview(cx.weak_entity());
+        let preview = cx.new(|cx| PreviewView::new(cx).moved_by(grip));
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
         // settings.json on disk; each window applies what changed to itself.
@@ -471,6 +477,7 @@ impl WorkspaceView {
                 if window.is_window_active() {
                     AppState::window_focused(this.client, cx);
                     AppState::request_prune(cx);
+                    crate::ui::clipboard::observe(cx);
                 } else {
                     // Leaving the window ends any marquee drag, and a
                     // preview resize where it was (`blur` → `owner.cancel`).
@@ -657,6 +664,7 @@ impl WorkspaceView {
         // the graph instead of an address field nobody can see.
         if request.focus_address
             && view.effective_settings(cx).show_address_bar
+            && !view.at_home(cx)
             && view.active_pane().read(cx).graph().is_none()
         {
             view.begin_address_edit(window, cx);
@@ -825,7 +833,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> PaneId {
         let id = self.alloc_pane();
-        let mut state = self.initial_pane_state(&leaf.path, cx);
+        let home = leaf.home && AppState::get(cx).settings.new_tab_home;
+        let path = match home {
+            true => &AppState::get(cx).home,
+            false => &leaf.path,
+        };
+        let mut state = self.initial_pane_state(path, cx);
         if let Some(mode) = leaf.view {
             state.view = mode;
         }
@@ -833,6 +846,10 @@ impl WorkspaceView {
             state.file_view_choice = Some(id).filter(|id| !id.is_empty());
         }
         state.address_bar = leaf.address_bar;
+        if home {
+            self.insert_home_pane(id, state, leaf.path, window, cx);
+            return id;
+        }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -854,11 +871,16 @@ impl WorkspaceView {
                 git_graph: None,
                 file_view: None,
                 address_bar: None,
+                home: false,
             };
             return (leaf, ExpandedPaths::default());
         };
         let leaf = SavedLeaf {
-            path: pane.state.path().to_string(),
+            path: match &pane.home {
+                Some(home) => home.from.clone(),
+                None => pane.state.path().to_string(),
+            },
+            home: pane.home.is_some(),
             view: Some(pane.state.view),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
@@ -927,6 +949,9 @@ impl WorkspaceView {
     fn activate_current_tab_panes(&self, cx: &mut Context<Self>) {
         let ids = self.model.active_tab().panes();
         for id in ids {
+            if self.pane_at_home(id, cx) {
+                continue;
+            }
             if let Some(pane) = self.panes.get(&id).cloned() {
                 pane.update(cx, |p, cx| p.ensure_loaded(cx));
             }
@@ -1148,7 +1173,9 @@ impl WorkspaceView {
             }
             self.preview.update(cx, |p, cx| p.close_diff(cx));
         }
-        let subject = if self.shows_preview(cx) {
+        let subject = if self.shows_preview(cx) && self.at_home(cx) {
+            None
+        } else if self.shows_preview(cx) {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
             let shown = self.preview.read(cx).subject().cloned();
@@ -1344,7 +1371,12 @@ impl WorkspaceView {
             }
         }
         let path = pane.read(cx).state.path().to_string();
-        if self.file_picker.is_none() {
+        if self.at_home(cx) {
+            window.set_window_title(match self.home_alone(cx) {
+                true => home::TITLE,
+                false => home::PANE_TITLE,
+            });
+        } else if self.file_picker.is_none() {
             window.set_window_title(&wire::display(&paths::window_title(
                 &path,
                 Some(&AppState::get(cx).home),
@@ -1381,6 +1413,12 @@ impl WorkspaceView {
             // A pane's first folder is a visit too: the WebView's
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),
+            // The search that had the keyboard is gone.
+            PaneEvent::LeftHome => {
+                if self.model.active_pane() == id {
+                    self.focus_active(window, cx);
+                }
+            }
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
@@ -1455,12 +1493,8 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::TransferToOther(sources, mode) => {
-                if let Some(other) = self
-                    .model
-                    .other_pane(id)
-                    .and_then(|o| self.panes.get(&o))
-                    .cloned()
-                {
+                let other = self.transfer_target(id, cx);
+                if let Some(other) = other.and_then(|o| self.panes.get(&o)).cloned() {
                     let dest = wire::native(other.read(cx).state.path());
                     other.update(cx, |p, cx| {
                         p.transfer(sources.clone(), dest, *mode, window, cx)
@@ -1469,6 +1503,12 @@ impl WorkspaceView {
             }
         }
         cx.notify();
+    }
+
+    /// The pane "Copy to Other Pane" takes `id`'s selection to. One on its
+    /// home screen has no folder to put it in.
+    fn transfer_target(&self, id: PaneId, cx: &App) -> Option<PaneId> {
+        (self.model.other_pane(id)).filter(|other| !self.pane_at_home(*other, cx))
     }
 
     fn remove_pane_entities(&mut self, ids: &[PaneId]) {
@@ -1569,7 +1609,9 @@ impl WorkspaceView {
                 continue;
             };
             let is_last = self.model.tabs().len() <= 1;
-            if !is_last || AppState::other_windows_open(self.client, cx) {
+            // A home screen has no folder to bring back.
+            let reopens = !saved.is_home();
+            if reopens && (!is_last || AppState::other_windows_open(self.client, cx)) {
                 let seq = AppState::next_close_seq(cx);
                 AppState::push_closed_tab(
                     ClosedTabRecord {
@@ -1657,9 +1699,11 @@ impl WorkspaceView {
         }
         let tab = &self.model.tabs()[tab_index];
         let tab_id = tab.id;
-        if let (Some((sibling_leaves, side, ratio)), Some(entity)) =
-            (tab.root.sibling_context(pane), self.panes.get(&pane))
-        {
+        let entity = self.panes.get(&pane);
+        if let (Some((sibling_leaves, side, ratio)), Some(entity)) = (
+            tab.root.sibling_context(pane),
+            entity.filter(|p| p.read(cx).home.is_none()),
+        ) {
             let st = &entity.read(cx).state;
             let record = ClosedPaneRecord {
                 tab_id,
@@ -1716,9 +1760,13 @@ impl WorkspaceView {
             }
             return;
         }
-        let Some((record, peeks)) = AppState::pop_closed_tab(cx) else {
-            return;
-        };
+        if let Some(closed) = AppState::pop_closed_tab(cx) {
+            self.reopen(closed, window, cx);
+        }
+    }
+
+    /// Opens a closed tab where it was, or a closed window.
+    fn reopen(&mut self, (record, peeks): ClosedTab, window: &mut Window, cx: &mut Context<Self>) {
         if record.from_closed_window {
             let restore = record
                 .window_tabs
@@ -1801,22 +1849,38 @@ impl WorkspaceView {
         let source_id = self.model.active_pane();
         let source = self.active_pane();
         let side = side.unwrap_or_else(|| self.new_pane_side(window, cx));
+        if AppState::get(cx).settings.new_tab_home {
+            let id = self.insert_home(window, cx);
+            self.place_beside(&[source_id], id, side, window, cx);
+            return;
+        }
         let state = PaneState::split_from(&source.read(cx).state);
-        self.open_beside(source_id, state, side, window, cx);
+        self.open_beside(&[source_id], state, side, window, cx);
     }
 
     /// Opens a pane with `state` on `side` of `beside`, and focuses it.
     fn open_beside(
         &mut self,
-        beside: PaneId,
+        beside: &[PaneId],
         state: PaneState,
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_active = self.model.active_pane();
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
+        self.place_beside(beside, id, side, window, cx);
+    }
+
+    fn place_beside(
+        &mut self,
+        beside: &[PaneId],
+        id: PaneId,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.model.active_pane();
         self.model.split(beside, id, side);
         self.show_split(beside, was_active, window, cx);
     }
@@ -1839,6 +1903,7 @@ impl WorkspaceView {
             OpenTerminal => self.terminal_here(window, cx),
             ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
+            NewTab if AppState::get(cx).settings.new_tab_home => self.open_home_tab(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
@@ -2431,6 +2496,7 @@ impl WorkspaceView {
             can_restore_tab: self.has_live_closed_pane()
                 || !AppState::get(cx).closed_tabs.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
+            transfer_target: (self.transfer_target(self.model.active_pane(), cx)).is_some(),
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
             folder_peek: AppState::get(cx).settings.folder_peek,
@@ -2438,6 +2504,7 @@ impl WorkspaceView {
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
             has_recent: !AppState::get(cx).store.recent.is_empty(),
             picking: self.file_picker.is_some(),
+            home: self.at_home(cx),
         }
     }
 
@@ -3026,7 +3093,8 @@ impl WorkspaceView {
         match place {
             Place::NewPane => {
                 let side = self.new_pane_side(window, cx);
-                self.split_at(self.model.active_pane(), &folder, side, window, cx);
+                let pane = self.model.active_pane();
+                self.split_at(pane, &[pane], &folder, side, window, cx);
             }
             Place::NewTab | Place::Here => self.new_tab_at(&folder, window, cx),
         }
@@ -3086,7 +3154,9 @@ impl WorkspaceView {
             true => staying.len(),
             false => tab.panes().len(),
         };
-        AppState::get(cx).settings.show_folder_title
+        // A home screen says what it is, but among others it is one of them.
+        (panes > 1 || !self.pane_at_home(id, cx))
+            && AppState::get(cx).settings.show_folder_title
             && crate::domain::pane_title::adds_a_name(panes, self.shows_tab_strip(cx))
     }
 
@@ -3116,7 +3186,7 @@ impl WorkspaceView {
         let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
         let this = this.clone();
         shown.then(|| {
-            pane_title::row(self.title_name(id, active, cx), tk)
+            pane_title::row(self.title_name(id, &this, active, cx), tk)
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     this.update(cx, |ws, cx| ws.activate_pane(id, window, cx))
                         .ok();
@@ -3129,6 +3199,7 @@ impl WorkspaceView {
     /// which parent folder each is in (#2443).
     fn pane_names(&self, panes: &[PaneId], cx: &App) -> Vec<String> {
         let path = |id: &PaneId| match self.panes.get(id) {
+            Some(_) if self.pane_at_home(*id, cx) => home::PANE_TITLE.into(),
             Some(pane) => pane.read(cx).state.path().to_string(),
             None => String::new(),
         };
@@ -3148,13 +3219,31 @@ impl WorkspaceView {
         self.pane_names(&panes, cx).swap_remove(at).into()
     }
 
-    fn title_name(&self, id: PaneId, active: bool, cx: &App) -> pane_title::Name {
+    /// What drags pane `id` to another place in its tab, if it has one.
+    fn pane_grip(&self, id: PaneId, this: &WeakEntity<Self>, cx: &App) -> Option<PaneGrip> {
+        let panes = self.staying(self.model.active_tab()).panes();
+        (panes.len() > 1 && panes.contains(&id))
+            .then(|| PaneGrip::new(Moves::Pane(id), self.pane_name(id, cx), this.clone()))
+    }
+
+    fn title_name(
+        &self,
+        id: PaneId,
+        this: &WeakEntity<Self>,
+        active: bool,
+        cx: &App,
+    ) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
+        let name = self.pane_name(id, cx);
         pane_title::Name {
             pane: id,
-            name: self.pane_name(id, cx),
-            path: wire::display(pane.state.path()).into(),
+            path: match pane.home {
+                Some(_) => name.clone(),
+                None => wire::display(pane.state.path()).into(),
+            },
+            name,
             active,
+            grip: self.pane_grip(id, this, cx),
         }
     }
 
@@ -3173,7 +3262,9 @@ impl WorkspaceView {
         match node {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
-                let pane = self.panes[id].clone().into_any_element();
+                let mut head = heads.remove(id).unwrap_or_default();
+                let pane =
+                    (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
                 let text = owner.frame_text(*id, active);
@@ -3191,7 +3282,6 @@ impl WorkspaceView {
                 // A split pane's section stop and navigation bar head its
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
-                let head = heads.remove(id).unwrap_or_default();
                 let column = head.nav.is_some();
                 let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
                 let content = match head.nav {
@@ -3241,7 +3331,7 @@ impl WorkspaceView {
                 let (frame, kids) = match &title {
                     Some(title) => {
                         let content = title.content(frame, &lt.split_active, tk).children(kids);
-                        let label = title.label(self.title_name(*id, active, cx), tk);
+                        let label = title.label(self.title_name(*id, &owner.this, active, cx), tk);
                         let label = match held {
                             // The held frame lies over this edge.
                             Some((false, false)) => deferred(label).into_any_element(),
@@ -4145,6 +4235,7 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
+            let grip = self.pane_grip(pane_id, &cx.weak_entity(), cx);
             let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(lt, cx));
             div()
                 .id("breadcrumbs")
@@ -4202,6 +4293,7 @@ impl WorkspaceView {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
                 }))
+                .when_some(grip, |d, grip| grip.on(d))
                 .child({
                     let el = div()
                         .id("crumb-anchor")
@@ -4489,7 +4581,8 @@ impl WorkspaceView {
         let (listed, chosen) = (s.listing_counts(), s.selection_counts());
         let listing = listing_summary(&listed);
         let selected = selection_summary(&chosen);
-        let path = s.path().to_string();
+        let home = self.at_home(cx);
+        let path = if home { "" } else { s.path() }.to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let names_hidden =
             s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
@@ -4510,7 +4603,7 @@ impl WorkspaceView {
             .gap(tk.px(if sunk.is_some() { 3. } else { 8. }))
             .flex_none()
             .whitespace_nowrap()
-            .child(cell(status_item(listing, detail)))
+            .when(!home, |d| d.child(cell(status_item(listing, detail))))
             .children(selected.map(|sel| {
                 if sunk.is_some() {
                     return cell(status_item(sel, detail));
@@ -4807,6 +4900,40 @@ fn status_item(item: StatusItem, detail: Hsla) -> Div {
 }
 
 impl WorkspaceView {
+    /// The width or height the preview's box asks for docked at `position`,
+    /// and what parts it from the panes.
+    fn dock_size(
+        &self,
+        position: DockPosition,
+        settings: &Settings,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        cx: &App,
+    ) -> (Pixels, Pixels) {
+        let size = tk.px(preview::current_dock_size(
+            self.preview.read(cx),
+            settings,
+            position,
+        ));
+        // `.preview-island` is sized by the dock inside it, so the layout's
+        // border adds to the dock's size (Floating Islands: 2px).
+        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
+        // A frame adds its own edges, and above and below its titles' room.
+        let size = match (&lt.frame, position.is_vertical()) {
+            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
+            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
+            (None, _) => size,
+        };
+        // Stacked frames stand apart by their titles' reach.
+        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
+        let gap = if reaches && position.is_vertical() {
+            0.0
+        } else {
+            lt.gap
+        };
+        (size, tk.px(gap))
+    }
+
     /// The file area with the preview docked at its edge. While the preview
     /// is fullscreen its slot stays as an empty spacer, so the panes keep
     /// their size, and the preview itself is returned for the overlay.
@@ -4833,24 +4960,14 @@ impl WorkspaceView {
             );
         }
         let position = preview::dock_position(settings, window);
-        let dock = preview::current_dock_size(self.preview.read(cx), settings, position);
-        let size = tk.px(dock);
-        // `.preview-island` is sized by the dock inside it, so the layout's
-        // border adds to the dock's size (Floating Islands: 2px).
-        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
-        // A frame adds its own edges, and above and below its titles' room.
-        let size = match (&lt.frame, position.is_vertical()) {
-            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
-            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
-            (None, _) => size,
-        };
+        let (size, gap) = self.dock_size(position, settings, tk, lt, cx);
         // A top or bottom dock keeps its preferred height but yields to the
         // file list's 120px floor in a short window (`min(preferred,
         // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
         // nothing feeds back into the saved height.
         let place = |d: Div| {
             if position.is_vertical() {
-                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(4.))
+                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(DOCK_LEAST))
             } else {
                 d.flex_none().w(size).h_full()
             }
@@ -4871,9 +4988,13 @@ impl WorkspaceView {
                 let text = FrameText {
                     title: "Preview".into(),
                     icon: Some(Picture::Image),
+                    grip: Some(PaneGrip::preview(cx.weak_entity())),
                     ..Default::default()
                 };
-                place(layout::framed(slot, frame, text, tk, cx)).into_any_element()
+                place(layout::framed(slot, frame, text, tk, cx))
+                    .id("preview-box")
+                    .test_support()
+                    .into_any_element()
             }
             None => slot.into_any_element(),
         };
@@ -4882,20 +5003,14 @@ impl WorkspaceView {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .min_h(tk.px(VERTICAL_DOCK_FILE_FLOOR))
+                .min_h(tk.px(DOCK_FILE_FLOOR))
                 .child(files)
                 .into_any_element()
         } else {
             files
         };
-        // Stacked frames stand apart by their titles' reach.
-        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
-        let gap = if reaches && position.is_vertical() {
-            0.0
-        } else {
-            lt.gap
-        };
-        let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(gap));
+        let row = div().flex().flex_1().min_h_0().min_w_0().gap(gap);
+        let row = self.pane_drop.record_dock_room(row);
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),
             DockPosition::Bottom => row.flex_col().child(files).child(slot),
@@ -5016,6 +5131,7 @@ impl Render for WorkspaceView {
                     let (stop, ring) =
                         self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
                     let head = PaneHead {
+                        body: self.render_home(*id, &tk, &lt, window, cx),
                         section: Some(stop),
                         ring,
                         nav: navs.remove(id),
@@ -5029,10 +5145,16 @@ impl Render for WorkspaceView {
                 })
                 .collect()
         } else {
-            HashMap::new()
+            let body = self.render_home(active_id, &tk, &lt, window, cx);
+            let head = PaneHead {
+                body,
+                ..PaneHead::default()
+            };
+            HashMap::from([(active_id, head)])
         };
+        let this = cx.weak_entity();
         let owner = SplitOwner {
-            this: cx.entity().downgrade(),
+            this: this.clone(),
             tab: tab.id,
             epoch: self.split_epoch,
             captions: pane_ids
@@ -5045,7 +5167,8 @@ impl Render for WorkspaceView {
                         true => self.pane_name(*id, cx),
                         false => SharedString::default(),
                     };
-                    (*id, (title, foot.filter(|_| settings.show_status_bar)))
+                    let foot = foot.filter(|_| settings.show_status_bar);
+                    (*id, (title, foot, self.pane_grip(*id, &this, cx)))
                 })
                 .collect(),
         };
@@ -5081,11 +5204,12 @@ impl Render for WorkspaceView {
         // Floating Islands without the sidebar hoists a lone pane's Miller
         // columns into their own left island (`millerHoistedToIsland`,
         // #434); a split keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split;
+        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !self.at_home(cx);
         let mut hoisted = None;
         for id in &pane_ids {
             let pane = self.panes[id].clone();
             let el = pane.update(cx, |p, cx| {
+                p.active = *id == active_id;
                 p.hoisted_miller(hoist && *id == active_id, &tk, &lt, window, cx)
             });
             if *id == active_id {
@@ -5123,7 +5247,7 @@ impl Render for WorkspaceView {
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let update_notice = self.render_update_notice(&tk, cx);
-        let toasts = self.render_toasts(&tk, window, cx.entity().downgrade(), cx);
+        let toasts = self.render_toasts(&tk, &lt, window, cx.entity().downgrade(), cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs_panel::render(&tk, self.client, window, cx);
         // The navigation bar belongs to the pane column, as in the WebView
@@ -5198,7 +5322,7 @@ impl Render for WorkspaceView {
                 Some(title) => {
                     let content = div().flex().flex_col().flex_1().min_h_0().min_w_0();
                     let content = title.content(content, &lt.panes, &tk).child(pane);
-                    let label = title.label(self.title_name(active_id, true, cx), &tk);
+                    let label = title.label(self.title_name(active_id, &owner_view, true, cx), &tk);
                     (title
                         .boxed(files, &lt.panes, lt.app.color, None, None, &tk)
                         .relative())
@@ -5254,6 +5378,7 @@ impl Render for WorkspaceView {
                     crate::ui::mutations::pointer_released(cx);
                 }
             })
+            .on_drag_move::<PaneGrip>(cx.listener(Self::pane_dragged))
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.
@@ -5411,7 +5536,7 @@ impl Render for WorkspaceView {
                     .inset_0()
                     .occlude();
                 let overlay = if p.read(cx).is_modal() {
-                    preview::large_card(overlay, p, &tk)
+                    preview::large_card(overlay, p, &tk, window, cx)
                 } else {
                     overlay.child(p).into_any_element()
                 };

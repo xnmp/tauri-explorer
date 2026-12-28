@@ -82,7 +82,7 @@ pub fn get_cache_dir() -> Option<PathBuf> {
 }
 
 /// Cache version - bump when thumbnail generation logic changes to invalidate stale cache
-const CACHE_VERSION: u8 = 3;
+const CACHE_VERSION: u8 = 4;
 
 /// Generate a cache key (hash) for a file path + modification time (secs + nanos)
 /// + file length + thumbnail size + cache version.
@@ -485,7 +485,7 @@ fn decode_jpeg_scaled(path: &Path, target_size: u32) -> Result<image::DynamicIma
     let mut file = fs::File::open(path)?;
     let mut jpeg = Vec::new();
     Read::by_ref(&mut file)
-        .take(exif_preview::HEAD)
+        .take(crate::exif::HEAD)
         .read_to_end(&mut jpeg)?;
     let rgb = match decode_exif_preview(&jpeg, target_size) {
         Some(preview) => preview,
@@ -998,12 +998,30 @@ fn with_decode_gate<T>(work: impl FnOnce() -> T) -> (T, std::time::Duration) {
     (result, waited)
 }
 
-/// Decode under the gate; also reports gate-queue wait for diagnostics.
+/// Decode under the gate, turned upright; also reports gate-queue wait for
+/// diagnostics.
 fn decode_image_timed(
     path: &Path,
     target_size: u32,
 ) -> (Result<image::DynamicImage, AppError>, std::time::Duration) {
-    with_decode_gate(|| decode_image_ungated(path, target_size))
+    with_decode_gate(|| {
+        let mut image = decode_image_ungated(path, target_size)?;
+        image.apply_orientation(jpeg_orientation(path));
+        Ok(image)
+    })
+}
+
+/// How a JPEG's EXIF block says to turn it: a camera held upright stores its
+/// photos on their side (#2467). Neither JPEG decoder above applies it.
+fn jpeg_orientation(path: &Path) -> image::metadata::Orientation {
+    let mut head = Vec::new();
+    if is_jpeg(path) {
+        if let Ok(file) = fs::File::open(path) {
+            // A failed read leaves a head that tells nothing.
+            let _ = file.take(crate::exif::HEAD).read_to_end(&mut head);
+        }
+    }
+    crate::exif::orientation(&head)
 }
 
 fn decode_image_ungated(path: &Path, target_size: u32) -> Result<image::DynamicImage, AppError> {
@@ -1558,6 +1576,9 @@ const FOLDER_PREVIEW_SCAN_CAP: usize = 4096;
 pub struct FolderPreview {
     pub folder_path: String,
     pub image_paths: Vec<String>,
+    /// How many images the folder has; `None` when it has more entries than
+    /// are examined.
+    pub image_count: Option<usize>,
     /// Changes whenever the folder's mtime or chosen image set (paths + their
     /// mtimes) changes; equal fingerprints mean an identical rendered preview.
     pub fingerprint: String,
@@ -1583,9 +1604,8 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
         return Err(AppError::InvalidPath(format!("Not a directory: {}", path)));
     }
 
-    let mut images: Vec<PathBuf> = fs::read_dir(&dir)
-        .map_err(AppError::Io)?
-        .flatten()
+    let mut entries = fs::read_dir(&dir).map_err(AppError::Io)?.flatten();
+    let mut images: Vec<PathBuf> = (entries.by_ref())
         .take(FOLDER_PREVIEW_SCAN_CAP)
         .map(|e| e.path())
         .filter(|p| {
@@ -1597,6 +1617,7 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
         })
         .collect();
     images.sort(); // byte order — matches the frontend spec's Array#sort
+    let image_count = entries.next().is_none().then_some(images.len());
     images.truncate(FOLDER_PREVIEW_MAX_IMAGES);
 
     let mut hasher = Sha256::new();
@@ -1613,6 +1634,7 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
             .into_iter()
             .map(|p| crate::wire_path::encode_path(&p).into_owned())
             .collect(),
+        image_count,
         fingerprint: hex::encode(&hasher.finalize()[..8]),
     })
 }
@@ -1941,6 +1963,22 @@ mod tests {
             .collect();
         // Byte-sorted, capped at FOLDER_PREVIEW_MAX_IMAGES, non-images excluded.
         assert_eq!(names, vec!["alpha.webp", "beta.jpg", "delta.gif"]);
+        assert_eq!(preview.image_count, Some(4), "those not named too");
+    }
+
+    #[test]
+    fn a_folder_past_the_scan_cap_has_no_image_count() {
+        let dir = tempdir().unwrap();
+        let count = || {
+            let path = dir.path().to_string_lossy().to_string();
+            get_folder_preview_sync(path).unwrap().image_count
+        };
+        for i in 0..FOLDER_PREVIEW_SCAN_CAP {
+            touch(dir.path(), &format!("{i}.png"));
+        }
+        assert_eq!(count(), Some(FOLDER_PREVIEW_SCAN_CAP));
+        touch(dir.path(), "one more.txt");
+        assert_eq!(count(), None);
     }
 
     #[test]
@@ -2013,6 +2051,25 @@ mod tests {
             pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
             "expected red center pixel, got {pixel:?}"
         );
+    }
+
+    /// #2467: a camera held upright stores its photos on their side.
+    #[test]
+    fn a_thumbnail_shows_a_turned_photo_upright() {
+        // Stored lying on its left side: the picture's top (red) is on the
+        // left, which orientation 6 turns back up.
+        let stored = image::RgbImage::from_fn(160, 80, |x, _| {
+            image::Rgb(if x < 80 { [200, 20, 20] } else { [20, 20, 200] })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let jpeg = encode_jpeg(&stored, 90).unwrap();
+        fs::write(&path, crate::exif::fixture::with_exif(&jpeg, 6, None)).unwrap();
+        let shown = decode_image_timed(&path, 64).0.unwrap().to_rgb8();
+        assert!(shown.height() > shown.width(), "{:?}", shown.dimensions());
+        let (x, bottom) = (shown.width() / 2, shown.height() - 4);
+        assert!(shown.get_pixel(x, 4).0[0] > 150, "red on top");
+        assert!(shown.get_pixel(x, bottom).0[2] > 150, "blue below");
     }
 
     /// #1659: release builds lack image's dav1d decoder, so AVIF thumbnails
@@ -2193,13 +2250,13 @@ mod tests {
     }
 
     const GOLDEN_THUMBNAIL_KEY: &str =
-        "08c26dd80ead98182e6bede3ff2963b591ac94a5a474f40478a5c1164bbf92b2";
+        "d0468ce3b933fd697ba5f738ea331564c5f795d2a1413a164194ea9f5d7fa2d2";
 
     #[test]
     fn tile_thumbnail_cache_keys_are_unchanged_by_the_rendition_namespace() {
         // Golden value from the pre-#1054 algorithm, computed independently:
-        // sha256(path || secs u64le || nanos u32le || len u64le || size u32le || [3]).
-        // A change here silently invalidates every user's thumbnail cache.
+        // sha256(path || secs u64le || nanos u32le || len u64le || size u32le ||
+        // [CACHE_VERSION]). A change here invalidates every user's thumbnail cache.
         let key = cache_key_from_parts(
             b"",
             "/home/u/Pictures/a.jpg",

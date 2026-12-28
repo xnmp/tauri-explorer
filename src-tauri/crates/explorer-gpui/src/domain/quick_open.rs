@@ -19,8 +19,11 @@ pub const RECENT_LIMIT: usize = 10;
 /// Trailing pause before the recursive walk (`QUICK_OPEN_SEARCH_DEBOUNCE_MS`,
 /// #600). Local matches render on every keystroke.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
-/// How much a frecency score weighs against a fuzzy score (`FRECENCY_WEIGHT`).
-pub const FRECENCY_WEIGHT: f64 = 50.0;
+/// The points visits come close to but never reach: half the smallest
+/// filename bonus, so they order like matches and do not lift a folder that
+/// matches only in its path over one whose name does (#2514). The WebView adds
+/// 50 a visit without a limit.
+pub const FRECENCY_LIMIT: f64 = 50.0;
 /// Directories rank ×1.25 (`DIRECTORY_BONUS`).
 pub const DIRECTORY_BONUS: f64 = 1.25;
 /// The Recycle Bin's wire path (`TRASH_PATH`).
@@ -119,9 +122,10 @@ pub struct RecentEntry {
     pub is_dir: bool,
 }
 
-/// Integer ranking points from a frecency score (`frecencyPoints`).
+/// Integer ranking points from a frecency score: more for each visit, by less
+/// and less, up to [`FRECENCY_LIMIT`].
 pub fn frecency_points(frecency: f64) -> f64 {
-    (frecency * FRECENCY_WEIGHT).round()
+    (FRECENCY_LIMIT * (1.0 - 1.0 / (frecency + 1.0))).round()
 }
 
 /// The score rows are ordered by (`effectiveScore`).
@@ -214,6 +218,20 @@ pub fn match_history(
         }
     }
     matched
+}
+
+/// The folders alone that match `query`, best first: recent and frecent ones
+/// and `places`, which need no visit to be found (the home screen, #2488).
+pub fn match_folders(
+    query: &str,
+    recents: &[RecentEntry],
+    places: &[String],
+    frecency: impl Fn(&str) -> f64,
+    limit: usize,
+) -> Vec<Hit> {
+    let folders: Vec<RecentEntry> = recents.iter().filter(|e| e.is_dir).cloned().collect();
+    let found = match_history(query, &folders, places, frecency);
+    merge(found, Vec::new(), limit)
 }
 
 /// The active pane's own entries that match (`matchPaneEntries`, #385): the
@@ -366,8 +384,8 @@ mod tests {
         }
     }
 
-    /// The WebView's arithmetic: backend 100 + prefix bonus 150 + frecency
-    /// 3 × 50 beats a folder's (90 + exact 200) × 1.25.
+    /// Backend 100 + prefix bonus 150 + 38 for visits; a folder's
+    /// (90 + exact 200) × 1.25 is more.
     #[test]
     fn backend_hits_take_frecency_and_the_filename_bonus() {
         let ranked = rank_backend(
@@ -378,9 +396,9 @@ mod tests {
             "Notes",
             |p| if p == "/r/notes.md" { 3.0 } else { 0.0 },
         );
-        assert_eq!(ranked[0].path, "/r/notes.md");
-        assert_eq!(ranked[0].score, 100.0 + 150.0 + 150.0);
-        // The folder: 90 + exact 200 = 290, ×1.25 = 362.5 > 350.
+        assert_eq!(ranked[1].path, "/r/notes.md");
+        assert_eq!(ranked[1].score, 100.0 + 150.0 + 38.0);
+        // The folder: 90 + exact 200 = 290, ×1.25 = 362.5.
         let ranked = rank_backend(
             &[
                 backend("/r/notes.md", false, 100),
@@ -399,7 +417,7 @@ mod tests {
         let lines = debug_lines(&ranked[0]);
         assert_eq!(
             lines,
-            ["488", "fuzzy:90", "name:200", "frec:100", "dir:\u{d7}1.25"]
+            ["404", "fuzzy:90", "name:200", "frec:33", "dir:\u{d7}1.25"]
         );
         let recent = recent_results(&[recent("/r/x.txt", false)], |_| 0.0);
         assert_eq!(debug_lines(&recent[0]), ["0", "recent"]);
@@ -476,6 +494,38 @@ mod tests {
             20,
         );
         assert_eq!(hits[0].path, "/home/u/Pictures");
+    }
+
+    /// The same however often the other was just opened (#2514): ten visits,
+    /// all the store keeps, in the last moment.
+    #[test]
+    fn visits_do_not_lift_a_path_only_match_over_a_filename_match() {
+        let folders = [
+            "/home/u/Repos/app",
+            "/home/u/Reports/2026",
+            "/home/u/Documents/Reports",
+        ]
+        .map(String::from);
+        let visited = |p: &str| if p.ends_with("/Reports") { 0.0 } else { 10.0 };
+        for query in ["rep", "report", "reports", "port"] {
+            let hits = match_folders(query, &[], &folders, visited, 9);
+            assert_eq!(hits[0].path, "/home/u/Documents/Reports", "{query}");
+            assert!(hits.len() > 1, "{query}: the others match in their path");
+        }
+    }
+
+    #[test]
+    fn more_visits_lead_among_like_matches() {
+        let folders = ["/a/notes", "/b/notes", "/c/notes"].map(String::from);
+        let visits = |p: &str| match p {
+            "/a/notes" => 0.04,
+            "/b/notes" => 9.0,
+            _ => 5.0,
+        };
+        let hits = match_folders("notes", &[], &folders, visits, 9);
+        let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(paths, ["/b/notes", "/c/notes", "/a/notes"]);
+        assert!(frecency_points(f64::INFINITY) <= FRECENCY_LIMIT);
     }
 
     #[test]
@@ -582,5 +632,28 @@ mod tests {
         assert!(match_history("İ", &[recent("/İstanbul", true)], &[], |_| 0.0).len() <= 1);
         let ranked = rank_backend(&[backend("/x", false, u32::MAX)], "x", |_| f64::MAX);
         assert!(ranked[0].score.is_finite() || ranked[0].score.is_infinite());
+    }
+
+    #[test]
+    fn folders_match_without_the_files_and_the_most_visited_leads() {
+        let recents = [
+            RecentEntry {
+                path: "/w/report.md".into(),
+                is_dir: false,
+            },
+            RecentEntry {
+                path: "/w/reports".into(),
+                is_dir: true,
+            },
+        ];
+        let places = ["/a/reports-old".to_string(), "/w/reports".to_string()];
+        let often = |p: &str| if p == "/a/reports-old" { 40.0 } else { 0.0 };
+        let found = |query: &str, limit| {
+            let hits = match_folders(query, &recents, &places, often, limit);
+            hits.into_iter().map(|h| h.path).collect::<Vec<_>>()
+        };
+        assert_eq!(found("rep", 9), ["/a/reports-old", "/w/reports"]);
+        assert_eq!(found("rep", 1), ["/a/reports-old"]);
+        assert!(found("  ", 9).is_empty());
     }
 }

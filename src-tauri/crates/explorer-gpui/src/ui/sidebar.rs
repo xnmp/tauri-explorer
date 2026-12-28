@@ -730,12 +730,11 @@ pub fn render(
                                 .on_drag_move::<BookmarkDrag>(cx.listener(
                                     |ws, e: &DragMoveEvent<BookmarkDrag>, window, cx| {
                                         let at = e.event.position;
-                                        let cursor = if ws.opens_new_pane(at, window, cx) {
-                                            CursorStyle::Arrow
-                                        } else {
+                                        let over = ws.cursor_over_panes(at, window, cx);
+                                        let cursor = over.unwrap_or_else(|| {
                                             let row = e.drag(cx).row;
                                             drop::drag_cursor(row, e.bounds.contains(&at))
-                                        };
+                                        });
                                         if cx.active_drag_cursor_style() != Some(cursor) {
                                             cx.set_active_drag_cursor_style(cursor, window);
                                         }

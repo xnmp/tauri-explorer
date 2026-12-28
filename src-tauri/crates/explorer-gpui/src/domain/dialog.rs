@@ -2,6 +2,8 @@
 //! `ConflictDialog.svelte`): pure, so the wording and the choices are
 //! tested without a window. `ui::modal` draws it.
 
+use explorer_platform::files::copy_session::Replaced;
+
 use crate::domain::paths;
 
 /// A run of text; `strong` is the WebView's `<strong>`.
@@ -179,14 +181,6 @@ impl ConflictButton {
     }
 }
 
-/// Where Replace puts the existing item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fate {
-    Bin,
-    Deleted,
-    Recovery,
-}
-
 /// What the conflict prompt says and offers (#2485). `true`: a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictText {
@@ -205,7 +199,7 @@ pub fn conflict_text(
     folder: &str,
     incoming: bool,
     existing: bool,
-    fate: Fate,
+    replaced: Replaced,
 ) -> ConflictText {
     use ConflictButton::*;
     let old = if existing {
@@ -213,12 +207,12 @@ pub fn conflict_text(
     } else {
         "the existing file"
     };
-    let replace = match fate {
-        Fate::Bin => format!("Replace moves {old} to the Recycle Bin."),
-        Fate::Deleted => {
+    let replace = match replaced {
+        Replaced::Trash => format!("Replace moves {old} to the Recycle Bin."),
+        Replaced::Permanent => {
             format!("This location has no Recycle Bin, so Replace permanently deletes {old}.")
         }
-        Fate::Recovery => format!("Replace moves {old} to File Recovery."),
+        Replaced::Recovery => format!("Replace moves {old} to File Recovery."),
     };
     let merges = incoming && existing;
     let mut buttons = vec![Replace, KeepBoth, Skip, Cancel];
@@ -246,7 +240,8 @@ pub fn conflict_text(
         all: match (incoming, existing) {
             (false, false) => "Do this for all files that already exist",
             (true, true) => "Do this for all folders that already exist",
-            _ => "Do this for all conflicts between a file and a folder",
+            (false, true) => "Do this for all files that match a folder",
+            (true, false) => "Do this for all folders that match a file",
         },
     }
 }
@@ -474,8 +469,9 @@ mod tests {
     #[test]
     fn the_conflict_prompt_says_what_replace_does_and_offers_merge_for_two_folders() {
         use ConflictButton::*;
-        let text = |incoming, existing, fate| conflict_text("a", "to", incoming, existing, fate);
-        let file = text(false, false, Fate::Bin);
+        let text =
+            |incoming, existing, replaced| conflict_text("a", "to", incoming, existing, replaced);
+        let file = text(false, false, Replaced::Trash);
         assert_eq!(file.title, "File already exists");
         assert_eq!(plain(&file.message), "a already exists in to.");
         assert_eq!(
@@ -483,20 +479,39 @@ mod tests {
             "Replace moves the existing file to the Recycle Bin."
         );
         assert_eq!(file.buttons, [Replace, KeepBoth, Skip, Cancel]);
+        assert_eq!(file.all, "Do this for all files that already exist");
 
-        let folder = text(true, true, Fate::Bin);
+        let folder = text(true, true, Replaced::Trash);
         assert_eq!(folder.title, "Folder already exists");
         assert_eq!(folder.buttons, [Merge, Replace, KeepBoth, Skip, Cancel]);
         assert!(folder.note.contains("Merge adds to the existing folder"));
         assert!(folder.note.contains("the whole existing folder"));
+        assert_eq!(folder.all, "Do this for all folders that already exist");
 
-        // A file over a folder: nothing to merge, and the folder would go.
-        let mixed = text(false, true, Fate::Deleted);
-        assert_eq!(mixed.title, "Folder already exists");
-        assert!(!mixed.buttons.contains(&Merge));
+        // A file over a folder and a folder over a file do not share a
+        // "for all" answer, so each names its own direction.
+        let file_over_folder = text(false, true, Replaced::Permanent);
+        assert_eq!(file_over_folder.title, "Folder already exists");
+        assert!(!file_over_folder.buttons.contains(&Merge));
         assert_eq!(
-            mixed.note,
+            file_over_folder.note,
             "This location has no Recycle Bin, so Replace permanently deletes the whole existing folder."
+        );
+        assert_eq!(
+            file_over_folder.all,
+            "Do this for all files that match a folder"
+        );
+
+        let folder_over_file = text(true, false, Replaced::Recovery);
+        assert_eq!(folder_over_file.title, "File already exists");
+        assert!(!folder_over_file.buttons.contains(&Merge));
+        assert_eq!(
+            folder_over_file.note,
+            "Replace moves the existing file to File Recovery."
+        );
+        assert_eq!(
+            folder_over_file.all,
+            "Do this for all folders that match a file"
         );
     }
 }

@@ -44,6 +44,19 @@ pub fn start(kind: JobKind, label: String, cancel: Option<Canceller>, cx: &mut A
         .jobs
         .start(kind, label, cancel, now);
     keep_ticking(cx);
+    cx.refresh_windows();
+    id
+}
+
+/// Registers a job waiting its turn behind earlier transfers.
+pub fn start_waiting(kind: JobKind, label: String, cancel: Option<Canceller>, cx: &mut App) -> u64 {
+    let now = AppState::clock_ms(cx);
+    let id = cx
+        .global_mut::<AppState>()
+        .jobs
+        .start_waiting(kind, label, cancel, now);
+    keep_ticking(cx);
+    cx.refresh_windows();
     id
 }
 
@@ -169,7 +182,6 @@ fn register(window: u64, request: ImageRequest, (job_id, mut outcome): Launched,
         }
     });
     cx.global_mut::<AppState>().jobs.await_outcome(id, outcome);
-    cx.refresh_windows();
 }
 
 fn settle(window: u64, id: u64, event: JobEvent, cx: &mut App) {

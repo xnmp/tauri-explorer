@@ -2163,36 +2163,33 @@ impl PaneView {
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        outcome: TransferOutcome,
+        outcome: &TransferOutcome,
         dest: &Path,
         mode: mutations::TransferMode,
         cx: &mut Context<Self>,
     ) {
-        let TransferOutcome {
-            created,
-            moved_sources,
-            ref warnings,
-            ..
-        } = outcome.clone();
         if dest == native(self.state.path()) {
-            self.pending_select = created.clone();
+            self.pending_select = outcome.created.clone();
             self.refresh(cx);
-        } else if !moved_sources.is_empty() {
+        } else if !outcome.moved_sources.is_empty() {
             self.refresh(cx);
         }
-        if !moved_sources.is_empty() {
+        if !outcome.moved_sources.is_empty() {
             // Moved folders leave the history (A:034).
             AppState::request_prune(cx);
         }
         // The jobs panel keeps what failed until it is dismissed.
         if let (None, Some(message)) = (
             outcome.first_error(),
-            crate::ui::mutations::transfer_message(created.len(), mode, dest),
+            crate::ui::mutations::transfer_message(outcome.created.len(), mode, dest),
         ) {
             cx.emit(PaneEvent::Toast(ToastKind::Info, message));
         }
-        if !warnings.is_empty() {
-            cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
+        if !outcome.warnings.is_empty() {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                outcome.warnings.join("\n"),
+            ));
         }
     }
 

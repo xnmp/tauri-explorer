@@ -341,3 +341,156 @@ fn a_waiting_transfer_can_be_cancelled(cx: &mut TestAppContext) {
     assert_eq!(read(&fx.from("a.txt")), "a");
     assert!(!fx.to("a.txt").exists());
 }
+
+/// Retry keeps any item it did not run again (e.g. an uncertain failure that
+/// may have partly changed files) on the row, with a matching summary and no
+/// Retry button.
+#[gpui_kit::test]
+fn retry_keeps_unretried_items_on_the_row(cx: &mut TestAppContext) {
+    use explorer_gpui::model::jobs::JobKind;
+    use explorer_gpui::model::mutations::{TransferFailure, TransferOutcome};
+
+    let fx = fixture(cx);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let uncertain = common::wire(&fx.from("uncertain.txt"));
+    let late = common::wire(&fx.from("late.txt"));
+    let dest = common::wire(&fx.root.join("to"));
+    let outcome = TransferOutcome {
+        done: 1,
+        failures: vec![
+            TransferFailure {
+                source: uncertain.clone(),
+                destination: dest.clone(),
+                error: "Inspect destination before retrying".into(),
+                retryable: false,
+            },
+            TransferFailure {
+                source: late.clone(),
+                destination: dest,
+                error: "Not started".into(),
+                retryable: true,
+            },
+        ],
+        ..Default::default()
+    };
+    let sources = vec![common::wire(&fx.from("good.txt")), uncertain, late];
+    let failure =
+        ui::mutations::transfer_failure(&outcome, &sources, TransferMode::Copy, pane.downgrade())
+            .expect("has failures");
+    cx.update(|cx| {
+        let id = ui::jobs::start(JobKind::Copy, "3 items".into(), None, cx);
+        ui::jobs::finish(id, Err(failure), false, cx);
+    });
+    settle(cx, &fx);
+    let before = texts_in(cx, &fx, "jobs-panel");
+    for want in ["1 copied, 2 failed", "uncertain.txt", "late.txt"] {
+        assert!(before.iter().any(|t| t == want), "{want:?} in {before:?}");
+    }
+
+    fs::write(fx.from("late.txt"), "late").unwrap();
+    press(cx, &fx, ("job-row-retry", 0usize));
+    assert_eq!(read(&fx.to("late.txt")), "late", "retryable item ran");
+    wait(cx, &fx, 3);
+    assert!(shown(cx, &fx, "jobs-panel"), "unretried warning stays");
+    let after = texts_in(cx, &fx, "jobs-panel");
+    for want in [
+        "1 failed",
+        "uncertain.txt",
+        "Inspect destination before retrying",
+    ] {
+        assert!(after.iter().any(|t| t == want), "{want:?} in {after:?}");
+    }
+    assert!(
+        !after.iter().any(|t| t == "late.txt"),
+        "retried item left the row: {after:?}"
+    );
+    assert!(
+        !shown(cx, &fx, ("job-row-retry", 0usize)),
+        "nothing retryable remains"
+    );
+    press(cx, &fx, ("job-row-dismiss", 0usize));
+    assert!(!shown(cx, &fx, "jobs-panel"));
+}
+
+/// With the panel already open and nothing running, a queued transfer draws as
+/// Waiting at once without needing any unrelated repaint or clock beat.
+#[gpui_kit::test]
+fn a_queued_transfer_draws_as_waiting_at_once_in_an_open_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Open the panel with a failed transfer, leaving no running job.
+    transfer(cx, &fx, &["gone.txt"], TransferMode::Copy);
+    assert!(shown(cx, &fx, "jobs-panel"));
+    let ahead = cx.update(|cx| AppState::get(cx).transfers.clone());
+    let turn = ahead.try_lock().expect("nothing runs yet");
+
+    fs::write(fx.from("queued.txt"), "queued").unwrap();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sources = vec![fx.from("queued.txt")];
+    let dest = fx.root.join("to");
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(sources, dest, TransferMode::Copy, w, cx)
+        })
+    })
+    .unwrap();
+    // Only draws if the app itself requested a repaint.
+    common::platform_frames(cx, fx.handle, 3);
+    let listed = texts_in(cx, &fx, "jobs-panel");
+    for want in ["queued.txt", "Waiting"] {
+        assert!(listed.iter().any(|t| t == want), "{want:?} in {listed:?}");
+    }
+
+    drop(turn);
+    settle(cx, &fx);
+    assert_eq!(read(&fx.to("queued.txt")), "queued", "ran once turn freed");
+}
+
+/// Closing the window that queued a waiting transfer ends it and drops it from
+/// other windows' panels without running it.
+#[gpui_kit::test]
+fn closing_the_window_ends_a_waiting_transfer(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let start = common::wire(&fx.root);
+    let (other, _) = cx.update(|cx| {
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("second window")
+    });
+    common::settle(cx, other, 3);
+
+    fs::write(fx.from("a.txt"), "a").unwrap();
+    let ahead = cx.update(|cx| AppState::get(cx).transfers.clone());
+    let turn = ahead.try_lock().expect("nothing runs yet");
+    transfer(cx, &fx, &["a.txt"], TransferMode::Move);
+    wait(cx, &fx, 2);
+    common::settle(cx, other, 3);
+    let other_has_panel = cx
+        .update_window(other, |_, w, _| w.try_find("jobs-panel").is_some())
+        .unwrap();
+    assert!(
+        other_has_panel,
+        "waiting transfer shows in the other window"
+    );
+
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    common::settle(cx, other, 3);
+    let other_has_panel = cx
+        .update_window(other, |_, w, _| w.try_find("jobs-panel").is_some())
+        .unwrap();
+    assert!(!other_has_panel, "waiting job ended when its window closed");
+
+    drop(turn);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    common::settle(cx, other, 3);
+    assert_eq!(read(&fx.from("a.txt")), "a");
+    assert!(!fx.to("a.txt").exists());
+}

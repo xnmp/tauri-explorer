@@ -9,7 +9,7 @@ use std::rc::Rc;
 use futures::channel::oneshot;
 use gpui_kit::{App, WeakEntity, Window};
 
-use crate::domain::dialog::{self, ConflictButton, DeleteDialog, Fate, Span};
+use crate::domain::dialog::{self, ConflictButton, DeleteDialog, Span};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::model::mutations::{self, Answer, Choice, Conflict, EntryFacts, Replaced};
 use crate::ui::modal::{self, Action, Block, Callback, Card, Icon, Kind, ModalId};
@@ -124,17 +124,12 @@ pub fn conflict_dialog(
     answer: Rc<dyn Fn(Answer)>,
 ) -> modal::Dialog {
     let (incoming, existing) = (conflict.source_is_dir, conflict.dest_is_dir);
-    let fate = match conflict.replaced {
-        Replaced::Trash => Fate::Bin,
-        Replaced::Permanent => Fate::Deleted,
-        Replaced::Recovery => Fate::Recovery,
-    };
     let text = dialog::conflict_text(
         &conflict.file_name,
         &conflict.folder,
         incoming,
         existing,
-        fate,
+        conflict.replaced,
     );
     let mut body = vec![Block::Message(text.message)];
     let kinds = (incoming != existing).then_some((incoming, existing));
@@ -167,7 +162,7 @@ pub fn conflict_dialog(
             ConflictButton::Cancel => ("conflict-cancel", None),
         };
         let kind = match button {
-            ConflictButton::Replace if fate == Fate::Deleted => Kind::Danger,
+            ConflictButton::Replace if conflict.replaced == Replaced::Permanent => Kind::Danger,
             ConflictButton::Cancel => Kind::Quiet,
             _ if button == first => Kind::Primary,
             _ => Kind::Secondary,

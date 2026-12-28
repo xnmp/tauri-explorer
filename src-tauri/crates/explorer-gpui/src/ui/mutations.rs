@@ -292,7 +292,7 @@ pub fn toast_for(
 
 /// What `outcome` leaves in the jobs panel, whose Retry runs the failed
 /// items again as a new transfer.
-fn failure(
+pub fn transfer_failure(
     outcome: &TransferOutcome,
     sources: &[String],
     mode: TransferMode,
@@ -300,14 +300,30 @@ fn failure(
 ) -> Option<Failure> {
     let (text, items) = mutations::transfer_report(outcome, sources, mode)?;
     let groups = mutations::retries(outcome);
-    let retry = (!groups.is_empty()).then(|| -> Retry {
-        Rc::new(move |window, cx| {
-            for (dest, sources) in &groups {
-                let sources = sources.iter().map(|s| wire::native(s)).collect();
-                let dest = wire::native(dest);
-                run_transfer(pane.clone(), sources, mode, dest, None, window, cx).detach();
-            }
-        })
+    let retry = (!groups.is_empty()).then(|| {
+        let left = mutations::transfer_report(
+            &TransferOutcome {
+                failures: outcome
+                    .failures
+                    .iter()
+                    .filter(|f| !f.retryable)
+                    .cloned()
+                    .collect(),
+                ..Default::default()
+            },
+            &[],
+            mode,
+        );
+        Retry {
+            run: Rc::new(move |window, cx| {
+                for (dest, sources) in &groups {
+                    let sources = sources.iter().map(|s| wire::native(s)).collect();
+                    let dest = wire::native(dest);
+                    run_transfer(pane.clone(), sources, mode, dest, None, window, cx).detach();
+                }
+            }),
+            left,
+        }
     });
     Some(Failure { text, items, retry })
 }
@@ -353,14 +369,18 @@ pub fn run_transfer(
         TransferMode::Move => JobKind::Move,
     };
     let cancel = crate::ui::jobs::session_canceller(control.clone(), session.owner.clone());
-    let job = crate::ui::jobs::start(kind, label, Some(cancel), cx);
+    let held = turn.try_lock_owned();
+    let job = if held.is_some() {
+        crate::ui::jobs::start(kind, label, Some(cancel), cx)
+    } else {
+        crate::ui::jobs::start_waiting(kind, label, Some(cancel), cx)
+    };
     window.spawn(cx, async move |cx| {
         // Listed while it waits, so that it can be cancelled there.
-        let _turn = match turn.try_lock() {
+        let _turn = match held {
             Some(turn) => turn,
             None => {
-                app.update(|cx| cx.global_mut::<AppState>().jobs.wait(job));
-                let next = std::pin::pin!(turn.lock());
+                let next = std::pin::pin!(turn.lock_owned());
                 let stopped = std::pin::pin!(async {
                     futures::future::select(
                         std::pin::pin!(control.cancelled.retired()),
@@ -376,17 +396,20 @@ pub fn run_transfer(
                             ..Default::default()
                         });
                     }
-                    futures::future::Either::Right((turn, _)) => turn,
+                    futures::future::Either::Right((turn, _)) => {
+                        app.update(|cx| {
+                            let now = AppState::clock_ms(cx);
+                            cx.global_mut::<AppState>().jobs.begin(job, now);
+                            cx.refresh_windows();
+                        });
+                        turn
+                    }
                 }
             }
         };
         // Counted from its turn: a transfer queued behind a prompt waits on
         // the user too.
         let _busy = Counted::new(&work_count);
-        app.update(|cx| {
-            let now = AppState::clock_ms(cx);
-            cx.global_mut::<AppState>().jobs.begin(job, now);
-        });
         let (tx, mut events) = mpsc::unbounded();
         let request = mutations::Transfer {
             mode,
@@ -458,7 +481,7 @@ pub fn run_transfer(
         let outcome = mutations::transfer_outcome(forward, &wire_sources, &wire_dest, mode);
         // App-level, so it happens even if this window closed meanwhile.
         app.update(|cx| {
-            let failure = failure(&outcome, &wire_sources, mode, pane.clone());
+            let failure = transfer_failure(&outcome, &wire_sources, mode, pane.clone());
             // What failed before a cancel failed all the same.
             let cancelled = outcome.cancelled && failure.is_none();
             crate::ui::jobs::finish(job, failure.map_or(Ok(()), Err), cancelled, cx);
@@ -475,10 +498,8 @@ pub fn run_transfer(
             }
         });
         cx.update(|_, cx| {
-            pane.update(cx, |p, cx| {
-                p.finish_transfer(outcome.clone(), &dest, mode, cx)
-            })
-            .ok();
+            pane.update(cx, |p, cx| p.finish_transfer(&outcome, &dest, mode, cx))
+                .ok();
         })
         .ok();
         Some(outcome)

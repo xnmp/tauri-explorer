@@ -92,7 +92,15 @@ pub enum JobStatus {
 }
 
 /// Runs what failed again, in the window it was asked in.
-pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type RetryFn = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A failed file operation's retry action, and what stays on the row when some
+/// failed items are not retried.
+#[derive(Clone)]
+pub struct Retry {
+    pub run: RetryFn,
+    pub left: Option<(String, Vec<(String, String)>)>,
+}
 
 /// How a file operation failed.
 #[derive(Clone, Default)]
@@ -442,11 +450,17 @@ impl Jobs {
         self.next
     }
 
-    /// The job just started must wait its turn.
-    pub fn wait(&mut self, id: u64) {
-        if let Some(job) = self.job(id) {
-            job.status = JobStatus::Waiting;
-        }
+    /// Registers a job waiting its turn behind earlier transfers.
+    pub fn start_waiting(
+        &mut self,
+        kind: JobKind,
+        label: String,
+        cancel: Option<Canceller>,
+        now_ms: u64,
+    ) -> u64 {
+        let id = self.start(kind, label, cancel, now_ms);
+        self.jobs.last_mut().expect("just pushed").status = JobStatus::Waiting;
+        id
     }
 
     /// Its turn came.
@@ -457,11 +471,18 @@ impl Jobs {
         }
     }
 
-    /// Takes a failed file operation off the list, to run its Retry.
-    pub fn take_retry(&mut self, id: u64) -> Option<Retry> {
-        let retry = self.job(id)?.retry.take()?;
-        self.jobs.retain(|j| j.id != id);
-        Some(retry)
+    /// Takes a failed file operation's Retry: if some failed items are not
+    /// retried the row stays with only those and no Retry; otherwise it goes.
+    pub fn take_retry(&mut self, id: u64) -> Option<RetryFn> {
+        let job = self.job(id)?;
+        let Retry { run, left } = job.retry.take()?;
+        if let Some((text, items)) = left {
+            job.status = JobStatus::Failed(text);
+            job.failed = items;
+        } else {
+            self.jobs.retain(|j| j.id != id);
+        }
+        Some(run)
     }
 
     fn job(&mut self, id: u64) -> Option<&mut Job> {
@@ -1305,5 +1326,85 @@ mod tests {
             rows[0].progress_detail,
             Some(("1 of 4 items".into(), "about 30s left".into()))
         );
+    }
+
+    #[test]
+    fn take_retry_keeps_unretried_items_and_drops_the_row_when_all_retry() {
+        let mut jobs = Jobs::default();
+        let partial = jobs.start(JobKind::Copy, "2 items".into(), None, 0);
+        jobs.finish(
+            partial,
+            Err(Failure {
+                text: "1 copied, 2 failed".into(),
+                items: vec![
+                    ("uncertain.txt".into(), "inspect destination".into()),
+                    ("missing.txt".into(), "Not started".into()),
+                ],
+                retry: Some(Retry {
+                    run: Rc::new(|_, _| {}),
+                    left: Some((
+                        "1 failed".into(),
+                        vec![("uncertain.txt".into(), "inspect destination".into())],
+                    )),
+                }),
+            }),
+            false,
+            10,
+        );
+        assert!(jobs.take_retry(partial).is_some());
+        assert!(jobs.take_retry(partial).is_none(), "no second retry");
+        let rows = jobs.file_rows(10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].error.as_deref(), Some("1 failed"));
+        assert_eq!(
+            rows[0].failed,
+            [("uncertain.txt".into(), "inspect destination".into())]
+        );
+        assert_eq!(rows[0].retry, None);
+        assert_eq!(rows[0].dismiss, Some(true));
+
+        let full = jobs.start(JobKind::Move, "a.txt".into(), None, 20);
+        jobs.finish(
+            full,
+            Err(Failure {
+                text: "permission denied".into(),
+                items: Vec::new(),
+                retry: Some(Retry {
+                    run: Rc::new(|_, _| {}),
+                    left: None,
+                }),
+            }),
+            false,
+            30,
+        );
+        assert!(jobs.take_retry(full).is_some());
+        let ids: Vec<u64> = jobs.all().iter().map(|j| j.id).collect();
+        assert_eq!(ids, [partial]);
+    }
+
+    #[test]
+    fn a_waiting_job_registers_as_waiting_until_its_turn_begins() {
+        let mut jobs = Jobs::default();
+        let id = jobs.start_waiting(
+            JobKind::Copy,
+            "queued.txt".into(),
+            Some(Box::new(|| true)),
+            1_000,
+        );
+        assert!(jobs.files_timed());
+        jobs.tick(1_000 + GATE_MS);
+        assert!(!jobs.files_running(), "waiting is not running");
+        let row = &jobs.file_rows(1_000 + GATE_MS)[0];
+        assert_eq!(row.icon, RowIcon::Waiting);
+        assert_eq!(row.status, "Waiting");
+        assert_eq!(row.progress, None);
+        assert_eq!(row.cancel, Some(true));
+
+        jobs.begin(id, 5_000);
+        assert!(jobs.files_running());
+        let row = &jobs.file_rows(5_000)[0];
+        assert_eq!(row.icon, RowIcon::Running);
+        assert_eq!(row.status, "");
+        assert_eq!(row.progress, Some((0, "0%".into())));
     }
 }

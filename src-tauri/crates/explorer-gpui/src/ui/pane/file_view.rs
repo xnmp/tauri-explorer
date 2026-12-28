@@ -1037,7 +1037,6 @@ impl PaneView {
                     .with_size(tk.px(10.)),
                 );
             Self::own_press(el, cx, move |this, cx| {
-                this.press_claimed = super::Press::Claimed;
                 this.send_file_event(event.clone(), cx)
             })
         };
@@ -1385,7 +1384,6 @@ impl PaneView {
                     .with_size(tk.px(11.)),
                 );
             Self::own_press(el, cx, move |this, cx| {
-                this.press_claimed = super::Press::Claimed;
                 this.send_file_event(event.clone(), cx)
             })
         });
@@ -1560,7 +1558,6 @@ impl PaneView {
                     .hover(move |s| s.bg(hover))
                     .child(SharedString::from(action.label.clone()));
                 Self::own_press(el, cx, move |this, cx| {
-                    this.press_claimed = super::Press::Claimed;
                     this.send_file_event(event.clone(), cx)
                 })
                 .into_any_element()
@@ -1619,7 +1616,6 @@ impl PaneView {
                 .child(SharedString::from(format!("+{hidden}")));
             drawn.push(
                 Self::own_press(el, cx, move |this, cx| {
-                    this.press_claimed = super::Press::Claimed;
                     this.files.unfolded.insert(id.clone());
                     cx.notify();
                 })
@@ -1692,7 +1688,6 @@ impl PaneView {
             MouseButton::Left,
             cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                 cx.stop_propagation();
-                this.press_claimed = super::Press::Claimed;
                 this.focus.focus(w, cx);
                 cx.emit(PaneEvent::Activated);
                 let was = this.state.selection.is_selected(&path);

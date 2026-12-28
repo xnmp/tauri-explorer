@@ -400,12 +400,8 @@ pub struct WindowRequest {
     /// restore or closed-window reopen). Child windows leave this `None`
     /// (`A:164`, `0e3484c02`).
     pub restore_window: Option<crate::domain::window_session::SavedWindow>,
-    /// Transferred tab seed (tab tear-off into a new window), with transient
-    /// Folder Peek expansions per leaf.
-    pub tab_seed: Option<(
-        crate::domain::window_session::SavedTab,
-        Vec<crate::domain::folder_peek::ExpandedPaths>,
-    )>,
+    /// The tab or pane torn off into this window.
+    pub tab_seed: Option<workspace::Transfer>,
 }
 
 /// The workspace of the window `handle`, while it is open.
@@ -657,12 +653,25 @@ pub fn transfer_tab(
     source_window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let what = what.into();
+    let to = workspace::Arrival::Tab(at);
+    transfer(source, what.into(), target_client, to, source_window, cx)
+}
+
+/// [`transfer_tab`], to wherever in the target `to` says: also beside panes of
+/// the tab it shows (#2591).
+pub(crate) fn transfer(
+    source: Entity<WorkspaceView>,
+    what: Leaving,
+    target_client: u64,
+    to: workspace::Arrival,
+    source_window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let source_client = source.read(cx).client_id();
     if source_client == target_client {
         return false;
     }
-    let Some((saved, peeks)) = source.read(cx).capture_leaving(what, cx) else {
+    let Some(moving) = source.read(cx).capture_leaving(what, cx) else {
         return false;
     };
     let (target_handle, target_ws) = {
@@ -680,11 +689,9 @@ pub fn transfer_tab(
     };
     let adopted = target_handle
         .update(cx, |_, target_window, cx| {
-            target_ws.update(cx, |ws, cx| {
-                ws.adopt_tab(saved, peeks, at, target_window, cx);
-            });
+            target_ws.update(cx, |ws, cx| ws.adopt(moving, to, target_window, cx))
         })
-        .is_ok();
+        .unwrap_or(false);
     if !adopted {
         return false;
     }
@@ -710,8 +717,8 @@ pub fn tear_off_tab(
     if matches!(what, Leaving::Tab(_)) && source.read(cx).workspace().tabs().len() <= 1 {
         return None;
     }
-    let (saved, peeks) = source.read(cx).capture_leaving(what, cx)?;
-    let path = saved.active_path().to_string();
+    let moving = source.read(cx).capture_leaving(what, cx)?;
+    let path = moving.tab.active_path().to_string();
     let parent = Some(source_window.bounds());
     let opened = open_workspace_window(
         WindowRequest {
@@ -719,7 +726,7 @@ pub fn tear_off_tab(
             parent,
             origin,
             focus_address: true,
-            tab_seed: Some((saved, peeks)),
+            tab_seed: Some(moving),
             ..Default::default()
         },
         cx,

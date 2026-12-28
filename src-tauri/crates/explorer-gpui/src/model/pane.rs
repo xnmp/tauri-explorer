@@ -434,6 +434,29 @@ impl PaneState {
         pane
     }
 
+    /// This pane as it goes on in another window: where it has been, what is
+    /// selected, filtered and peeked into. What was still being read or typed
+    /// is not taken along.
+    pub fn moved(&self) -> Self {
+        let mut pane = Self::split_from(self);
+        pane.history = self.history.clone();
+        pane.manual_hidden = Arc::clone(&self.manual_hidden);
+        pane.show_manually_hidden = self.show_manually_hidden;
+        pane.peek = PeekSession::seeded(self.peek.expanded.clone());
+        // A question still with the model ends with its window.
+        if !matches!(self.ai, crate::domain::ai_filter::State::Loading(_)) {
+            pane.ai = self.ai.clone();
+            pane.filter = self.filter.clone();
+            pane.filter_open = self.filter_open;
+        }
+        if pane.listing.is_some() {
+            pane.reproject_all();
+        }
+        pane.selection = self.selection.clone();
+        pane.cursor_pos = self.cursor_pos;
+        pane
+    }
+
     /// A pane at `path` with `source`'s view options.
     pub fn split_at(source: &PaneState, path: &str) -> Self {
         let mut pane = Self::new(path);

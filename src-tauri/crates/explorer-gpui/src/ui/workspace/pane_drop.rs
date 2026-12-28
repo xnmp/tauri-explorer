@@ -6,6 +6,10 @@
 //! `domain::pane_drop`. With Alt held, a place, tab or pane is linked to in the
 //! folder of the pane under the pointer instead (#2505).
 //!
+//! A pane of another window lights and lands the same way (#2591). Where the
+//! platform carries the drag there (Wayland), its window hears the pointer
+//! itself. Elsewhere the window it left keeps the pointer and passes it on.
+//!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
 //! only from a lit place. So a drag that ends any other way lights nothing,
@@ -19,7 +23,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 
 use super::tabs::DraggedTab;
-use super::WorkspaceView;
+use super::{Arrival, WorkspaceView};
 use crate::domain::layout::Stroke;
 use crate::domain::marquee::Rect;
 use crate::domain::pane_drop::{self, Beside, Glow, Middle};
@@ -28,6 +32,7 @@ use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
 use crate::model::pane::PaneState;
 use crate::model::workspace::{PaneId, Side};
+use crate::ui::app_state::AppState;
 use crate::ui::file_actions::{link_into, linkable};
 use crate::ui::layout;
 use crate::ui::mutations;
@@ -47,6 +52,9 @@ pub(super) struct PaneDrop {
     dock_room: Rc<Cell<Option<Rect>>>,
     lit: Option<NewPane>,
     glow: Glow,
+    /// Where in this window a pane of another is, while that window keeps the
+    /// pointer.
+    passed_on: Option<Point<Pixels>>,
 }
 
 /// What a release does, and the box that lights.
@@ -75,6 +83,8 @@ enum Dragged {
     Folder(String),
     Tab(u64),
     Pane(PaneId),
+    /// A pane of another window.
+    Arriving(DraggedTab),
 }
 
 impl PaneDrop {
@@ -151,7 +161,8 @@ impl WorkspaceView {
                 Moves::Pane(pane) if d.source == cx.weak_entity() => {
                     Some((Dragged::Pane(pane), Middle::Splits))
                 }
-                _ => None,
+                Moves::Pane(_) => Some((Dragged::Arriving(d.tab.clone()?), Middle::Splits)),
+                Moves::Preview => None,
             };
         }
         let tab = cx
@@ -174,7 +185,8 @@ impl WorkspaceView {
         let point = (f32::from(at.x), f32::from(at.y));
         let tk = Tokens::in_window(window, cx);
         if let Some(grip) = cx.active_drag_value::<PaneGrip>() {
-            if grip.barely_moved(at, tk.scale) {
+            // Another window's points do not compare.
+            if grip.source == cx.weak_entity() && grip.barely_moved(at, tk.scale) {
                 return None;
             }
             if grip.moves == Moves::Preview && grip.source == cx.weak_entity() {
@@ -183,7 +195,7 @@ impl WorkspaceView {
         }
         let (dragged, middle) = self.opens_in_pane(cx)?;
         let reach = match dragged {
-            Dragged::Pane(_) => REACH * tk.scale,
+            Dragged::Pane(_) | Dragged::Arriving(_) => REACH * tk.scale,
             Dragged::Folder(_) | Dragged::Tab(_) => 0.,
         };
         let (under, point) = self.pane_drop.pane_at(point, reach)?;
@@ -205,7 +217,7 @@ impl WorkspaceView {
         let dragged = pane_drop::Dragged {
             moved: match dragged {
                 Dragged::Pane(pane) => Some(pane),
-                Dragged::Folder(_) | Dragged::Tab(_) => None,
+                Dragged::Folder(_) | Dragged::Tab(_) | Dragged::Arriving(_) => None,
             },
             middle,
         };
@@ -231,17 +243,12 @@ impl WorkspaceView {
     /// A link to what `dragged` shows, in the folder of `under`, if both are
     /// on the disk and it is not in itself.
     fn link_in(&self, dragged: Dragged, under: PaneId, cx: &Context<Self>) -> Option<NewPane> {
-        let folder = |pane: PaneId| {
-            let shown = self
-                .panes
-                .get(&pane)
-                .filter(|_| !self.pane_at_home(pane, cx));
-            shown.map(|p| wire::native(p.read(cx).state.path()))
-        };
+        let folder = |pane| self.pane_folder(pane, cx);
         let target = match dragged {
             Dragged::Folder(path) => wire::native(&path),
             Dragged::Tab(id) => folder(self.model.tabs()[self.model.tab_by_id(id)?].active)?,
             Dragged::Pane(pane) => folder(pane)?,
+            Dragged::Arriving(tab) => tab.folder(cx)?,
         };
         let into = folder(under)?;
         if linkable(std::slice::from_ref(&target), &into).is_empty() {
@@ -250,6 +257,85 @@ impl WorkspaceView {
         Some(NewPane {
             lands: Lands::Link { target, into },
             rect: self.pane_drop.whole(&[under])?,
+        })
+    }
+
+    /// The folder pane `pane` shows; none while it is at home.
+    pub(super) fn pane_folder(&self, pane: PaneId, cx: &App) -> Option<PathBuf> {
+        let shown = (self.panes.get(&pane)).filter(|_| !self.pane_at_home(pane, cx));
+        shown.map(|p| wire::native(p.read(cx).state.path()))
+    }
+
+    /// Whether a release now would put something beside a pane.
+    pub(super) fn lights_a_pane(&self) -> bool {
+        self.pane_drop.lit.is_some()
+    }
+
+    /// Where the drag in flight is over this window's panes.
+    fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Point<Pixels> {
+        let foreign = (cx.active_drag_value::<PaneGrip>())
+            .is_some_and(|grip| grip.source != cx.weak_entity());
+        (self.pane_drop.passed_on)
+            .filter(|_| foreign)
+            .unwrap_or_else(|| window.mouse_position())
+    }
+
+    /// The pane dragged to `at` past this window's edge is over another of
+    /// ours, which shows where it would go. Not where the platform has taken
+    /// the drag on (Wayland): that window hears the pointer itself, and
+    /// nobody knows where on the screen the windows are.
+    fn carry_over_others(&self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let own = (self.client, window.bounds());
+        let outside = !Bounds::new(Point::default(), window.viewport_size()).contains(&at);
+        cx.defer(move |cx| {
+            let on_screen = own.1.origin + at;
+            let kept = outside && cx.active_drag_value::<PaneGrip>().is_some();
+            let under = kept
+                .then(|| {
+                    let (x, y) = (on_screen.x.into(), on_screen.y.into());
+                    AppState::window_at_screen_pos(x, y, Some(own), cx)
+                })
+                .flatten();
+            for (client, handle) in AppState::explorer_windows(cx) {
+                if client == own.0 {
+                    continue;
+                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    let Some(ws) = AppState::get(cx)
+                        .workspace(client)
+                        .and_then(|w| w.upgrade())
+                    else {
+                        return;
+                    };
+                    let here = on_screen - window.bounds().origin;
+                    ws.update(cx, |ws, cx| {
+                        let passed_on = Some(here).filter(|_| under == Some(client));
+                        if ws.pane_drop.passed_on != passed_on {
+                            ws.pane_drop.passed_on = passed_on;
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// The window lit for the pane another window has just let go, and the
+    /// place in it.
+    pub(super) fn lit_elsewhere(cx: &mut App) -> Option<(u64, Arrival)> {
+        let windows = AppState::explorer_windows(cx);
+        windows.into_iter().find_map(|(client, _)| {
+            let ws = AppState::get(cx).workspace(client)?.upgrade()?;
+            ws.update(cx, |ws, cx| {
+                ws.pane_drop.passed_on.take()?;
+                cx.notify();
+                match ws.pane_drop.lit.take()?.lands {
+                    Lands::Beside(side, beside) => {
+                        Some((client, Arrival::Beside(beside.panes, side)))
+                    }
+                    Lands::Dock(_) | Lands::Link { .. } => None,
+                }
+            })
         })
     }
 
@@ -300,6 +386,10 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let at = e.event.position;
+        let grip = e.drag(cx);
+        if grip.source == cx.weak_entity() && matches!(grip.moves, Moves::Pane(_)) {
+            self.carry_over_others(at, window, cx);
+        }
         let as_tab = || {
             self.lands_as_tab(at, window, cx)
                 .then_some(CursorStyle::Arrow)
@@ -331,11 +421,16 @@ impl WorkspaceView {
         let (placed, released) = (cx.weak_entity(), cx.weak_entity());
         canvas(
             move |_, window, cx| {
-                let at = window.mouse_position();
                 let now = cx.background_executor().now();
                 let still = cx.reduce_motion();
                 let glow = placed.update(cx, |ws, cx| {
+                    let at = ws.drag_point(window, cx);
+                    let was_lit = ws.lights_a_pane();
                     ws.pane_drop.lit = ws.new_pane_at(at, window, cx);
+                    if was_lit != ws.lights_a_pane() {
+                        // The tab strip, drawn already, shows the other place.
+                        window.request_animation_frame();
+                    }
                     let drop = &mut ws.pane_drop;
                     drop.glow.aim(drop.lit.as_ref().map(|l| l.rect), now);
                     if still {
@@ -409,6 +504,11 @@ impl WorkspaceView {
                 self.split_at(beside.under, &beside.panes, &path, side, window, cx)
             }
             Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, side, window, cx),
+            Dragged::Arriving(tab) => {
+                if let Some(source) = tab.source() {
+                    tab.arrive(source, self.client, Arrival::Beside(beside.panes, side), cx);
+                }
+            }
             Dragged::Pane(pane) => {
                 let was_active = self.model.active_pane();
                 if self.model.move_pane(pane, &beside.panes, side) {

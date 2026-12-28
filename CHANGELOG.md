@@ -9,6 +9,10 @@ copied files one click from being pasted. Replace no longer deletes what it repl
 
 ### Added
 
+- New tabs and panes open on a home screen: a folder search ready to type in, the
+  sidebar's entries, Recent and Recently closed. `Enter` on an empty search opens the
+  folder you came from. Settings: New Tabs and Panes Show Home Screen, on by default
+  (#2488).
 - Images view: photos show whole, in rows under the day they were taken. Tick one, or
   a day's heading, to select it. Sorted by name or size, they fill the rows without
   headings (#2467).

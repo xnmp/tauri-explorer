@@ -71,6 +71,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
     let log = opened.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(watcher.clone());

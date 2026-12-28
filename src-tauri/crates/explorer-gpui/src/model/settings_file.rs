@@ -1313,6 +1313,7 @@ mod tests {
         // This shell's own preferences are reset with them.
         expected.insert("appIcon".into(), json!("sunset"));
         expected.insert("showFolderTitle".into(), json!(true));
+        expected.insert("newTabHome".into(), json!(true));
         expected.insert("dimUnfocusedPanes".into(), json!(false));
         expected.insert("sidebarStyle".into(), json!("full"));
         assert_eq!(after, Value::Object(expected));

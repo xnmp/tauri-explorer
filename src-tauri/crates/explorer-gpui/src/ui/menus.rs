@@ -1423,25 +1423,28 @@ impl FileMenu {
     ) -> AnyElement {
         let start = range.start;
         let indices: Vec<usize> = range.collect();
-        let grid_rows = indices.chunks(menu::GRID_COLUMNS).enumerate().map(|(r, chunk)| {
-            let mut cells: Vec<AnyElement> = chunk
-                .iter()
-                .filter_map(|&ix| {
-                    let item = entries[ix].item()?;
-                    Some(self.tile_element(which, ix, item, tk, cx))
-                })
-                .collect();
-            for _ in chunk.len()..menu::GRID_COLUMNS {
-                cells.push(div().flex_1().min_w_0().into_any_element());
-            }
-            div()
-                .id(("menu-grid-row", start + r))
-                .test_support()
-                .flex()
-                .flex_row()
-                .gap(tk.px(TILE_GAP))
-                .children(cells)
-        });
+        let grid_rows = indices
+            .chunks(menu::GRID_COLUMNS)
+            .enumerate()
+            .map(|(r, chunk)| {
+                let mut cells: Vec<AnyElement> = chunk
+                    .iter()
+                    .filter_map(|&ix| {
+                        let item = entries[ix].item()?;
+                        Some(self.tile_element(which, ix, item, tk, cx))
+                    })
+                    .collect();
+                for _ in chunk.len()..menu::GRID_COLUMNS {
+                    cells.push(div().flex_1().min_w_0().into_any_element());
+                }
+                div()
+                    .id(("menu-grid-row", start + r))
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .gap(tk.px(TILE_GAP))
+                    .children(cells)
+            });
         div()
             .id(("menu-grid", start))
             .test_support()
@@ -1500,11 +1503,7 @@ impl FileMenu {
         let label = item.label.clone();
         let tooltip = item.reason.clone().or_else(|| {
             (!item.disabled)
-                .then(|| {
-                    item.hint
-                        .as_ref()
-                        .map(|h| format!("{} ({h})", item.label))
-                })
+                .then(|| item.hint.as_ref().map(|h| format!("{} ({h})", item.label)))
                 .flatten()
         });
         let tile = div()
@@ -2150,7 +2149,11 @@ mod tests {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), every);
         let hinted: Vec<String> = entries
             .iter()
-            .filter_map(|e| e.item().filter(|i| i.hint.is_some()).map(|i| i.label.clone()))
+            .filter_map(|e| {
+                e.item()
+                    .filter(|i| i.hint.is_some())
+                    .map(|i| i.label.clone())
+            })
             .collect();
         assert_eq!(hinted, ["Open", "Cut", "Copy", "Rename", "Delete"]);
     }

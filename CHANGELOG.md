@@ -2,6 +2,53 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.57.0 — 2026-12-28
+
+Whole photos in the Images view, panes and the preview that move by dragging, and
+copied files one click from being pasted. Replace no longer deletes what it replaces.
+
+### Added
+
+- Images view: photos show whole, in rows under the day they were taken. Tick one, or
+  a day's heading, to select it. Sorted by name or size, they fill the rows without
+  headings (#2467).
+- Images view: the folder's subfolders show as cards above the photos (#2476).
+- Drag a split pane by its address bar or title to move it (#2466). It goes to the
+  nearest edge of the pane under the pointer, and that half lights. The middle of the
+  pane next to it swaps the two; the middle of its own box leaves it there (#2477).
+- Drag a pane, folder, bookmark or tab to the very edge of several panes to put it
+  beside all of them, along their whole side (#2486).
+- Drag the preview pane to the right, bottom or top, by any empty space on it
+  (#2469, #2473).
+- After copying files, the focused pane shows a small paste icon in its corner when it
+  is on another folder. Click it to paste; point at it to see the files and where they
+  came from (#2470, #2478).
+- Settings: Dim Unfocused Panes (#2480).
+- Copying or moving a folder onto one with the same name offers Merge, which adds to
+  the existing folder and asks about files in both. Every conflict also offers Keep
+  Both (#2485).
+
+### Changed
+
+- Replace sends the old file or folder to the Recycle Bin, and one Undo brings it back.
+  Where there is no Recycle Bin, the dialog says that Replace deletes for good (#2485).
+- Copies and moves that partly fail stay in the File Operations panel until dismissed,
+  with each failed item, why it failed, and a retry for just those. One waiting its
+  turn shows as Waiting and can be cancelled (#2485).
+- Context menu: Open, Open with, Cut, Copy, Rename, Hide and Delete are a grid of icons
+  at the top, always in the same places (#2501).
+- The sidebar's icons are one even set (#2484).
+- The other panes of a split are no longer dimmed, unless Dim Unfocused Panes is on
+  (#2480).
+- The large preview (`Ctrl+Enter`) is as large as what it shows, and nearly fills the
+  window only when it needs to (#2479).
+
+### Fixed
+
+- Narrow sidebar: the Recent card and a bookmark folder's card close as soon as what
+  you dragged out of them is dropped (#2481).
+- rclone mounts show their name in the sidebar instead of `…` (#2499).
+
 ## v0.56.1 — 2026-12-28
 
 The narrow sidebar names its icons at once, and dragging its edge always shows

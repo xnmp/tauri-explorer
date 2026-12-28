@@ -80,6 +80,7 @@ fn fixture_with(
     let config_watch = ManualConfigWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());

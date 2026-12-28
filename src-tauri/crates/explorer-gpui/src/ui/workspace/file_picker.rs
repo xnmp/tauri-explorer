@@ -102,6 +102,12 @@ impl WorkspaceView {
             settings.show_sidebar = pins.sidebar.unwrap_or(settings.show_sidebar);
             settings.show_preview_pane = pins.preview.unwrap_or(settings.show_preview_pane);
         }
+        // A home screen that is the whole tab has the window to itself.
+        if self.home_alone(cx) {
+            settings.show_sidebar = false;
+            settings.show_status_bar = false;
+            settings.show_preview_pane = false;
+        }
         settings
     }
 
@@ -109,11 +115,12 @@ impl WorkspaceView {
     /// setting (#2387). A picker's always does.
     pub(crate) fn shows_address_bar(&self, pane: PaneId, cx: &App) -> bool {
         self.file_picker.is_some()
-            || self
-                .panes
-                .get(&pane)
-                .and_then(|p| p.read(cx).state.address_bar)
-                .unwrap_or(AppState::get(cx).settings.show_address_bar)
+            || !self.pane_at_home(pane, cx)
+                && self
+                    .panes
+                    .get(&pane)
+                    .and_then(|p| p.read(cx).state.address_bar)
+                    .unwrap_or(AppState::get(cx).settings.show_address_bar)
     }
 
     /// The picker's panel switches as drawn.

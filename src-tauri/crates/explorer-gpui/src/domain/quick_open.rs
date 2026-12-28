@@ -216,6 +216,20 @@ pub fn match_history(
     matched
 }
 
+/// The folders alone that match `query`, best first: recent and frecent ones
+/// and `places`, which need no visit to be found (the home screen, #2488).
+pub fn match_folders(
+    query: &str,
+    recents: &[RecentEntry],
+    places: &[String],
+    frecency: impl Fn(&str) -> f64,
+    limit: usize,
+) -> Vec<Hit> {
+    let folders: Vec<RecentEntry> = recents.iter().filter(|e| e.is_dir).cloned().collect();
+    let found = match_history(query, &folders, places, frecency);
+    merge(found, Vec::new(), limit)
+}
+
 /// The active pane's own entries that match (`matchPaneEntries`, #385): the
 /// folder's own children are findable at once, whatever the walk does.
 pub fn match_pane_entries(query: &str, entries: &[PaneEntry]) -> Vec<Hit> {
@@ -582,5 +596,28 @@ mod tests {
         assert!(match_history("İ", &[recent("/İstanbul", true)], &[], |_| 0.0).len() <= 1);
         let ranked = rank_backend(&[backend("/x", false, u32::MAX)], "x", |_| f64::MAX);
         assert!(ranked[0].score.is_finite() || ranked[0].score.is_infinite());
+    }
+
+    #[test]
+    fn folders_match_without_the_files_and_the_most_visited_leads() {
+        let recents = [
+            RecentEntry {
+                path: "/w/report.md".into(),
+                is_dir: false,
+            },
+            RecentEntry {
+                path: "/w/reports".into(),
+                is_dir: true,
+            },
+        ];
+        let places = ["/a/reports-old".to_string(), "/w/reports".to_string()];
+        let often = |p: &str| if p == "/a/reports-old" { 40.0 } else { 0.0 };
+        let found = |query: &str, limit| {
+            let hits = match_folders(query, &recents, &places, often, limit);
+            hits.into_iter().map(|h| h.path).collect::<Vec<_>>()
+        };
+        assert_eq!(found("rep", 9), ["/a/reports-old", "/w/reports"]);
+        assert_eq!(found("rep", 1), ["/a/reports-old"]);
+        assert!(found("  ", 9).is_empty());
     }
 }

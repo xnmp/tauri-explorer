@@ -28,8 +28,8 @@ use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
-    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedFrame,
-    SavedLeaf, SavedTab, SavedWindow,
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTab, ClosedTabRecord,
+    SavedFrame, SavedLeaf, SavedTab, SavedWindow,
 };
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -69,11 +69,13 @@ mod ai_filter;
 mod caret_picker;
 mod file_picker;
 mod history_menu;
+mod home;
 mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
 
+pub(super) use home::Home;
 pub use notices::ShowToast;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
@@ -202,6 +204,8 @@ enum FocusReturn {
 /// its navigation bar.
 #[derive(Default)]
 struct PaneHead {
+    /// What stands in the pane's place: the home screen.
+    body: Option<AnyElement>,
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
@@ -660,6 +664,7 @@ impl WorkspaceView {
         // the graph instead of an address field nobody can see.
         if request.focus_address
             && view.effective_settings(cx).show_address_bar
+            && !view.at_home(cx)
             && view.active_pane().read(cx).graph().is_none()
         {
             view.begin_address_edit(window, cx);
@@ -828,7 +833,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> PaneId {
         let id = self.alloc_pane();
-        let mut state = self.initial_pane_state(&leaf.path, cx);
+        let home = leaf.home && AppState::get(cx).settings.new_tab_home;
+        let path = match home {
+            true => &AppState::get(cx).home,
+            false => &leaf.path,
+        };
+        let mut state = self.initial_pane_state(path, cx);
         if let Some(mode) = leaf.view {
             state.view = mode;
         }
@@ -836,6 +846,10 @@ impl WorkspaceView {
             state.file_view_choice = Some(id).filter(|id| !id.is_empty());
         }
         state.address_bar = leaf.address_bar;
+        if home {
+            self.insert_home_pane(id, state, leaf.path, window, cx);
+            return id;
+        }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -857,11 +871,16 @@ impl WorkspaceView {
                 git_graph: None,
                 file_view: None,
                 address_bar: None,
+                home: false,
             };
             return (leaf, ExpandedPaths::default());
         };
         let leaf = SavedLeaf {
-            path: pane.state.path().to_string(),
+            path: match &pane.home {
+                Some(home) => home.from.clone(),
+                None => pane.state.path().to_string(),
+            },
+            home: pane.home.is_some(),
             view: Some(pane.state.view),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
@@ -930,6 +949,9 @@ impl WorkspaceView {
     fn activate_current_tab_panes(&self, cx: &mut Context<Self>) {
         let ids = self.model.active_tab().panes();
         for id in ids {
+            if self.pane_at_home(id, cx) {
+                continue;
+            }
             if let Some(pane) = self.panes.get(&id).cloned() {
                 pane.update(cx, |p, cx| p.ensure_loaded(cx));
             }
@@ -1151,7 +1173,9 @@ impl WorkspaceView {
             }
             self.preview.update(cx, |p, cx| p.close_diff(cx));
         }
-        let subject = if self.shows_preview(cx) {
+        let subject = if self.shows_preview(cx) && self.at_home(cx) {
+            None
+        } else if self.shows_preview(cx) {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
             let shown = self.preview.read(cx).subject().cloned();
@@ -1347,7 +1371,12 @@ impl WorkspaceView {
             }
         }
         let path = pane.read(cx).state.path().to_string();
-        if self.file_picker.is_none() {
+        if self.at_home(cx) {
+            window.set_window_title(match self.home_alone(cx) {
+                true => home::TITLE,
+                false => home::PANE_TITLE,
+            });
+        } else if self.file_picker.is_none() {
             window.set_window_title(&wire::display(&paths::window_title(
                 &path,
                 Some(&AppState::get(cx).home),
@@ -1384,6 +1413,12 @@ impl WorkspaceView {
             // A pane's first folder is a visit too: the WebView's
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),
+            // The search that had the keyboard is gone.
+            PaneEvent::LeftHome => {
+                if self.model.active_pane() == id {
+                    self.focus_active(window, cx);
+                }
+            }
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
@@ -1458,12 +1493,8 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::TransferToOther(sources, mode) => {
-                if let Some(other) = self
-                    .model
-                    .other_pane(id)
-                    .and_then(|o| self.panes.get(&o))
-                    .cloned()
-                {
+                let other = self.transfer_target(id, cx);
+                if let Some(other) = other.and_then(|o| self.panes.get(&o)).cloned() {
                     let dest = wire::native(other.read(cx).state.path());
                     other.update(cx, |p, cx| {
                         p.transfer(sources.clone(), dest, *mode, window, cx)
@@ -1472,6 +1503,12 @@ impl WorkspaceView {
             }
         }
         cx.notify();
+    }
+
+    /// The pane "Copy to Other Pane" takes `id`'s selection to. One on its
+    /// home screen has no folder to put it in.
+    fn transfer_target(&self, id: PaneId, cx: &App) -> Option<PaneId> {
+        (self.model.other_pane(id)).filter(|other| !self.pane_at_home(*other, cx))
     }
 
     fn remove_pane_entities(&mut self, ids: &[PaneId]) {
@@ -1572,7 +1609,9 @@ impl WorkspaceView {
                 continue;
             };
             let is_last = self.model.tabs().len() <= 1;
-            if !is_last || AppState::other_windows_open(self.client, cx) {
+            // A home screen has no folder to bring back.
+            let reopens = !saved.is_home();
+            if reopens && (!is_last || AppState::other_windows_open(self.client, cx)) {
                 let seq = AppState::next_close_seq(cx);
                 AppState::push_closed_tab(
                     ClosedTabRecord {
@@ -1660,9 +1699,11 @@ impl WorkspaceView {
         }
         let tab = &self.model.tabs()[tab_index];
         let tab_id = tab.id;
-        if let (Some((sibling_leaves, side, ratio)), Some(entity)) =
-            (tab.root.sibling_context(pane), self.panes.get(&pane))
-        {
+        let entity = self.panes.get(&pane);
+        if let (Some((sibling_leaves, side, ratio)), Some(entity)) = (
+            tab.root.sibling_context(pane),
+            entity.filter(|p| p.read(cx).home.is_none()),
+        ) {
             let st = &entity.read(cx).state;
             let record = ClosedPaneRecord {
                 tab_id,
@@ -1719,9 +1760,13 @@ impl WorkspaceView {
             }
             return;
         }
-        let Some((record, peeks)) = AppState::pop_closed_tab(cx) else {
-            return;
-        };
+        if let Some(closed) = AppState::pop_closed_tab(cx) {
+            self.reopen(closed, window, cx);
+        }
+    }
+
+    /// Opens a closed tab where it was, or a closed window.
+    fn reopen(&mut self, (record, peeks): ClosedTab, window: &mut Window, cx: &mut Context<Self>) {
         if record.from_closed_window {
             let restore = record
                 .window_tabs
@@ -1804,6 +1849,11 @@ impl WorkspaceView {
         let source_id = self.model.active_pane();
         let source = self.active_pane();
         let side = side.unwrap_or_else(|| self.new_pane_side(window, cx));
+        if AppState::get(cx).settings.new_tab_home {
+            let id = self.insert_home(window, cx);
+            self.place_beside(&[source_id], id, side, window, cx);
+            return;
+        }
         let state = PaneState::split_from(&source.read(cx).state);
         self.open_beside(&[source_id], state, side, window, cx);
     }
@@ -1817,9 +1867,20 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_active = self.model.active_pane();
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
+        self.place_beside(beside, id, side, window, cx);
+    }
+
+    fn place_beside(
+        &mut self,
+        beside: &[PaneId],
+        id: PaneId,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.model.active_pane();
         self.model.split(beside, id, side);
         self.show_split(beside, was_active, window, cx);
     }
@@ -1842,6 +1903,7 @@ impl WorkspaceView {
             OpenTerminal => self.terminal_here(window, cx),
             ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
+            NewTab if AppState::get(cx).settings.new_tab_home => self.open_home_tab(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
@@ -2434,6 +2496,7 @@ impl WorkspaceView {
             can_restore_tab: self.has_live_closed_pane()
                 || !AppState::get(cx).closed_tabs.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
+            transfer_target: (self.transfer_target(self.model.active_pane(), cx)).is_some(),
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
             folder_peek: AppState::get(cx).settings.folder_peek,
@@ -2441,6 +2504,8 @@ impl WorkspaceView {
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
             has_recent: !AppState::get(cx).store.recent.is_empty(),
             picking: self.file_picker.is_some(),
+            home: self.at_home(cx),
+            home_alone: self.home_alone(cx),
         }
     }
 
@@ -3090,7 +3155,9 @@ impl WorkspaceView {
             true => staying.len(),
             false => tab.panes().len(),
         };
-        AppState::get(cx).settings.show_folder_title
+        // A home screen says what it is, but among others it is one of them.
+        (panes > 1 || !self.pane_at_home(id, cx))
+            && AppState::get(cx).settings.show_folder_title
             && crate::domain::pane_title::adds_a_name(panes, self.shows_tab_strip(cx))
     }
 
@@ -3133,6 +3200,7 @@ impl WorkspaceView {
     /// which parent folder each is in (#2443).
     fn pane_names(&self, panes: &[PaneId], cx: &App) -> Vec<String> {
         let path = |id: &PaneId| match self.panes.get(id) {
+            Some(_) if self.pane_at_home(*id, cx) => home::PANE_TITLE.into(),
             Some(pane) => pane.read(cx).state.path().to_string(),
             None => String::new(),
         };
@@ -3167,10 +3235,14 @@ impl WorkspaceView {
         cx: &App,
     ) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
+        let name = self.pane_name(id, cx);
         pane_title::Name {
             pane: id,
-            name: self.pane_name(id, cx),
-            path: wire::display(pane.state.path()).into(),
+            path: match pane.home {
+                Some(_) => name.clone(),
+                None => wire::display(pane.state.path()).into(),
+            },
+            name,
             active,
             grip: self.pane_grip(id, this, cx),
         }
@@ -3191,7 +3263,9 @@ impl WorkspaceView {
         match node {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
-                let pane = self.panes[id].clone().into_any_element();
+                let mut head = heads.remove(id).unwrap_or_default();
+                let pane =
+                    (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
                 let text = owner.frame_text(*id, active);
@@ -3209,7 +3283,6 @@ impl WorkspaceView {
                 // A split pane's section stop and navigation bar head its
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
-                let head = heads.remove(id).unwrap_or_default();
                 let column = head.nav.is_some();
                 let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
                 let content = match head.nav {
@@ -4509,7 +4582,8 @@ impl WorkspaceView {
         let (listed, chosen) = (s.listing_counts(), s.selection_counts());
         let listing = listing_summary(&listed);
         let selected = selection_summary(&chosen);
-        let path = s.path().to_string();
+        let home = self.at_home(cx);
+        let path = if home { "" } else { s.path() }.to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let names_hidden =
             s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
@@ -4530,7 +4604,7 @@ impl WorkspaceView {
             .gap(tk.px(if sunk.is_some() { 3. } else { 8. }))
             .flex_none()
             .whitespace_nowrap()
-            .child(cell(status_item(listing, detail)))
+            .when(!home, |d| d.child(cell(status_item(listing, detail))))
             .children(selected.map(|sel| {
                 if sunk.is_some() {
                     return cell(status_item(sel, detail));
@@ -5058,6 +5132,7 @@ impl Render for WorkspaceView {
                     let (stop, ring) =
                         self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
                     let head = PaneHead {
+                        body: self.render_home(*id, &tk, &lt, window, cx),
                         section: Some(stop),
                         ring,
                         nav: navs.remove(id),
@@ -5071,7 +5146,12 @@ impl Render for WorkspaceView {
                 })
                 .collect()
         } else {
-            HashMap::new()
+            let body = self.render_home(active_id, &tk, &lt, window, cx);
+            let head = PaneHead {
+                body,
+                ..PaneHead::default()
+            };
+            HashMap::from([(active_id, head)])
         };
         let this = cx.weak_entity();
         let owner = SplitOwner {
@@ -5125,7 +5205,8 @@ impl Render for WorkspaceView {
         // Floating Islands without the sidebar hoists a lone pane's Miller
         // columns into their own left island (`millerHoistedToIsland`,
         // #434); a split keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split;
+        let home = self.home_alone(cx);
+        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !home;
         let mut hoisted = None;
         for id in &pane_ids {
             let pane = self.panes[id].clone();

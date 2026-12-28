@@ -526,6 +526,12 @@ impl PaneState {
         Some(self.reload())
     }
 
+    /// Makes `path` where this pane, which has shown no folder yet, starts:
+    /// there is nothing to go back to.
+    pub fn start_at(&mut self, path: &str) {
+        self.history = NavHistory::new(path);
+    }
+
     /// The history popup's rows, newest first.
     pub fn history_menu(&self) -> Vec<crate::domain::history::HistoryItem> {
         self.history.menu()

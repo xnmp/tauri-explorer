@@ -354,6 +354,9 @@ impl PaneView {
 
     /// The Git status indicators setting changed.
     pub fn git_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.home.is_some() {
+            return;
+        }
         self.sync_scm(window, cx);
         self.refresh_git(cx);
         cx.notify();

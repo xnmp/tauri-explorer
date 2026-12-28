@@ -270,6 +270,8 @@ pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
                         id: column.id.clone(),
                         extensions: column.extensions.clone(),
                         method: column.method.clone(),
+                        sortable: column.sortable,
+                        supplies_length: column.supplies_length,
                     }),
                 },
                 handler: Rc::new(|_, _, _| Ok(())),

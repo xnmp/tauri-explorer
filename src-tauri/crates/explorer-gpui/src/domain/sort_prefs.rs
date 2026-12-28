@@ -15,7 +15,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::meta_sort::MetaField;
+use crate::domain::meta_sort::{MetaField, PluginSort};
 use crate::domain::paths::directory_key;
 
 /// `MAX_SORT_ENTRIES`.
@@ -43,6 +43,7 @@ impl SortKey {
             SortKey::Meta(MetaField::Length) => "length",
             SortKey::Meta(MetaField::Opened) => "opened",
             SortKey::Meta(MetaField::Resolution) => "resolution",
+            SortKey::Meta(MetaField::Plugin(sort)) => sort.wire(),
             SortKey::Taken => "taken",
         }
     }
@@ -59,7 +60,7 @@ impl SortKey {
             "opened" => SortKey::Meta(MetaField::Opened),
             "resolution" => SortKey::Meta(MetaField::Resolution),
             "taken" => SortKey::Taken,
-            _ => return None,
+            _ => SortKey::Meta(MetaField::Plugin(PluginSort::from_wire(s)?)),
         })
     }
 }
@@ -271,12 +272,15 @@ mod tests {
         let read: SortPrefs = serde_json::from_str(
             r#"{"/ok":{"sortBy":"modified","sortAscending":false},
                 "/ai":{"sortBy":"prompt","sortAscending":true},
+                "/rep":{"sortBy":"plugin:test.replays:map","sortAscending":true},
                 "/bad":{"sortBy":3},
                 "/null":null,
                 "/str":"size"}"#,
         )
         .unwrap();
-        assert_eq!(read.len(), 1);
+        assert_eq!(read.len(), 2);
+        let map = MetaField::Plugin(PluginSort::by("test.replays:map"));
+        assert_eq!(read.get("/rep"), Some(pref(SortKey::Meta(map), true)));
         assert_eq!(
             read.get("/ok"),
             Some(pref(SortKey::Field(SortField::Modified), false))

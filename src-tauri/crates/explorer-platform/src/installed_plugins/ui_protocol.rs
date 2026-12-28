@@ -17,8 +17,10 @@ use serde_json::Value;
 /// added file views (`file_view`), choosing where to save a file, reorderable
 /// drop zones, an image editor tool's own form and right-click menus on
 /// compact selects. Version 4 added opening a folder and a method run once at
-/// startup. Version 5 added Details columns and file icons. Every addition is optional, so older packages still run.
-pub const UI_PROTOCOL_VERSION: u32 = 5;
+/// startup. Version 5 added Details columns and file icons. Version 6 let those
+/// columns be sorted by and fill in Length. Every addition is optional, so
+/// older packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 6;
 
 /// Whether this host renders a package written for UI protocol `version`.
 pub fn supports_ui_protocol(version: u32) -> bool {
@@ -92,6 +94,14 @@ pub struct DetailColumnDecl {
     /// Lower case, without the dot.
     pub extensions: Vec<String>,
     pub method: String,
+    /// Version 6: its header sorts the folder, which asks for the cells of
+    /// every one of its files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sortable: bool,
+    /// Version 6: its cells carry `lengthSeconds`, so they are asked for also
+    /// while the Length column shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supplies_length: bool,
 }
 
 /// What a column's method is asked. `column` lets one method serve several.
@@ -104,16 +114,31 @@ pub struct DetailCellsParams {
 }
 
 /// Its answer, by path; a path left out has an empty cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DetailCellsReply {
     pub cells: std::collections::HashMap<String, DetailCell>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DetailCell {
+    #[serde(default)]
     pub text: String,
+    /// Version 6: what the file sorts by; without one, its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_key: Option<SortValue>,
+    /// Version 6: how long it plays, for the Length column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_seconds: Option<f64>,
+}
+
+/// A number, or text compared without regard to case.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SortValue {
+    Number(f64),
+    Text(String),
 }
 
 /// Artwork for files with some extensions, over any icon pack's, and the

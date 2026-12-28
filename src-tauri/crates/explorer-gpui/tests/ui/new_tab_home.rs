@@ -38,12 +38,22 @@ impl Fixture {
 }
 
 /// A window on `Projects/app` in a home with visited folders and files.
+///
+/// A search matches letters anywhere in a path and the most visited match
+/// leads, so the home is named in digits, which spell nothing, and a test that
+/// wants a less visited folder types its whole name: CI's own
+/// `/home/runner/work/_temp` holds the letters of "rep".
 fn fixture(
     cx: &mut TestAppContext,
     (width, height): (f32, f32),
     configure: impl Fn(&mut Settings),
 ) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let now = AppState::now_ms();
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("{}{now}", std::process::id()))
+        .rand_bytes(0)
+        .tempdir()
+        .unwrap();
     let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in [
         "Downloads",
@@ -57,7 +67,6 @@ fn fixture(
     std::fs::write(root.join("Projects/app/README.md"), "read me").unwrap();
     let at = |p: &str| common::wire(&root.join(p));
     let start = at("Projects/app");
-    let now = AppState::now_ms();
     let visits = [
         ("Pictures/Reefs", 9),
         ("Documents/Reports", 3),
@@ -328,7 +337,7 @@ fn commands_leave_the_folder_behind_the_home_screen_alone(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn the_search_field_keeps_its_editing_keys(cx: &mut TestAppContext) {
     let fx = roomy(cx);
-    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("read".into())));
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("readings".into())));
     keys(cx, &fx, "ctrl-t secondary-v");
     assert_eq!(texts(cx, &fx, "home-result-0")[0], "readings");
     keys(cx, &fx, "secondary-a");
@@ -419,9 +428,8 @@ fn home_screens_side_by_side_keep_to_themselves(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-t");
     run(cx, &fx, CommandId::SplitRight);
     assert_eq!(folders(cx, &fx), [None, None]);
-    typed(cx, &fx, "read");
+    typed(cx, &fx, "readings");
     run(cx, &fx, CommandId::FocusPaneLeft);
-    // The whole name: "rep" is also in the path CI makes its fixtures under.
     typed(cx, &fx, "reports");
     keys(cx, &fx, "enter");
     assert_eq!(folders(cx, &fx), [Some(fx.at("Documents/Reports")), None]);

@@ -16,7 +16,9 @@
 //! No undo depends on which way was taken: both leave the same kind of item,
 //! and its receipt is the same Shell parsing name.
 use super::{
+    file_identity,
     native_directory::Directory,
+    object_id::ObjectId,
     recycle_record::{filetime, Record},
     trash_artifact::{TrashArtifact, TrashSuccess},
     windows_io::io_error,
@@ -26,7 +28,7 @@ use crate::error::AppError;
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
-    fs::{self, File, OpenOptions},
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, Write as _},
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
@@ -40,18 +42,20 @@ use std::{
 use windows::{
     core::{s, w, PCWSTR},
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_SHARING_VIOLATION, HANDLE},
         Storage::FileSystem::{
             GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
             GetVolumeNameForVolumeMountPointW, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, VOLUME_NAME_DOS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_WRITE_DATA,
+            VOLUME_NAME_DOS,
         },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::Shell::{
-            SHChangeNotify, SHQueryRecycleBinW, SHCNE_DELETE, SHCNE_ID, SHCNE_RMDIR,
-            SHCNE_UPDATEDIR, SHCNF_PATHW, SHQUERYRBINFO,
+            PathFindExtensionW, SHChangeNotify, SHGetSetSettings, SHQueryRecycleBinW, SHCNE_DELETE,
+            SHCNE_ID, SHCNE_RMDIR, SHCNE_UPDATEDIR, SHCNF_PATHW, SHELLSTATEW, SHQUERYRBINFO,
+            SSF_NOCONFIRMRECYCLE,
         },
     },
 };
@@ -76,7 +80,8 @@ pub struct Recycler {
 pub struct Bin {
     folder: Directory,
     path: PathBuf,
-    /// Bytes the bin may hold and holds.
+    /// Bytes the bin may hold and holds, the latter as of the batch's start
+    /// and with what the batch added.
     capacity: u64,
     used: u64,
 }
@@ -95,12 +100,26 @@ impl Recycler {
             Ok(success) => Ok(success),
             Err(reason) => {
                 log::debug!("The Shell recycles an item: {reason}");
-                let done = delete_item(&self.apartment, path);
-                // The Shell may have made the bin, filled it or emptied it.
-                if let Some(letter) = drive_letter(path) {
-                    self.bins.remove(&letter);
-                }
-                done
+                self.count_in(path);
+                delete_item(&self.apartment, path)
+            }
+        }
+    }
+
+    /// Keeps a bin's size true over what the Shell is about to put there.
+    /// Asking the Shell again after each item would take longer the more the
+    /// bin holds, so that is left for folders, and for a bin the Shell may
+    /// only now make.
+    fn count_in(&mut self, path: &Path) {
+        let Some(letter) = drive_letter(path) else {
+            return;
+        };
+        match (self.bins.get_mut(&letter), path.symlink_metadata()) {
+            (Some(Ok(bin)), Ok(file)) if !file.is_dir() => {
+                bin.used = bin.used.saturating_add(file.file_size());
+            }
+            _ => {
+                self.bins.remove(&letter);
             }
         }
     }
@@ -108,13 +127,16 @@ impl Recycler {
     /// The fast way alone. An `Err` changed nothing.
     pub fn rename_into_bin(&mut self, path: &Path) -> Result<TrashSuccess, Declined> {
         let letter = drive_letter(path).ok_or("not on a drive")?;
+        // Cloud files hide what they are unless asked not to.
+        let _exposed = Exposed::placeholders()?;
+        let item = Item::seen(path)?;
         let bin = self
             .bins
             .entry(letter)
             .or_insert_with(|| Bin::of_drive(letter))
             .as_mut()
             .map_err(|reason| reason.clone())?;
-        bin.take(path)
+        bin.take(item)
     }
 }
 
@@ -158,6 +180,9 @@ impl Bin {
             .map(|id| id.trim_end_matches('\\'))
             .ok_or("its volume has no identity")?;
         let capacity = registry::capacity(id)?;
+        if asks_first() {
+            return Err("the user is to be asked first".into());
+        }
 
         let sid = super::native_directory::user_sid()
             .map_err(|error| format!("the user is unknown: {error}"))?;
@@ -185,62 +210,51 @@ impl Bin {
         })
     }
 
-    fn take(&mut self, path: &Path) -> Result<TrashSuccess, Declined> {
-        let name = path.file_name().ok_or("a drive's root")?;
-        let parent = path.parent().ok_or("a drive's root")?;
-        if leaves_shell_grammar(name) {
-            return Err("a name the Shell cannot restore".into());
-        }
-        // Cloud files hide what they are unless asked not to.
-        let _exposed = Exposed::placeholders()?;
-        // Refuses a link or a cloud folder at any level.
-        let parent = Directory::open(parent)
-            .map_err(|error| format!("its folder does not open plainly: {error}"))?;
-        let item = open_itself(path).map_err(|error| format!("it does not open: {error}"))?;
-        let metadata = item.metadata().map_err(|error| error.to_string())?;
-        if metadata.file_attributes() & (FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
-            // Known folders are marked so; the Shell has rules for them.
-            return Err("read-only or a system item".into());
-        }
-        refuse_special(metadata.file_attributes())?;
-
-        // The record keeps the long name on the disk, not a short alias.
-        let original = final_path(&item).map_err(|error| error.to_string())?;
-        if !same_path(&original, path) || original.file_name().is_none() {
-            return Err("it is not where its path says".into());
-        }
+    fn take(&mut self, item: Item) -> Result<TrashSuccess, Declined> {
+        let Item {
+            parent,
+            name,
+            original,
+            id,
+            metadata,
+        } = item;
         if same_path_or_inside(&original, self.path.parent().unwrap_or(&self.path)) {
             return Err("already in the Recycle Bin".into());
         }
-        let mut recorded = shell_filesystem_name(&original);
-        recorded.pop();
-        if recorded.len() + 1 > MAX_PATH {
-            return Err("its path is too long for the Shell".into());
-        }
-
-        let size = if metadata.is_dir() {
-            tree_size(&original)?
+        let extension = shell_extension(original.file_name().unwrap_or_default());
+        let (size, below) = if metadata.is_dir() {
+            tree(&original)?
         } else {
-            metadata.file_size()
+            (metadata.file_size(), 0)
         };
+        // `\$R`, six letters and the extension.
+        let payload = units(self.path.as_os_str()) + 9 + units(&extension);
+        if units(original.as_os_str()).max(payload) + below + 1 > MAX_PATH {
+            return Err("a path in it is too long for the Shell".into());
+        }
         if self.used.saturating_add(size) > self.capacity {
             return Err("more than the Recycle Bin holds".into());
         }
-        drop(item);
 
         let record = Record {
             size,
             deleted_at: filetime(SystemTime::now()),
-            path: recorded,
+            path: original.as_os_str().encode_wide().collect(),
         }
         .encode()
         .ok_or("its path does not fit a record")?;
-        let (payload, entry) = self.write_record(&record, original.extension())?;
+        let (payload, entry) = self.write_record(&record, &extension)?;
         // From here on the record is open without leave to delete it, so that
         // emptying the bin meanwhile cannot part it from its item.
-        if let Err(error) = parent.rename_to(name, &self.folder, &payload) {
+        let moved = match identity(&original) {
+            Ok(now) if now == id => parent
+                .rename_to(&name, &self.folder, &payload)
+                .map_err(|error| format!("it could not be renamed: {error}")),
+            _ => Err("another item took its place".into()),
+        };
+        if let Err(reason) = moved {
             entry.withdraw();
-            return Err(format!("it could not be renamed: {error}"));
+            return Err(reason);
         }
         drop(entry);
         self.used += size;
@@ -267,16 +281,13 @@ impl Bin {
     fn write_record(
         &self,
         record: &[u8],
-        extension: Option<&OsStr>,
+        extension: &OsStr,
     ) -> Result<(OsString, Entry), Declined> {
         for _ in 0..8 {
             let id = random_id().map_err(|error| error.to_string())?;
             let name = |kind: &str| {
                 let mut name = OsString::from(format!("${kind}{id}"));
-                if let Some(extension) = extension {
-                    name.push(".");
-                    name.push(extension);
-                }
+                name.push(extension);
                 name
             };
             let path = self.path.join(name("I"));
@@ -302,6 +313,95 @@ impl Bin {
     }
 }
 
+/// What is to be deleted, as far as it can be judged without its bin.
+struct Item {
+    parent: Directory,
+    name: OsString,
+    /// The record keeps the long name on the disk, not a short alias.
+    original: PathBuf,
+    id: ObjectId,
+    metadata: Metadata,
+}
+
+impl Item {
+    fn seen(path: &Path) -> Result<Self, Declined> {
+        let name = path.file_name().ok_or("a drive's root")?;
+        let parent = path.parent().ok_or("a drive's root")?;
+        if leaves_shell_grammar(name) {
+            return Err("a name the Shell cannot restore".into());
+        }
+        // Refuses a link or a cloud folder at any level.
+        let parent = Directory::open(parent)
+            .map_err(|error| format!("its folder does not open plainly: {error}"))?;
+        let item = open_itself(path).map_err(|error| format!("it does not open: {error}"))?;
+        let metadata = item.metadata().map_err(|error| error.to_string())?;
+        // Known folders are marked read-only or system; the Shell has rules
+        // for them. On a file, read-only is only an attribute.
+        let marked = FILE_ATTRIBUTE_SYSTEM.0
+            | if metadata.is_dir() {
+                FILE_ATTRIBUTE_READONLY.0
+            } else {
+                0
+            };
+        if metadata.file_attributes() & marked != 0 {
+            return Err("a system item".into());
+        }
+        refuse_special(metadata.file_attributes())?;
+        if !metadata.is_dir() && is_running(path) {
+            return Err("it is in use as a program".into());
+        }
+        let original = final_path(&item).map_err(|error| error.to_string())?;
+        if !same_path(&original, path) || original.file_name().is_none() {
+            return Err("it is not where its path says".into());
+        }
+        Ok(Self {
+            parent,
+            name: name.to_owned(),
+            id: file_identity::of_file(&item).map_err(|error| error.to_string())?,
+            original,
+            metadata,
+        })
+    }
+}
+
+fn identity(path: &Path) -> io::Result<ObjectId> {
+    file_identity::of_file(&open_itself(path)?)
+}
+
+/// Whether `path` is a program or library that runs. Windows would rename it
+/// all the same, where the Shell refuses to delete it. Nothing is written.
+fn is_running(path: &Path) -> bool {
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_DATA.0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
+}
+
+/// Whether "Display delete confirmation dialog" is on, which is the Shell's
+/// to show.
+fn asks_first() -> bool {
+    let mut state = SHELLSTATEW::default();
+    // SAFETY: the function is Unicode only and fills a SHELLSTATEW, whatever
+    // its declaration says; the structure outlives the call.
+    unsafe { SHGetSetSettings(Some((&raw mut state).cast()), SSF_NOCONFIRMRECYCLE, false) };
+    // The third flag of the structure is `fNoConfirmRecycle`.
+    state._bitfield1 & 0b100 == 0
+}
+
+/// The extension with its dot as the Shell tells it, which puts it on the
+/// bin's names: `.gitignore` is all extension, and `1. some title` has none.
+fn shell_extension(name: &OsStr) -> OsString {
+    let mut name: Vec<u16> = name.encode_wide().collect();
+    name.push(0);
+    // SAFETY: the name is NUL-terminated and outlives the answer, which points
+    // into it.
+    unsafe {
+        let extension = PathFindExtensionW(PCWSTR(name.as_ptr()));
+        OsString::from_wide(extension.as_wide())
+    }
+}
+
 /// A record whose item is not in the bin yet.
 struct Entry {
     file: File,
@@ -317,15 +417,23 @@ impl Entry {
     }
 }
 
-/// What a folder holds, if all of it is plain local data. Links count for
-/// nothing and are not followed.
-fn tree_size(root: &Path) -> Result<u64, Declined> {
+/// What a folder holds, if all of it is plain local data, and how much longer
+/// than its own the longest path in it is. Links count for nothing and are not
+/// followed.
+fn tree(root: &Path) -> Result<(u64, usize), Declined> {
     let mut size = 0u64;
+    let mut longest = units(root.as_os_str());
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         let unreadable = |error: io::Error| format!("a folder in it cannot be read: {error}");
+        let above = units(folder.as_os_str()) + 1;
         for entry in fs::read_dir(&folder).map_err(unreadable)? {
             let entry = entry.map_err(unreadable)?;
+            let name = entry.file_name();
+            if leaves_shell_grammar(&name) {
+                return Err("a name in it that the Shell cannot restore".into());
+            }
+            longest = longest.max(above + units(&name));
             // Both come with the listing; nothing more is read.
             let metadata = entry.metadata().map_err(unreadable)?;
             let kind = metadata.file_type();
@@ -347,7 +455,11 @@ fn tree_size(root: &Path) -> Result<u64, Declined> {
             }
         }
     }
-    Ok(size)
+    Ok((size, longest - units(root.as_os_str())))
+}
+
+fn units(name: &OsStr) -> usize {
+    name.encode_wide().count()
 }
 
 /// Links, cloud placeholders and whatever else a driver answers for.
@@ -414,7 +526,7 @@ mod registry {
     /// Bytes the bin of `volume` (`{GUID}`) may hold.
     pub fn capacity(volume: &str) -> Result<u64, Declined> {
         for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-            for policy in ["NoRecycleFiles", "RecycleBinSize"] {
+            for policy in ["NoRecycleFiles", "RecycleBinSize", "ConfirmFileDelete"] {
                 if read(hive, POLICIES, policy)?.is_some() {
                     return Err("a policy governs the Recycle Bin".into());
                 }

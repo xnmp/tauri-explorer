@@ -181,3 +181,7 @@ tempfile = "3"
 # A bound, never-listening loopback socket: a port that stays refused (#2067).
 socket2 = "0.6"
 minisign = "0.11"
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+# A sync root of real cloud placeholders (test_support/windows_recycle.rs).
+windows = { version = "0.62.2", features = ["Win32_Storage_CloudFilters", "Win32_System_CorrelationVector"] }

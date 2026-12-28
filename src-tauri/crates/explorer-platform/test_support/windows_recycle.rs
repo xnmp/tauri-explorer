@@ -53,17 +53,20 @@ fn request(path: &Path, success: &TrashSuccess) -> RestoreRequest {
     }
 }
 
-/// Every name in the bin.
-fn bin_names(recycler: &mut Recycler, root: &Path) -> Vec<OsString> {
-    let letter = drive_letter(root).unwrap();
-    let bin = Bin::of_drive(letter).unwrap();
-    recycler.bins.remove(&letter);
-    let mut names: Vec<_> = fs::read_dir(&bin.path)
+/// The bin's records of what was deleted from `root`. Other tests use the
+/// same bin meanwhile.
+fn records(root: &Path) -> Vec<PathBuf> {
+    let bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
+    let mut records: Vec<_> = fs::read_dir(&bin.path)
         .unwrap()
-        .map(|entry| entry.unwrap().file_name())
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            let record = Record::decode(&fs::read(&path).ok()?)?;
+            same_path_or_inside(Path::new(&OsString::from_wide(&record.path)), root).then_some(path)
+        })
         .collect();
-    names.sort();
-    names
+    records.sort();
+    records
 }
 
 /// A new process asks Explorer's own Recycle Bin folder for the item deleted
@@ -183,10 +186,19 @@ fn receipts_restore_and_purge_the_exact_item() {
 #[test]
 fn records_match_the_ones_the_shell_writes() {
     with_recycler(|recycler, root| {
-        for name in ["one.tar.gz", "folder.d"] {
+        for name in [
+            "one.tar.gz",
+            ".gitignore",
+            "1. some title",
+            "a.b c",
+            "none",
+            "資料.Élan",
+            "folder.d",
+            "2. folder",
+        ] {
             let path = root.join(name);
             let make = || match name {
-                "folder.d" => tree(&path),
+                "folder.d" | "2. folder" => tree(&path),
                 _ => fs::write(&path, "123").unwrap(),
             };
             make();
@@ -202,7 +214,12 @@ fn records_match_the_ones_the_shell_writes() {
             assert_eq!(mine.size, theirs.size, "{name}");
             let apart = mine.deleted_at.abs_diff(theirs.deleted_at);
             assert!(apart < 60 * 10_000_000, "{apart}");
-            assert_eq!(shell.extension(), ours.extension(), "{name}");
+            // `$R`, six characters of its own, and what follows from the name.
+            let ending = |payload: &Path| {
+                let name = payload.file_name().unwrap().to_str().unwrap().to_owned();
+                name[8..].to_owned()
+            };
+            assert_eq!(ending(&shell), ending(&ours), "{name}");
             assert!(same_path(shell.parent().unwrap(), ours.parent().unwrap()));
         }
     });
@@ -210,13 +227,13 @@ fn records_match_the_ones_the_shell_writes() {
 
 /// Asserts that the fast way leaves `path` to the Shell, and the bin as it was.
 fn declines(recycler: &mut Recycler, root: &Path, path: &Path) -> String {
-    let before = bin_names(recycler, root);
+    let before = records(root);
     let reason = recycler
         .rename_into_bin(path)
         .err()
         .unwrap_or_else(|| panic!("{path:?} was taken"));
     assert!(path.symlink_metadata().is_ok(), "{path:?} is gone");
-    assert_eq!(bin_names(recycler, root), before, "{reason}");
+    assert_eq!(records(root), before, "{reason}");
     reason
 }
 
@@ -262,8 +279,10 @@ fn links_cloud_files_and_special_folders_are_left_to_the_shell() {
         tree(&target);
         let link = root.join("link");
         symlink_dir(&target, &link).unwrap();
-        declines(recycler, root, &link);
-        declines(recycler, root, &link.join("a.txt"));
+        let reason = declines(recycler, root, &link);
+        assert!(reason.contains("a link"), "{reason}");
+        let reason = declines(recycler, root, &link.join("a.txt"));
+        assert!(reason.contains("does not open plainly"), "{reason}");
 
         // What an online-only file says of itself.
         let cloud = root.join("holds a cloud file");
@@ -271,12 +290,14 @@ fn links_cloud_files_and_special_folders_are_left_to_the_shell() {
         attributes(&cloud.join("nested").join("b.bin"), FILE_ATTRIBUTE_OFFLINE);
         let reason = declines(recycler, root, &cloud);
         assert!(reason.contains("cloud"), "{reason}");
-        declines(recycler, root, &cloud.join("nested").join("b.bin"));
+        let reason = declines(recycler, root, &cloud.join("nested").join("b.bin"));
+        assert!(reason.contains("cloud"), "{reason}");
 
         let known = root.join("known folder");
         fs::create_dir(&known).unwrap();
         attributes(&known, FILE_ATTRIBUTE_READONLY);
-        declines(recycler, root, &known);
+        let reason = declines(recycler, root, &known);
+        assert!(reason.contains("system"), "{reason}");
         attributes(&known, FILE_FLAGS_AND_ATTRIBUTES(0x80));
 
         // A link inside goes along, and what it leads to stays.
@@ -305,10 +326,11 @@ fn a_bin_too_small_or_a_drive_without_one_is_left_to_the_shell() {
 
         let share = root.to_str().unwrap().replacen(':', "$", 1);
         let share = PathBuf::from(format!(r"\\localhost\{share}")).join("folder");
-        assert!(recycler.rename_into_bin(&share).is_err());
-        assert!(recycler
-            .rename_into_bin(&PathBuf::from(format!("{}:\\", letter as char)))
-            .is_err());
+        let reason = recycler.rename_into_bin(&share).unwrap_err();
+        assert_eq!(reason, "not on a drive");
+        let drive = PathBuf::from(format!("{}:\\", letter as char));
+        let reason = recycler.rename_into_bin(&drive).unwrap_err();
+        assert!(reason.contains("root"), "{reason}");
     });
     assert!(registry::admitted(Some(1), Some(50_000)).is_err());
     assert!(registry::admitted(None, Some(50_000)).is_err());
@@ -323,7 +345,8 @@ fn an_item_in_the_bin_is_not_recycled_again() {
         let path = root.join("once.txt");
         fs::write(&path, "once").unwrap();
         let success = recycler.rename_into_bin(&path).unwrap();
-        declines(recycler, root, &payload(&success));
+        let reason = declines(recycler, root, &payload(&success));
+        assert!(reason.contains("already"), "{reason}");
     });
 }
 
@@ -331,15 +354,30 @@ fn an_item_in_the_bin_is_not_recycled_again() {
 #[test]
 fn delete_falls_back_to_the_shell_and_still_gives_a_receipt() {
     with_recycler(|recycler, root| {
-        let path = root.join("read-only.txt");
+        let path = root.join("system.txt");
         fs::write(&path, "bytes").unwrap();
-        attributes(&path, FILE_ATTRIBUTE_READONLY);
-        declines(recycler, root, &path);
+        attributes(&path, FILE_ATTRIBUTE_SYSTEM);
+        let reason = declines(recycler, root, &path);
+        assert!(reason.contains("system"), "{reason}");
+        let letter = drive_letter(root).unwrap();
+        recycler.bins.insert(letter, Bin::of_drive(letter));
+        let used = |recycler: &Recycler| recycler.bins[&letter].as_ref().unwrap().used;
+        let before = used(recycler);
         let success = recycler.delete(&path).unwrap();
         assert!(!path.exists());
+        assert_eq!(used(recycler), before + 5, "what the Shell added counts");
         restore_exact(&recycler.apartment, &request(&path, &success)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "bytes");
         attributes(&path, FILE_FLAGS_AND_ATTRIBUTES(0x80));
+
+        let read_only = root.join("read-only.txt");
+        fs::write(&read_only, "locked").unwrap();
+        attributes(&read_only, FILE_ATTRIBUTE_READONLY);
+        let success = recycler.rename_into_bin(&read_only).unwrap();
+        restore_exact(&recycler.apartment, &request(&read_only, &success)).unwrap();
+        assert_eq!(fs::read_to_string(&read_only).unwrap(), "locked");
+        assert!(read_only.metadata().unwrap().permissions().readonly());
+        attributes(&read_only, FILE_FLAGS_AND_ATTRIBUTES(0x80));
     });
 }
 
@@ -356,7 +394,7 @@ fn an_interrupted_delete_leaves_the_item_in_its_place() {
             deleted_at: filetime(SystemTime::now()),
             path: path.as_os_str().encode_wide().collect(),
         };
-        let written = bin.write_record(&record.encode().unwrap(), path.extension());
+        let written = bin.write_record(&record.encode().unwrap(), OsStr::new(".txt"));
         let (_, entry) = written.unwrap();
         let orphan = entry.path.clone();
         drop(entry);
@@ -367,6 +405,157 @@ fn an_interrupted_delete_leaves_the_item_in_its_place() {
         restore_with_explorer(&path);
         assert_eq!(fs::read_to_string(&path).unwrap(), "whole");
         let _ = fs::remove_file(orphan);
+    });
+}
+
+/// The Shell cannot bring back what it cannot name, inside a folder either.
+#[test]
+fn names_and_paths_beyond_the_shell_are_left_to_it() {
+    with_recycler(|recycler, root| {
+        let verbatim = |path: &Path| PathBuf::from(format!(r"\\?\{}", path.display()));
+        for name in ["ends in a dot.", "ends in a space "] {
+            let file = root.join(name);
+            fs::write(verbatim(&file), "x").unwrap();
+            let reason = recycler.rename_into_bin(&file).unwrap_err();
+            assert!(reason.contains("a name"), "{reason}");
+            let folder = root.join("holds a name");
+            fs::create_dir_all(&folder).unwrap();
+            fs::rename(verbatim(&file), verbatim(&folder.join(name))).unwrap();
+            let reason = declines(recycler, root, &folder);
+            assert!(reason.contains("a name in it"), "{reason}");
+            fs::remove_dir_all(verbatim(&folder)).unwrap();
+        }
+
+        // The path fits where it is, but not below the longer bin's.
+        let folder = root.join("f");
+        fs::create_dir(&folder).unwrap();
+        let room = |folder: &Path| MAX_PATH - 1 - units(folder.as_os_str()) - 1;
+        let bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
+        let fits = room(&bin.path.join("$RABCDEF")).min(room(&folder));
+        let deep = |length: usize| {
+            let above = folder.join("d".repeat(100));
+            fs::create_dir_all(&above).unwrap();
+            let file = above.join("f".repeat(length - 101));
+            fs::write(verbatim(&file), "deep").unwrap();
+            file
+        };
+        let file = deep(fits + 1);
+        let reason = declines(recycler, root, &folder);
+        assert!(reason.contains("too long"), "{reason}");
+        fs::remove_file(verbatim(&file)).unwrap();
+        let file = deep(fits);
+        recycler.rename_into_bin(&folder).unwrap();
+        restore_with_explorer(&folder);
+        assert_eq!(fs::read_to_string(verbatim(&file)).unwrap(), "deep");
+    });
+}
+
+/// Windows renames a program that runs, and the Shell does not delete it.
+#[test]
+fn a_running_program_is_left_to_the_shell() {
+    with_recycler(|recycler, root| {
+        let program = root.join("running.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let ping = Path::new(&system).join("System32").join("ping.exe");
+        fs::write(&program, fs::read(ping).unwrap()).unwrap();
+        let mut running = Command::new(&program)
+            .args(["-n", "120", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let reason = declines(recycler, root, &program);
+        let shell = delete_item(&recycler.apartment, &program);
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert!(reason.contains("program"), "{reason}");
+        assert!(shell.is_err(), "{shell:?}");
+        assert!(program.exists());
+    });
+}
+
+/// A drive letter that stands for a folder has no bin, and its files are
+/// recorded under their real path by nobody.
+#[test]
+fn a_substituted_drive_is_left_to_the_shell() {
+    with_recycler(|recycler, root| {
+        let subst = |arguments: &[&OsStr]| {
+            let done = Command::new("subst.exe").args(arguments).status().unwrap();
+            assert!(done.success());
+        };
+        let letter = ('G'..='Z')
+            .find(|letter| !Path::new(&format!(r"{letter}:\")).exists())
+            .unwrap();
+        let drive = format!("{letter}:");
+        fs::write(root.join("kept.txt"), "kept").unwrap();
+        subst(&[drive.as_ref(), root.as_os_str()]);
+        let there = PathBuf::from(format!(r"{drive}\kept.txt"));
+        let reason = recycler.rename_into_bin(&there);
+        subst(&[drive.as_ref(), "/D".as_ref()]);
+        assert!(reason.is_err());
+        assert_eq!(fs::read_to_string(root.join("kept.txt")).unwrap(), "kept");
+    });
+}
+
+/// A real sync root: its files are cloud placeholders, as OneDrive's are,
+/// though their content is on the disk.
+#[test]
+fn a_sync_providers_files_are_left_to_the_shell() {
+    use windows::Win32::Storage::CloudFilters::{
+        CfConvertToPlaceholder, CfRegisterSyncRoot, CfUnregisterSyncRoot, CF_CONVERT_FLAG_NONE,
+        CF_HYDRATION_POLICY_FULL, CF_POPULATION_POLICY_ALWAYS_FULL, CF_REGISTER_FLAG_NONE,
+        CF_SYNC_POLICIES, CF_SYNC_REGISTRATION,
+    };
+    with_recycler(|recycler, root| {
+        let cloud = root.join("sync root");
+        tree(&cloud);
+        let name = shell_filesystem_name(&cloud);
+        let identity = [1u8; 4];
+        let registration = CF_SYNC_REGISTRATION {
+            StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
+            ProviderName: w!("Explorer test"),
+            ProviderVersion: w!("1"),
+            SyncRootIdentity: identity.as_ptr().cast(),
+            SyncRootIdentityLength: 4,
+            ..Default::default()
+        };
+        let mut policies = CF_SYNC_POLICIES {
+            StructSize: size_of::<CF_SYNC_POLICIES>() as u32,
+            ..Default::default()
+        };
+        policies.Hydration.Primary = CF_HYDRATION_POLICY_FULL;
+        policies.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
+        let cloud_name = PCWSTR(name.as_ptr());
+        unsafe { CfRegisterSyncRoot(cloud_name, &registration, &policies, CF_REGISTER_FLAG_NONE) }
+            .unwrap();
+        let nested = cloud.join("nested");
+        let file = nested.join("b.bin");
+        let opened = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&file)
+            .unwrap();
+        let converted = unsafe {
+            CfConvertToPlaceholder(
+                HANDLE(opened.as_raw_handle()),
+                Some(identity.as_ptr().cast()),
+                4,
+                CF_CONVERT_FLAG_NONE,
+                None,
+                None,
+            )
+        };
+        drop(opened);
+        let reasons = [&file, &nested, &cloud].map(|path| recycler.rename_into_bin(path));
+        unsafe { CfUnregisterSyncRoot(cloud_name) }.unwrap();
+        converted.unwrap();
+        for reason in reasons {
+            let reason = reason.unwrap_err();
+            assert!(
+                reason.contains("cloud") || reason.contains("does not open plainly"),
+                "{reason}"
+            );
+        }
+        assert_eq!(fs::read(&file).unwrap(), vec![7; 3000]);
     });
 }
 

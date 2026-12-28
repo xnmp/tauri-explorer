@@ -102,8 +102,8 @@ impl WorkspaceView {
             settings.show_sidebar = pins.sidebar.unwrap_or(settings.show_sidebar);
             settings.show_preview_pane = pins.preview.unwrap_or(settings.show_preview_pane);
         }
-        // The home screen has the window to itself.
-        if self.at_home(cx) {
+        // A home screen that is the whole tab has the window to itself.
+        if self.home_alone(cx) {
             settings.show_sidebar = false;
             settings.show_status_bar = false;
             settings.show_preview_pane = false;

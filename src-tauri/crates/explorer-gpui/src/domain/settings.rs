@@ -1326,9 +1326,9 @@ pub const ROWS: &[SettingRow] = &[
         NewTabHome,
         Appearance,
         Some("Window"),
-        "New Tabs Show Home Screen",
-        "Start a new tab with a folder search, your sidebar items and recently closed tabs. Off, it opens the current folder",
-        ["new tab", "home", "start page", "ctrl+t"],
+        "New Tabs and Panes Show Home Screen",
+        "Start a new tab or pane with a folder search, your sidebar items and recently closed tabs. Off, it opens the current folder",
+        ["new tab", "new pane", "split", "home", "start page", "ctrl+t"],
         TOGGLE
     ),
     row!(
@@ -1936,7 +1936,7 @@ mod tests {
                     "Show Address Bar",
                     // This shell's own (#2402).
                     "Show Folder Title",
-                    "New Tabs Show Home Screen",
+                    "New Tabs and Panes Show Home Screen",
                     "Show Status Bar",
                     "Show Window Controls",
                     "Zoom",

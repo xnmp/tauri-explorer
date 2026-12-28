@@ -1,10 +1,13 @@
 //! The home screen a new tab opens on (#2488): a search over the folders the
 //! user goes to, the sidebar's entries as icons, and the recent folders
-//! beside the recently closed tabs. The pane behind it has loaded no folder:
-//! opening one ends the screen (`PaneView::leave_home`), and so does
-//! `ensure_loaded`, which opens the folder the tab came from.
+//! beside the recently closed tabs. A new pane opens on one too. The pane
+//! behind it has loaded no folder: opening one ends the screen
+//! (`PaneView::leave_home`), and so does `ensure_loaded`, which opens the
+//! folder it came from.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui_kit::component::input::Input;
 
@@ -15,6 +18,8 @@ use crate::ui::sidebar::{press_row, row_picture, Row};
 
 /// What a tab on its home screen is called.
 pub(super) const TITLE: &str = "New tab";
+/// What a pane of a split on its home screen is called.
+pub(super) const PANE_TITLE: &str = "New pane";
 /// Folders a search lists.
 const RESULTS: usize = 10;
 /// The screen's width, and an icon's least, in design px.
@@ -22,11 +27,18 @@ const WIDTH: f32 = 528.;
 const TILE: f32 = 66.;
 /// Icons in one row of a wide enough window.
 const TILES: usize = 8;
+/// The least column with room for two things side by side: the two lists,
+/// or a folder's name and where it is.
+const BESIDE: f32 = 320.;
+/// The room at each side of the column.
+const MARGIN: f32 = 16.;
 
 /// The home screen's own state: the query and the result Enter opens.
 pub struct Home {
     input: Entity<InputState>,
     highlighted: usize,
+    /// The pane's size as last drawn, in design px.
+    room: Rc<Cell<(f32, f32)>>,
     _typed: Subscription,
 }
 
@@ -39,13 +51,14 @@ impl Home {
                 window,
                 move |ws, _, ev: &InputEvent, window, cx| match ev {
                     InputEvent::Change => ws.highlight(pane, 0, cx),
-                    InputEvent::PressEnter { .. } => ws.enter_from_home(window, cx),
+                    InputEvent::PressEnter { .. } => ws.enter_from_home(pane, window, cx),
                     _ => {}
                 },
             );
         Self {
             input,
             highlighted: 0,
+            room: Rc::new(Cell::new((f32::MAX, f32::MAX))),
             _typed: typed,
         }
     }
@@ -100,16 +113,27 @@ impl WorkspaceView {
             .is_some_and(|p| p.read(cx).home.is_some())
     }
 
-    /// Whether the active tab shows the home screen.
+    /// Whether the active pane shows the home screen.
     pub fn at_home(&self, cx: &App) -> bool {
-        self.model.active_tab().panes().len() == 1
-            && self.pane_at_home(self.model.active_pane(), cx)
+        self.pane_at_home(self.model.active_pane(), cx)
     }
 
-    /// A new tab on the home screen. Its pane stands on the active one's
-    /// folder, with its view, for Enter to open.
+    /// Whether the active tab is a home screen and nothing else.
+    pub(super) fn home_alone(&self, cx: &App) -> bool {
+        self.at_home(cx) && self.model.active_tab().panes().len() == 1
+    }
+
     pub(super) fn open_home_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_address_edit(window, cx);
+        let id = self.insert_home(window, cx);
+        self.model.new_tab(id);
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+
+    /// A pane on the home screen, for a new tab or a split. It stands on the
+    /// active one's folder, with its view, for Enter to open.
+    pub(super) fn insert_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> PaneId {
         let source = self.active_pane();
         let state = {
             let source = &source.read(cx).state;
@@ -119,9 +143,7 @@ impl WorkspaceView {
         let pane = self.insert_pane(id, state, false, window, cx);
         let home = Home::new(id, window, cx);
         pane.update(cx, |p, _| p.home = Some(home));
-        self.model.new_tab(id);
-        self.focus_active(window, cx);
-        self.persist_session(cx);
+        id
     }
 
     fn highlight(&mut self, pane: PaneId, index: usize, cx: &mut Context<Self>) {
@@ -136,9 +158,11 @@ impl WorkspaceView {
     }
 
     /// Enter in the search: its highlighted folder, or with nothing typed the
-    /// folder the tab came from.
-    fn enter_from_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pane = self.active_pane();
+    /// folder it came from.
+    fn enter_from_home(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id).cloned() else {
+            return;
+        };
         let Some((query, at)) = (pane.read(cx).home.as_ref()).map(|h| (h.query(cx), h.highlighted))
         else {
             return;
@@ -149,15 +173,22 @@ impl WorkspaceView {
             let Some(hit) = found(&query, cx).into_iter().nth(at) else {
                 return;
             };
-            self.navigate_active(&hit.path, cx);
+            pane.update(cx, |p, cx| p.navigate(&hit.path, cx));
         }
         self.focus_active(window, cx);
         cx.notify();
     }
 
-    /// The arrows move the highlight and Escape clears the query.
-    fn home_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.model.active_pane();
+    /// The arrows move the highlight and Escape clears the query. A key in
+    /// another pane's screen, which Tab reaches, makes that pane active.
+    fn home_key(
+        &mut self,
+        id: PaneId,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_pane_event(id, &PaneEvent::Activated, window, cx);
         let pane = self.active_pane();
         let Some(home) = &pane.read(cx).home else {
             return;
@@ -178,13 +209,19 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Opens a recently closed tab in the home screen's place.
+    /// Opens a recently closed tab in the home screen's place. A split has
+    /// room for its folder alone.
     fn reopen_from_home(
         &mut self,
         record: &ClosedTabRecord,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.home_alone(cx) {
+            self.navigate_active(record.tab.active_path(), cx);
+            self.focus_active(window, cx);
+            return;
+        }
         let Some(closed) = AppState::take_closed(cx, |stack| stack.take(record)) else {
             return;
         };
@@ -199,33 +236,28 @@ impl WorkspaceView {
 
     pub(super) fn render_home(
         &self,
+        id: PaneId,
         tk: &Tokens,
         lt: &LayoutTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.at_home(cx) {
-            return None;
-        }
-        let pane = self.active_pane();
-        let (query, input, at) = {
-            let home = pane.read(cx).home.as_ref()?;
-            (home.query(cx), home.input.clone(), home.highlighted)
+        let (query, input, at, room) = {
+            let home = self.panes.get(&id)?.read(cx).home.as_ref()?;
+            let (input, room) = (home.input.clone(), home.room.clone());
+            (home.query(cx), input, home.highlighted, room)
         };
-        let view = window.viewport_size();
-        let (width, height) = (
-            f32::from(view.width) / tk.scale,
-            f32::from(view.height) / tk.scale,
-        );
+        let (width, height) = room.get();
+        let width = (width - 2. * MARGIN).min(WIDTH);
         let list = Rows {
             tk,
+            pane: id,
             radius: lt.sidebar_style.item_radius,
         };
         let below = if query.is_empty() {
-            let columns = (((width - 48.).min(WIDTH) / TILE) as usize).clamp(1, TILES);
-            self.render_places(&list, columns, window, cx)
+            self.render_places(&list, width, window, cx)
         } else {
-            render_results(&list, &query, at, window, cx)
+            render_results(&list, &query, at, width, window, cx)
         };
         let column = div()
             .id("home-column")
@@ -235,22 +267,45 @@ impl WorkspaceView {
             .flex_none()
             .w_full()
             .max_w(tk.px(WIDTH))
-            .child(search_field(&input, tk))
+            .child(search_field(&input, id == self.model.active_pane(), tk))
             .child(below);
+        let scale = tk.scale;
+        let measure = canvas(
+            move |b, window, _| {
+                let now = (
+                    f32::from(b.size.width) / scale,
+                    f32::from(b.size.height) / scale,
+                );
+                if room.replace(now) != now {
+                    crate::ui::redraw_after_frame(window);
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let screen = div()
+            .id("home")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(tk.px(MARGIN))
+            .pt(tk.px((height * 0.13).clamp(16., 104.)))
+            .pb(tk.px(16.))
+            .child(column);
         Some(
             div()
-                .id("home")
-                .test_support()
+                .relative()
                 .size_full()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .items_center()
-                .px(tk.px(16.))
-                .pt(tk.px((height * 0.13).clamp(16., 104.)))
-                .pb(tk.px(16.))
-                .capture_key_down(cx.listener(Self::home_key))
-                .child(column)
+                .capture_any_mouse_down(
+                    cx.listener(move |ws, _, window, cx| ws.activate_pane(id, window, cx)),
+                )
+                .capture_key_down(
+                    cx.listener(move |ws, e, window, cx| ws.home_key(id, e, window, cx)),
+                )
+                .child(measure.absolute().size_full())
+                .child(screen)
                 .into_any_element(),
         )
     }
@@ -259,11 +314,13 @@ impl WorkspaceView {
     fn render_places(
         &self,
         list: &Rows,
-        columns: usize,
+        width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tk = list.tk;
+        let columns = ((width / TILE) as usize).clamp(1, TILES);
+        let beside = width >= BESIDE;
         let state = AppState::get(cx);
         let count = state.settings.recent_items_count;
         let closed = state.closed_tabs.latest_by_folder(count);
@@ -332,10 +389,11 @@ impl WorkspaceView {
             .child(
                 div()
                     .flex()
+                    .when(!beside, |d| d.flex_col())
                     .gap(tk.px(16.))
                     .children(lists.map(|(title, rows)| {
                         div()
-                            .flex_1()
+                            .when(beside, |d| d.flex_1())
                             .min_w_0()
                             .flex()
                             .flex_col()
@@ -358,6 +416,7 @@ impl WorkspaceView {
 /// How the screen's icons and rows are drawn.
 struct Rows<'a> {
     tk: &'a Tokens,
+    pane: PaneId,
     radius: f32,
 }
 
@@ -380,7 +439,8 @@ impl Rows<'_> {
             .cursor_pointer()
             .hover(move |s| s.bg(hover));
         let stop = keyed::Stop {
-            id,
+            // Two panes can show the same rows.
+            id: format!("{}-{id}", self.pane).into(),
             radius: tk.px(self.radius),
             keys: keyed::Keys::Button,
             click: true,
@@ -464,7 +524,7 @@ impl Rows<'_> {
     }
 }
 
-fn search_field(input: &Entity<InputState>, tk: &Tokens) -> impl IntoElement {
+fn search_field(input: &Entity<InputState>, active: bool, tk: &Tokens) -> impl IntoElement {
     div()
         .id("home-search")
         .test_support()
@@ -477,7 +537,10 @@ fn search_field(input: &Entity<InputState>, tk: &Tokens) -> impl IntoElement {
         .rounded(tk.radius(19.))
         .bg(tk.c(|t| t.card.over(t.background)))
         .border_1()
-        .border_color(tk.c(|t| t.accent))
+        .border_color(match active {
+            true => tk.c(|t| t.accent),
+            false => tk.c(|t| t.divider.over(t.background)),
+        })
         .child(
             Icon::new(IconName::Search)
                 .with_size(tk.px(16.))
@@ -500,6 +563,7 @@ fn render_results(
     list: &Rows,
     query: &str,
     at: usize,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
@@ -517,7 +581,8 @@ fn render_results(
     let rows: Vec<AnyElement> = (hits.into_iter().enumerate())
         .map(|(i, hit)| {
             let id = SharedString::from(format!("home-result-{i}"));
-            let within = paths::parent(&hit.path).map(|p| wire::display(&p));
+            let within = paths::parent(&hit.path).filter(|_| width >= BESIDE);
+            let within = within.map(|p| wire::display(&p));
             let name = wire::display(&hit.name);
             let el = list
                 .line(id.clone(), name, &hit.path, cx)

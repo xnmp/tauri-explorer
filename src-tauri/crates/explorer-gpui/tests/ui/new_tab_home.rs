@@ -1,4 +1,4 @@
-//! The home screen a new tab opens on (#2488).
+//! The home screen a new tab or pane opens on (#2488).
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::settings::Settings;
 use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::model::workspace::PaneId;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
@@ -312,7 +313,6 @@ fn commands_leave_the_folder_behind_the_home_screen_alone(cx: &mut TestAppContex
         CommandId::Delete,
         CommandId::NewFolder,
         CommandId::NewFile,
-        CommandId::SplitRight,
         CommandId::GoUp,
         CommandId::ToggleSidebar,
     ] {
@@ -336,47 +336,164 @@ fn the_search_field_keeps_its_editing_keys(cx: &mut TestAppContext) {
     assert!(at_home(cx, &fx));
 }
 
-/// A drag can put a pane beside the home screen, which then opens its folder.
-#[gpui_kit::test]
-fn beside_another_pane_the_home_screen_opens_its_folder(cx: &mut TestAppContext) {
-    let fx = roomy(cx);
-    keys(cx, &fx, "ctrl-t");
-    // The tab behind it, dragged onto its right edge.
-    let tab = cx
-        .update_window(fx.handle, |_, w, _| {
-            w.try_find(("tab", 0usize)).map(|e| e.bounds())
-        })
-        .unwrap()
-        .expect("the first tab");
-    let (from, edge) = (tab.center(), point(px(1185.), px(400.)));
+fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<PaneId> {
+    (fx.ws).read_with(cx, |ws, _| ws.workspace().active_tab().panes())
+}
+
+/// Each pane of the shown tab: its folder, or none on its home screen.
+fn folders(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Option<String>> {
+    let panes = panes(cx, fx);
+    fx.ws.read_with(cx, |ws, cx| {
+        let folder = |id: &PaneId| {
+            let pane = ws.pane(*id).unwrap().read(cx);
+            (pane.state.listing().is_some()).then(|| pane.state.path().to_string())
+        };
+        panes.iter().map(folder).collect()
+    })
+}
+
+/// Drags from `from` and lets go at `to`.
+fn drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     for at in [
         from + point(px(12.), px(0.)),
-        edge,
-        edge + point(px(1.), px(0.)),
+        to,
+        to + point(px(1.), px(0.)),
     ] {
         vcx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
         vcx.run_until_parked();
     }
-    vcx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
-    settle(cx, &fx);
-    assert!(!at_home(cx, &fx));
-    fx.ws.read_with(cx, |ws, cx| {
-        let panes = ws.workspace().active_tab().panes();
-        assert_eq!(panes.len(), 2);
-        for id in panes {
-            assert!(ws.pane(id).unwrap().read(cx).state.listing().is_some());
-        }
-    });
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle(cx, fx);
+}
+
+fn tab(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Point<Pixels> {
+    cx.update_window(fx.handle, |_, w, _| {
+        w.try_find(("tab", i)).map(|e| e.bounds().center())
+    })
+    .unwrap()
+    .expect("the tab")
 }
 
 #[gpui_kit::test]
-fn with_the_setting_off_a_new_tab_opens_the_current_folder(cx: &mut TestAppContext) {
+fn a_new_pane_shows_the_home_screen_beside_the_folder(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    let app = Some(fx.at("Projects/app"));
+    for id in [
+        CommandId::NewPane,
+        CommandId::SplitDown,
+        CommandId::ToggleDualPane,
+    ] {
+        run(cx, &fx, id);
+        assert!(at_home(cx, &fx), "{id:?}");
+        assert_eq!(folders(cx, &fx), [app.clone(), None], "{id:?}");
+        // The window keeps the panels of the folder beside it.
+        for panel in ["sidebar", "status-bar"] {
+            assert!(find(cx, &fx, panel).is_some(), "{id:?}: {panel}");
+        }
+        typed(cx, &fx, "reef");
+        keys(cx, &fx, "enter");
+        let reefs = Some(fx.at("Pictures/Reefs"));
+        assert_eq!(folders(cx, &fx), [app.clone(), reefs], "{id:?}");
+        run(cx, &fx, CommandId::ClosePane);
+        assert_eq!(folders(cx, &fx), [app.clone()], "{id:?}");
+    }
+    // Nothing typed: the folder it was split from.
+    run(cx, &fx, CommandId::NewPane);
+    keys(cx, &fx, "enter");
+    assert_eq!(folders(cx, &fx), [app.clone(), app]);
+}
+
+/// Each home screen of a split has its own search, and a press in one is
+/// for that one.
+#[gpui_kit::test]
+fn home_screens_side_by_side_keep_to_themselves(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    go(cx, &fx, "Downloads");
+    keys(cx, &fx, "ctrl-t");
+    go(cx, &fx, "Pictures/Reefs");
+    run(cx, &fx, CommandId::CloseTab);
+    keys(cx, &fx, "ctrl-t");
+    run(cx, &fx, CommandId::SplitRight);
+    assert_eq!(folders(cx, &fx), [None, None]);
+    typed(cx, &fx, "read");
+    run(cx, &fx, CommandId::FocusPaneLeft);
+    typed(cx, &fx, "rep");
+    keys(cx, &fx, "enter");
+    assert_eq!(folders(cx, &fx), [Some(fx.at("Documents/Reports")), None]);
+    // The right one still has its query; its result opens there.
+    click(cx, &fx, "home-result-0");
+    assert_eq!(
+        folders(cx, &fx),
+        ["Documents/Reports", "Projects/readings"].map(|f| Some(fx.at(f)))
+    );
+    // A closed tab opens as a folder, leaving the pane beside it alone.
+    run(cx, &fx, CommandId::SplitRight);
+    click(cx, &fx, "home-closed-0");
+    assert_eq!(
+        folders(cx, &fx),
+        ["Documents/Reports", "Projects/readings", "Pictures/Reefs"].map(|f| Some(fx.at(f)))
+    );
+    assert_eq!(tabs(cx, &fx), 2);
+}
+
+#[gpui_kit::test]
+fn closing_a_new_pane_leaves_nothing_to_reopen(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    run(cx, &fx, CommandId::NewPane);
+    run(cx, &fx, CommandId::ClosePane);
+    run(cx, &fx, CommandId::RestoreClosedTab);
+    assert_eq!((panes(cx, &fx).len(), tabs(cx, &fx)), (1, 1));
+}
+
+/// A tab dropped beside a home screen leaves it as it is.
+#[gpui_kit::test]
+fn a_tab_joins_a_home_screen(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    keys(cx, &fx, "ctrl-t");
+    let from = tab(cx, &fx, 0);
+    drag(cx, &fx, from, point(px(1185.), px(400.)));
+    assert_eq!(folders(cx, &fx), [None, Some(fx.at("Projects/app"))]);
+}
+
+/// The folder a home screen came from is out of sight, so no file goes there
+/// by "Copy to Other Pane" or a drop on the tab.
+#[gpui_kit::test]
+fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    let names = |fx: &Fixture, dir: &str| {
+        let mut names: Vec<_> = (std::fs::read_dir(fx.root.join(dir)).unwrap())
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names(&fx, "Projects/app");
+    // Beside a home screen that came from Projects/app, a file elsewhere.
+    std::fs::write(fx.root.join("Downloads/song.mp3"), "la").unwrap();
+    run(cx, &fx, CommandId::NewPane);
+    run(cx, &fx, CommandId::FocusPaneLeft);
+    if at_home(cx, &fx) {
+        run(cx, &fx, CommandId::FocusNextPane);
+    }
+    go(cx, &fx, "Downloads");
+    run(cx, &fx, CommandId::SelectAll);
+    run(cx, &fx, CommandId::CopyToOtherPane);
+    run(cx, &fx, CommandId::MoveToOtherPane);
+    assert_eq!(names(&fx, "Projects/app"), before);
+    assert_eq!(names(&fx, "Downloads"), ["song.mp3"]);
+}
+
+#[gpui_kit::test]
+fn with_the_setting_off_new_tabs_and_panes_open_the_current_folder(cx: &mut TestAppContext) {
     let fx = fixture(cx, (1200., 800.), |s| s.new_tab_home = false);
     keys(cx, &fx, "ctrl-t");
     assert!(!at_home(cx, &fx));
     assert_eq!((tabs(cx, &fx), path(cx, &fx)), (2, fx.at("Projects/app")));
+    run(cx, &fx, CommandId::NewPane);
+    let app = Some(fx.at("Projects/app"));
+    assert_eq!(folders(cx, &fx), [app.clone(), app]);
     // The palette's toggle turns it on.
     run(cx, &fx, CommandId::ToggleNewTabHome);
     keys(cx, &fx, "ctrl-t");
@@ -400,17 +517,29 @@ fn the_home_screen_lays_out_cleanly_at_any_size(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-t");
     go(cx, &fx, "Downloads");
     run(cx, &fx, CommandId::CloseTab);
-    keys(cx, &fx, "ctrl-t");
-    for query in ["", "a"] {
+    // Alone in its tab, then beside a folder, in half the room.
+    for (split, query) in [(false, ""), (false, "a"), (true, ""), (true, "a")] {
+        run(
+            cx,
+            &fx,
+            match split {
+                true => CommandId::SplitRight,
+                false => CommandId::NewTab,
+            },
+        );
         typed(cx, &fx, query);
-        for width in [420., 640., 1000., 1900.] {
+        for width in [480., 640., 1000., 1900.] {
             for zoom in [70., 100., 150.] {
                 cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
                 cx.simulate_window_resize(fx.handle, size(px(width), px(900.)));
                 settle(cx, &fx);
                 let column = find(cx, &fx, "home-column").unwrap();
-                let context = format!("{query:?} at {width}px, {zoom}%");
-                assert!(f32::from(column.right()) <= width, "{context}");
+                let context = format!("{query:?} at {width}px, split {split}, {zoom}%");
+                let pane = find(cx, &fx, "home").unwrap();
+                assert!(
+                    column.left() >= pane.left() && column.right() <= pane.right(),
+                    "{context}: {column:?} in {pane:?}"
+                );
                 let surface = cx
                     .update_window(fx.handle, |_, w, _| {
                         let content = Rect::of(column);
@@ -430,5 +559,7 @@ fn the_home_screen_lays_out_cleanly_at_any_size(cx: &mut TestAppContext) {
                 layout::assert_clean(&surface, &context);
             }
         }
+        cx.simulate_window_resize(fx.handle, size(px(1200.), px(900.)));
+        run(cx, &fx, CommandId::CloseSurface);
     }
 }

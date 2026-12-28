@@ -676,7 +676,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(
         ToggleNewTabHome,
         "view.toggleNewTabHome",
-        "Toggle Home Screen in New Tabs",
+        "Toggle Home Screen in New Tabs and Panes",
         View,
         ["start page"]
     ),
@@ -1322,6 +1322,8 @@ pub struct Availability {
     /// The active tab is split (switch, focus, close and cross-pane
     /// commands need a second pane).
     pub split: bool,
+    /// Another pane has a folder to copy or move the selection to.
+    pub transfer_target: bool,
     /// The active pane's selection is one image the crop encoder keeps
     /// (`selectedCropImage`).
     pub crop_target: bool,
@@ -1340,7 +1342,7 @@ pub struct Availability {
     /// command registry: only its own keys and the list's run
     /// ([`runs_in_picker`]).
     pub picking: bool,
-    /// The active tab shows the home screen: it has no folder yet (#2488).
+    /// The active pane shows the home screen: it has no folder yet (#2488).
     pub home: bool,
 }
 
@@ -1365,8 +1367,23 @@ pub fn runs_in_picker(id: CommandId) -> bool {
     )
 }
 
-/// The commands that act on or look at the folder a tab shows, or on the
-/// panels round it. A tab on its home screen has none of these.
+/// The panels a tab that is only a home screen hides.
+fn shows_a_panel(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(
+        id,
+        FocusFilesSidebar
+            | ToggleSidebar
+            | SidebarFull
+            | SidebarNames
+            | SidebarIcons
+            | ToggleStatusBar
+            | TogglePreviewPane
+    )
+}
+
+/// The commands that act on or look at the folder a pane shows. A pane on
+/// its home screen has none.
 fn needs_folder(id: CommandId) -> bool {
     use CommandId::*;
     if matches!(
@@ -1402,21 +1419,8 @@ fn needs_folder(id: CommandId) -> bool {
             | MillerLayers2
             | MillerLayers3
             | ToggleScmPanel
-            | FocusFilesSidebar
-            | ToggleSidebar
-            | SidebarFull
-            | SidebarNames
-            | SidebarIcons
             | ToggleAddressBar
-            | ToggleStatusBar
-            | TogglePreviewPane
             | OpenLargePreview
-            | ToggleDualPane
-            | NewPane
-            | SplitLeft
-            | SplitRight
-            | SplitUp
-            | SplitDown
             | GitShowGraph
             | GitFetch
             | GitOpenIssues
@@ -1435,7 +1439,7 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
     if ctx.picking && !runs_in_picker(id) {
         return false;
     }
-    if ctx.home && needs_folder(id) {
+    if ctx.home && (needs_folder(id) || (!ctx.split && shows_a_panel(id))) {
         return false;
     }
     match id {
@@ -1463,7 +1467,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         OpenWorkspace => ctx.has_workspaces,
         ClearRecentFiles => ctx.has_recent,
         FocusNextPane | FocusPaneLeft | FocusPaneRight | FocusPaneUp | FocusPaneDown
-        | ClosePane | CopyToOtherPane | MoveToOtherPane => ctx.split,
+        | ClosePane => ctx.split,
+        CopyToOtherPane | MoveToOtherPane => ctx.transfer_target,
         PeekFolder => ctx.peek_target,
         CollapseAllPeeks => ctx.peek_enabled,
         ToggleLineage => ctx.lineage_offered,
@@ -1898,6 +1903,7 @@ mod tests {
             several_tabs: true,
             can_restore_tab: true,
             split: true,
+            transfer_target: true,
             ..fresh
         };
         for id in [

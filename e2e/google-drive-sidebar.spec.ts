@@ -24,6 +24,8 @@ test("a discovered Google Drive mount is listed under Cloud & Remote and opens i
   // #2206: an rclone remote named "gdrive" only repeated the row's name.
   await expect(drive("Google Drive").locator(".drive-detail")).toHaveCount(0);
   await expect(drive("Documents")).toBeVisible();
+  // #2499: non-Google rclone mounts show only their mount name, no remote detail.
+  await expect(drive("Documents").locator(".drive-detail")).toHaveCount(0);
   await expect(drive("USB Backup")).toBeVisible();
   await page.screenshot({ animations: "disabled", path: `${proof}/linux-sidebar-google-drive.png` });
 

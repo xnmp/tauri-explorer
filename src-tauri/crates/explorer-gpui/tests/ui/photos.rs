@@ -826,7 +826,8 @@ fn a_new_folder_shows_past_the_row(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::NewFolder);
     cx.simulate_input(fx.handle, "zz");
     cx.simulate_keystrokes(fx.handle, "enter");
-    for _ in 0..200 {
+    // As long as `settle` waits: the folder is made on a real disk.
+    for _ in 0..2000 {
         common::platform_frames(cx, fx.handle, 4);
         let settled = cx.update(|cx| ui::mutations::settled(cx));
         if settled && selected(cx, &fx) == ["zz"] {

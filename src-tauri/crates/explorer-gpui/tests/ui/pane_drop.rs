@@ -587,7 +587,7 @@ fn only_the_pane_under_the_pointer_divides(cx: &mut TestAppContext) {
     let untouched = frame(cx, &fx, right);
     let from = bookmark(cx, &fx);
     // The unfocused pane: the drop goes where the pointer is.
-    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    let to = edge(frame(cx, &fx, left), Side::Down, 90.);
     hold(cx, &fx, from, to);
     let highlight = lit(cx, &fx).expect("lit");
     release(cx, &fx, to);
@@ -1037,6 +1037,115 @@ fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
     hold(cx, &fx, from, to);
     release(cx, &fx, to);
     assert_side(cx, &fx, (right, left), Side::Down, "dropped");
+}
+
+/// #2486: at an edge several panes share, a strip along it is for them all
+/// together. Of two panes above a third, one can so have the whole right,
+/// over itself, over the third and past the edge; further in it goes beside
+/// the one pane, as before.
+#[gpui_kit::test]
+fn a_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    let stacked = |cx: &mut TestAppContext| {
+        let (fx, below, upper) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+        // docs above work/proj, over the whole width, then split in two.
+        let from = grip_at(cx, &fx, upper, Grip::Bar);
+        let to = edge(whole_box(cx, &fx, below), Side::Up, 90.);
+        hold(cx, &fx, from, to);
+        release(cx, &fx, to);
+        run(cx, &fx, CommandId::SplitRight);
+        let [left, right, below] = panes(cx, &fx)[..] else {
+            panic!("three panes")
+        };
+        (fx, left, right, below)
+    };
+    let all = |cx: &mut TestAppContext, fx: &Fixture, ids: &[PaneId]| {
+        let boxes: Vec<_> = ids.iter().map(|id| whole_box(cx, fx, *id)).collect();
+        boxes.into_iter().reduce(|a, b| a.union(&b)).unwrap()
+    };
+    for (case, side) in [
+        ("over itself", Side::Right),
+        ("over the one below", Side::Right),
+        ("past the edge", Side::Right),
+        ("over the other", Side::Left),
+    ] {
+        let (fx, left, right, below) = stacked(cx);
+        let room = all(cx, &fx, &[left, right, below]);
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let to = match case {
+            "over itself" => edge(whole_box(cx, &fx, right), side, 20.),
+            "over the one below" => edge(whole_box(cx, &fx, below), side, 20.),
+            "past the edge" => edge(whole_box(cx, &fx, right), side, -4.),
+            _ => edge(whole_box(cx, &fx, left), side, 20.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(highlight.size.height, room.size.height, "{case}: all of it");
+        release(cx, &fx, to);
+        assert_side(cx, &fx, (right, left), side, case);
+        assert_side(cx, &fx, (right, below), side, case);
+        assert_same_box(highlight, whole_box(cx, &fx, right), case);
+        let (l, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, below));
+        assert_eq!(
+            (l.left(), l.right()),
+            (b.left(), b.right()),
+            "{case}: a column"
+        );
+
+        // There already: the same strip keeps it where it is.
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let own = whole_box(cx, &fx, right);
+        let to = edge(own, side, 20.);
+        hold(cx, &fx, from, to);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, case);
+        release(cx, &fx, to);
+        assert_eq!(whole_box(cx, &fx, right), own, "{case}");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+
+    // Further in it is beside the one below alone.
+    let (fx, left, right, below) = stacked(cx);
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    let to = edge(whole_box(cx, &fx, below), Side::Right, 120.);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_side(cx, &fx, (right, below), Side::Right, "beside one");
+    assert_eq!(panes(cx, &fx), [left, below, right]);
+    let (l, r) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
+    assert!(l.right() == r.right() && l.bottom() <= r.top());
+}
+
+/// What opens in a new pane can take a whole side too: a bookmark below two
+/// panes side by side, and a tab.
+#[gpui_kit::test]
+fn a_new_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture(cx);
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let to = edge(whole_box(cx, &fx, old[0]), Side::Down, 20.);
+        match tab {
+            true => hold_tab(cx, &fx, 1, to),
+            false => {
+                let from = bookmark(cx, &fx);
+                hold(cx, &fx, from, to);
+            }
+        }
+        let highlight = lit(cx, &fx).expect("lit");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], old[1], new], "{tab}");
+        for old in &old {
+            assert_side(cx, &fx, (new, *old), Side::Down, "below both");
+        }
+        assert_same_box(highlight, whole_box(cx, &fx, new), "where it was lit");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
 }
 
 /// The side a pane is on already is offered, over itself and over the other:

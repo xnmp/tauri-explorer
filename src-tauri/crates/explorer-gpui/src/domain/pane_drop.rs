@@ -115,6 +115,113 @@ pub fn side_over(
         .or_else(|| zone(at))
 }
 
+/// How deep the strip along an edge is that puts something beside all the
+/// panes there, in design px, and at most in all as a share of the pane.
+const SPAN: f32 = 64.0;
+const SPAN_SHARE: f32 = 0.25;
+/// How far past its strip a lit one holds, in design px.
+const SPAN_HOLD: f32 = 8.0;
+
+/// Where `leaf` is in `node`: the nodes from it out to `node`, each with
+/// whether it is the first half of the next.
+fn way_out<'a, T: PartialEq>(node: &'a Node<T>, leaf: &T) -> Option<Vec<(&'a Node<T>, bool)>> {
+    let Node::Split { first, second, .. } = node else {
+        return matches!(node, Node::Leaf(l) if l == leaf).then(|| vec![(node, true)]);
+    };
+    let (mut way, in_first) = match way_out(first, leaf) {
+        Some(way) => (way, true),
+        None => (way_out(second, leaf)?, false),
+    };
+    way.last_mut()?.1 = in_first;
+    way.push((node, true));
+    Some(way)
+}
+
+/// The nodes `leaf` is at the `side` edge of, from itself out.
+fn along_edge<'a, T: PartialEq>(node: &'a Node<T>, leaf: &T, side: Side) -> Vec<&'a Node<T>> {
+    let way = way_out(node, leaf).unwrap_or_default();
+    let mut out: Vec<&Node<T>> = Vec::new();
+    let mut in_first = true;
+    for (node, first) in way {
+        let inner = matches!(node, Node::Split { axis, .. }
+            if *axis == side.axis() && in_first != side.before());
+        if inner {
+            break;
+        }
+        out.push(node);
+        in_first = first;
+    }
+    out
+}
+
+/// The groups of panes that share the edge of the pane `under` the pointer on
+/// `side`, from the smallest out, each reaching further along it than the
+/// last: what something can go beside there other than one pane. `root` is
+/// the layout as it is; a pane being moved is not in `rest`, in which
+/// `behind` stands at the pointer.
+pub fn spans<T: Copy + PartialEq>(
+    root: &Node<T>,
+    under: T,
+    (rest, behind): (&Node<T>, T),
+    side: Side,
+) -> Vec<Vec<T>> {
+    let edge = along_edge(root, &under, side);
+    let further = along_edge(rest, &behind, side).into_iter();
+    let further =
+        further.filter(|node| matches!(node, Node::Split { axis, .. } if *axis != side.axis()));
+    let groups = further.map(|node| node.leaves().into_iter().copied().collect::<Vec<_>>());
+    // It has to be an edge now too, or the strip would be inside.
+    let has = |node: &Node<T>, group: &[T]| {
+        let leaves = node.leaves();
+        group.iter().all(|pane| leaves.contains(&pane))
+    };
+    let whole = |group: &Vec<T>| {
+        let way = way_out(root, &under).unwrap_or_default();
+        let smallest = way.iter().position(|(node, _)| has(node, group));
+        smallest.is_some_and(|out| out < edge.len())
+    };
+    groups.filter(whole).collect()
+}
+
+/// Which strip along the edges of `area` a drag at `at` is in: its side, and
+/// which of the `count` groups there, the largest at the very edge. `lit` is
+/// the one already lit there.
+pub fn span_at(
+    area: &Rect,
+    at: (f32, f32),
+    count: impl Fn(Side) -> usize,
+    lit: Option<(Side, usize)>,
+    scale: f32,
+) -> Option<(Side, usize)> {
+    if area.is_empty() || !area.contains(at) {
+        return None;
+    }
+    // How far in, and how deep each strip is.
+    let of = |side: Side| {
+        let len = match side.axis() {
+            Axis::Row => area.width(),
+            Axis::Column => area.height(),
+        };
+        let depth = (SPAN * scale).min(len * SPAN_SHARE / count(side) as f32);
+        (share(area, at, side) * len, depth)
+    };
+    let holds = |&(side, group): &(Side, usize)| {
+        let ((inward, depth), hold) = (of(side), SPAN_HOLD * scale);
+        let strip = (count(side).checked_sub(group + 1)).map(|n| n as f32 * depth);
+        strip.is_some_and(|from| (from - hold..from + depth + hold).contains(&inward))
+    };
+    lit.filter(holds).or_else(|| {
+        let near = (Side::ALL.into_iter()).filter(|side| count(*side) > 0);
+        let near = near.filter_map(|side| {
+            let (inward, depth) = of(side);
+            let group = count(side).checked_sub((inward / depth) as usize + 1)?;
+            Some((inward, (side, group)))
+        });
+        near.min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, span)| span)
+    })
+}
+
 /// The two boxes a split at `ratio` makes of `area`, `gap` apart.
 fn halves(area: &Rect, axis: Axis, ratio: f32, gap: f32) -> (Rect, Rect) {
     let half = gap / 2.0;
@@ -348,6 +455,73 @@ mod tests {
         }
         assert_eq!(at(Side::Down, (110.0, 640.0)), Some(Side::Left));
         assert_eq!(at(Side::Down, (600.0, 60.0)), Some(Side::Down));
+    }
+
+    fn split(axis: Axis, first: Node<u64>, second: Node<u64>) -> Node<u64> {
+        Node::Split {
+            axis,
+            ratio: 0.5,
+            first: Box::new(first),
+            second: Box::new(second),
+        }
+    }
+
+    #[test]
+    fn an_edge_several_panes_share_offers_them_together() {
+        // 1 and 2 side by side above 3.
+        let row = split(Axis::Row, Node::Leaf(1), Node::Leaf(2));
+        let root = split(Axis::Column, row.clone(), Node::Leaf(3));
+        let new = |leaf, side| spans(&root, leaf, (&root, leaf), side);
+        assert_eq!(new(1, Side::Left), [vec![1, 2, 3]]);
+        assert_eq!(new(1, Side::Up), [vec![1, 2]]);
+        assert!(new(1, Side::Right).is_empty(), "inside");
+        assert!(new(3, Side::Down).is_empty(), "3 has it to itself");
+        assert!(spans(&Node::Leaf(1), 1, (&Node::Leaf(1), 1), Side::Up).is_empty());
+
+        // 2, moved, can have the whole right, over itself and over 3, and
+        // the whole left. The top is 1's alone once 2 has left it.
+        let rest = split(Axis::Column, Node::Leaf(1), Node::Leaf(3));
+        let of = |under, behind, side| spans(&root, under, (&rest, behind), side);
+        assert_eq!(of(2, 1, Side::Right), [vec![1, 3]]);
+        assert_eq!(of(3, 3, Side::Right), [vec![1, 3]]);
+        assert_eq!(of(1, 1, Side::Left), [vec![1, 3]]);
+        assert!(of(1, 1, Side::Right).is_empty(), "2 is between");
+        assert!(of(1, 1, Side::Up).is_empty());
+
+        // Deeper, the groups grow outwards.
+        let deep = split(Axis::Row, root.clone(), Node::Leaf(4));
+        let new = |leaf, side| spans(&deep, leaf, (&deep, leaf), side);
+        assert_eq!(new(1, Side::Up), [vec![1, 2], vec![1, 2, 3, 4]]);
+        assert!(new(4, Side::Right).is_empty());
+        // Without 4 the outer one is no wider.
+        assert_eq!(spans(&deep, 1, (&root, 1), Side::Up), [vec![1, 2]]);
+        // Beside two others, above them both from over itself.
+        let three = split(Axis::Row, Node::Leaf(4), row.clone());
+        assert_eq!(spans(&three, 4, (&row, 1), Side::Up), [vec![1, 2]]);
+    }
+
+    #[test]
+    fn the_nearer_the_edge_the_more_it_spans() {
+        let two = |side| if side == Side::Right { 2 } else { 0 };
+        let at = |x, lit| span_at(&PANE, (x, 600.0), two, lit, 1.0);
+        assert_eq!(at(1099.0, None), Some((Side::Right, 1)));
+        assert_eq!(at(1030.0, None), Some((Side::Right, 0)));
+        assert_eq!(at(970.0, None), None, "beside the pane alone");
+        assert_eq!(at(101.0, None), None, "no group there");
+        assert_eq!(at(1101.0, None), None, "outside");
+        // The lit one holds a little further, either way.
+        assert_eq!(at(1030.0, Some((Side::Right, 1))), Some((Side::Right, 1)));
+        assert_eq!(at(1040.0, Some((Side::Right, 0))), Some((Side::Right, 0)));
+        assert_eq!(at(966.0, Some((Side::Right, 0))), Some((Side::Right, 0)));
+        assert_eq!(at(960.0, Some((Side::Right, 0))), None);
+        assert_eq!(at(1099.0, Some((Side::Right, 7))), Some((Side::Right, 1)));
+        // Where two edges meet, the nearer; a small pane keeps its middle.
+        let all = |_| 1;
+        let corner = |p| span_at(&PANE, p, all, None, 1.0);
+        assert_eq!(corner((1090.0, 620.0)), Some((Side::Right, 0)));
+        assert_eq!(corner((1070.0, 645.0)), Some((Side::Down, 0)));
+        let small = Rect::new(0.0, 0.0, 100.0, 80.0);
+        assert_eq!(span_at(&small, (50.0, 40.0), all, None, 1.0), None);
     }
 
     #[test]

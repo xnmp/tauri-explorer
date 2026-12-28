@@ -1805,13 +1805,13 @@ impl WorkspaceView {
         let source = self.active_pane();
         let side = side.unwrap_or_else(|| self.new_pane_side(window, cx));
         let state = PaneState::split_from(&source.read(cx).state);
-        self.open_beside(source_id, state, side, window, cx);
+        self.open_beside(&[source_id], state, side, window, cx);
     }
 
     /// Opens a pane with `state` on `side` of `beside`, and focuses it.
     fn open_beside(
         &mut self,
-        beside: PaneId,
+        beside: &[PaneId],
         state: PaneState,
         side: Side,
         window: &mut Window,
@@ -3029,7 +3029,8 @@ impl WorkspaceView {
         match place {
             Place::NewPane => {
                 let side = self.new_pane_side(window, cx);
-                self.split_at(self.model.active_pane(), &folder, side, window, cx);
+                let pane = self.model.active_pane();
+                self.split_at(pane, &[pane], &folder, side, window, cx);
             }
             Place::NewTab | Place::Here => self.new_tab_at(&folder, window, cx),
         }

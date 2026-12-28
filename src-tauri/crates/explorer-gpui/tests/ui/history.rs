@@ -563,8 +563,9 @@ fn the_file_operations_panel_has_a_header_bar_and_padded_rows(cx: &mut TestAppCo
     use common::paint::{painted_quads, same, top_paint, Paint};
     let fx = fixture(cx);
     paused_copy(cx, &fx);
+    // Past the toast of the copy, which stands over the panel.
     cx.executor()
-        .advance_clock(std::time::Duration::from_secs(2));
+        .advance_clock(std::time::Duration::from_secs(10));
     settle(cx, &fx);
     let b = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
         bounds_of(cx, &fx, id.clone()).unwrap_or_else(|| panic!("{id:?} drawn"))

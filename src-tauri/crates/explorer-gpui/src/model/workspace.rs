@@ -22,29 +22,6 @@ impl Node {
         }
     }
 
-    fn split_leaf(&mut self, target: PaneId, new: &Node, side: Side) -> bool {
-        match self {
-            Node::Leaf(id) if *id == target => {
-                let (first, second) = if side.before() {
-                    (new.clone(), Node::Leaf(target))
-                } else {
-                    (Node::Leaf(target), new.clone())
-                };
-                *self = Node::Split {
-                    axis: side.axis(),
-                    ratio: 0.5,
-                    first: Box::new(first),
-                    second: Box::new(second),
-                };
-                true
-            }
-            Node::Leaf(_) => false,
-            Node::Split { first, second, .. } => {
-                first.split_leaf(target, new, side) || second.split_leaf(target, new, side)
-            }
-        }
-    }
-
     /// Removes `pane`, promoting its sibling. `None` when the tree becomes empty.
     pub fn remove(self, pane: PaneId) -> Option<Node> {
         match self {
@@ -68,16 +45,16 @@ impl Node {
         }
     }
 
-    /// This tree with `pane` taken out and put on `side` of `target`. `None`
-    /// when either is not in it, or `pane` already has that half beside
-    /// `target` alone.
-    pub fn moved(&self, pane: PaneId, target: PaneId, side: Side) -> Option<Node> {
+    /// This tree with `pane` taken out and put on `side` of the panes
+    /// `beside`, all together. `None` when one is not in it, or `pane` is
+    /// there already.
+    pub fn moved(&self, pane: PaneId, beside: &[PaneId], side: Side) -> Option<Node> {
         let (sibling, at, _) = self.sibling_context(pane)?;
-        if sibling == [target] && at == side {
+        if beside.is_empty() || (sibling == beside && at == side) {
             return None;
         }
         let mut root = self.clone().remove(pane)?;
-        (root.split_leaf(target, &Node::Leaf(pane), side)).then_some(root)
+        (root.wrap(beside, Node::Leaf(pane), side, 0.5)).then_some(root)
     }
 
     /// Where `pane` sits relative to its sibling (`leafSiblingContext`, #229):
@@ -129,36 +106,31 @@ impl Node {
         if surviving.is_empty() {
             return false;
         }
-        self.wrap_minimal(&surviving, new_pane, side, ratio)
+        self.wrap(&surviving, Node::Leaf(new_pane), side, ratio)
     }
 
     fn contains_all(&self, leaves: &[PaneId]) -> bool {
         leaves.iter().all(|id| self.contains(*id))
     }
 
-    fn wrap_minimal(
-        &mut self,
-        target_leaves: &[PaneId],
-        new_pane: PaneId,
-        side: Side,
-        ratio: f32,
-    ) -> bool {
-        if !self.contains_all(target_leaves) {
+    /// Splits the smallest tree with all of `leaves`, `new` on `side` of it.
+    /// False when one of them is not in this tree.
+    fn wrap(&mut self, leaves: &[PaneId], new: Node, side: Side, ratio: f32) -> bool {
+        if !self.contains_all(leaves) {
             return false;
         }
         if let Node::Split { first, second, .. } = self {
-            if first.contains_all(target_leaves) {
-                return first.wrap_minimal(target_leaves, new_pane, side, ratio);
+            if first.contains_all(leaves) {
+                return first.wrap(leaves, new, side, ratio);
             }
-            if second.contains_all(target_leaves) {
-                return second.wrap_minimal(target_leaves, new_pane, side, ratio);
+            if second.contains_all(leaves) {
+                return second.wrap(leaves, new, side, ratio);
             }
         }
         let existing = std::mem::replace(self, Node::Leaf(0));
-        let (first, second) = if side.before() {
-            (Node::Leaf(new_pane), existing)
-        } else {
-            (existing, Node::Leaf(new_pane))
+        let (first, second) = match side.before() {
+            true => (new, existing),
+            false => (existing, new),
         };
         *self = Node::Split {
             axis: side.axis(),
@@ -309,7 +281,7 @@ impl Workspace {
         let placed = tab
             .root
             .reinsert_against(sibling_leaves, new_pane, side, ratio)
-            || tab.root.split_leaf(tab.active, &Node::Leaf(new_pane), side);
+            || (tab.root).wrap(&[tab.active], Node::Leaf(new_pane), side, 0.5);
         if !placed {
             return false;
         }
@@ -442,13 +414,14 @@ impl Workspace {
         }
     }
 
-    /// Splits `target` placing `new` on `side`, and focuses it.
-    pub fn split(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
-        let Some(t) = self.tab_of(target) else {
+    /// Puts `new` on `side` of the panes `beside` of one tab, all together, and
+    /// focuses it.
+    pub fn split(&mut self, beside: &[PaneId], new: PaneId, side: Side) -> bool {
+        let Some(t) = beside.first().and_then(|pane| self.tab_of(*pane)) else {
             return false;
         };
         let tab = &mut self.tabs[t];
-        if !tab.root.split_leaf(target, &Node::Leaf(new), side) {
+        if !tab.root.wrap(beside, Node::Leaf(new), side, 0.5) {
             return false;
         }
         tab.active = new;
@@ -456,17 +429,17 @@ impl Workspace {
         true
     }
 
-    /// Moves the tab `id` into the active one: its whole layout splits
-    /// `target` on `side`, and its active pane takes the focus. The active
-    /// tab keeps its own name if it has one. False when `target` is not in
+    /// Moves the tab `id` into the active one: its whole layout goes on `side`
+    /// of the panes `beside`, and its active pane takes the focus. The active
+    /// tab keeps its own name if it has one. False when `beside` is not in
     /// the active tab, or `id` is that tab.
-    pub fn merge_tab(&mut self, id: u64, target: PaneId, side: Side) -> bool {
+    pub fn merge_tab(&mut self, id: u64, beside: &[PaneId], side: Side) -> bool {
         let Some(from) = self.tab_by_id(id).filter(|&t| t != self.active) else {
             return false;
         };
         let moved = self.tabs[from].clone();
         let tab = &mut self.tabs[self.active];
-        if !tab.root.split_leaf(target, &moved.root, side) {
+        if beside.is_empty() || !tab.root.wrap(beside, moved.root, side, 0.5) {
             return false;
         }
         tab.active = moved.active;
@@ -475,11 +448,11 @@ impl Workspace {
         true
     }
 
-    /// Moves `pane` of the active tab to `side` of its pane `target`, and
+    /// Moves `pane` of the active tab to `side` of its panes `beside`, and
     /// focuses it. False when that changes nothing ([`Node::moved`]).
-    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, side: Side) -> bool {
+    pub fn move_pane(&mut self, pane: PaneId, beside: &[PaneId], side: Side) -> bool {
         let tab = &mut self.tabs[self.active];
-        let Some(root) = tab.root.moved(pane, target, side) else {
+        let Some(root) = tab.root.moved(pane, beside, side) else {
             return false;
         };
         tab.root = root;
@@ -651,7 +624,7 @@ mod tests {
         let mut w = Workspace::new(1);
         assert!(!w.rename_tab(0, "Solo"), "a lone pane keeps its folder");
         assert_eq!(w.active_tab().name, None);
-        w.split(1, 2, Side::Right);
+        w.split(&[1], 2, Side::Right);
         assert!(!w.rename_tab(0, "   "), "blank renames nothing");
         assert!(w.rename_tab(0, " My Workspace "));
         assert_eq!(w.active_tab().name.as_deref(), Some("My Workspace"));
@@ -692,14 +665,14 @@ mod tests {
     #[test]
     fn split_close_and_surface_close() {
         let mut w = Workspace::new(1);
-        assert!(w.split(1, 2, Side::Right));
-        assert!(w.split(2, 3, Side::Down));
+        assert!(w.split(&[1], 2, Side::Right));
+        assert!(w.split(&[2], 3, Side::Down));
         assert_eq!(w.active_tab().panes(), [1, 2, 3]);
         assert_eq!(w.active_pane(), 3);
         assert_eq!(w.close_surface(), Closed::Panes(vec![3]));
         assert_eq!(w.active_tab().panes(), [1, 2]);
         assert_eq!(w.active_pane(), 2);
-        assert!(w.split(1, 4, Side::Left));
+        assert!(w.split(&[1], 4, Side::Left));
         assert_eq!(w.active_tab().panes(), [4, 1, 2]);
         assert_eq!(w.collapse_to_active(), vec![1, 2]);
         assert_eq!(w.active_tab().panes(), [4]);
@@ -709,16 +682,19 @@ mod tests {
     #[test]
     fn a_tab_merges_whole_into_a_pane_of_the_active_one() {
         let mut w = Workspace::new(1);
-        w.split(1, 2, Side::Right);
+        w.split(&[1], 2, Side::Right);
         w.rename_tab(0, "Pair");
         w.new_tab(3);
-        w.split(3, 4, Side::Down);
+        w.split(&[3], 4, Side::Down);
         let (pair, here) = (w.tabs()[0].id, w.tabs()[1].id);
-        assert!(!w.merge_tab(here, 3, Side::Left), "not into itself");
-        assert!(!w.merge_tab(pair, 1, Side::Left), "not beside its own pane");
+        assert!(!w.merge_tab(here, &[3], Side::Left), "not into itself");
+        assert!(
+            !w.merge_tab(pair, &[1], Side::Left),
+            "not beside its own pane"
+        );
         assert_eq!(w.tabs().len(), 2);
 
-        assert!(w.merge_tab(pair, 4, Side::Left));
+        assert!(w.merge_tab(pair, &[4], Side::Left));
         assert_eq!(w.tabs().len(), 1);
         assert_eq!(w.active_tab().id, here, "the active tab stays active");
         assert_eq!(w.active_tab().panes(), [3, 1, 2, 4]);
@@ -733,21 +709,21 @@ mod tests {
     fn a_pane_moves_to_any_side_of_another() {
         // 1 | (2 over 3)
         let mut w = Workspace::new(1);
-        w.split(1, 2, Side::Right);
-        w.split(2, 3, Side::Down);
+        w.split(&[1], 2, Side::Right);
+        w.split(&[2], 3, Side::Down);
         w.focus_pane(2);
         let before = w.clone();
         for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
-            assert!(!w.move_pane(1, 1, side), "beside itself");
-            assert!(!w.move_pane(1, 9, side), "beside no pane");
-            assert!(!w.move_pane(9, 1, side), "no such pane");
+            assert!(!w.move_pane(1, &[1], side), "beside itself");
+            assert!(!w.move_pane(1, &[9], side), "beside no pane");
+            assert!(!w.move_pane(9, &[1], side), "no such pane");
         }
-        assert!(!w.move_pane(3, 2, Side::Down), "already there");
+        assert!(!w.move_pane(3, &[2], Side::Down), "already there");
         assert_eq!(w.tabs(), before.tabs());
         assert_eq!(w.active_pane(), 2);
 
         // Its old sibling takes its room.
-        assert!(w.move_pane(3, 1, Side::Up));
+        assert!(w.move_pane(3, &[1], Side::Up));
         let rects = w.active_tab().root.rects();
         assert_eq!(rects[0], (3, 0.0, 0.0, 0.5, 0.5));
         assert_eq!(rects[1], (1, 0.0, 0.5, 0.5, 0.5));
@@ -755,26 +731,26 @@ mod tests {
         assert_eq!(w.active_pane(), 3);
 
         // The other side of the pane it is beside swaps the two.
-        assert!(w.move_pane(3, 1, Side::Down));
+        assert!(w.move_pane(3, &[1], Side::Down));
         assert_eq!(w.active_tab().panes(), [1, 3, 2]);
     }
 
     #[test]
     fn a_lone_pane_and_another_tabs_pane_do_not_move() {
         let mut w = Workspace::new(1);
-        w.split(1, 2, Side::Right);
+        w.split(&[1], 2, Side::Right);
         w.new_tab(3);
-        assert!(!w.move_pane(3, 3, Side::Left));
-        assert!(!w.move_pane(1, 3, Side::Left));
-        assert!(!w.move_pane(1, 2, Side::Down), "not the active tab");
+        assert!(!w.move_pane(3, &[3], Side::Left));
+        assert!(!w.move_pane(1, &[3], Side::Left));
+        assert!(!w.move_pane(1, &[2], Side::Down), "not the active tab");
         assert_eq!(w.active_tab().panes(), [3]);
     }
 
     #[test]
     fn directional_and_cyclic_focus() {
         let mut w = Workspace::new(1);
-        w.split(1, 2, Side::Right);
-        w.split(2, 3, Side::Down);
+        w.split(&[1], 2, Side::Right);
+        w.split(&[2], 3, Side::Down);
         // [1 | (2 / 3)], focus 3 (bottom right)
         assert!(w.focus_direction(Side::Left));
         assert_eq!(w.active_pane(), 1);
@@ -794,7 +770,7 @@ mod tests {
     #[test]
     fn ratios_clamp() {
         let mut w = Workspace::new(1);
-        w.split(1, 2, Side::Right);
+        w.split(&[1], 2, Side::Right);
         w.set_ratio(&[], 0.01);
         match &w.active_tab().root {
             Node::Split { ratio, .. } => assert_eq!(*ratio, MIN_RATIO),
@@ -805,9 +781,9 @@ mod tests {
     #[test]
     fn pane_sibling_context_and_reinsert_restore_split_position_and_ratio() {
         let mut w = Workspace::new(1);
-        assert!(w.split(1, 2, Side::Right));
+        assert!(w.split(&[1], 2, Side::Right));
         w.set_ratio(&[], 0.35);
-        assert!(w.split(2, 3, Side::Down));
+        assert!(w.split(&[2], 3, Side::Down));
         // Close pane 1 (left of split [2 / 3], ratio 0.35).
         let (sib, side, ratio) = w.active_tab().root.sibling_context(1).unwrap();
         assert_eq!(sib, vec![2, 3]);

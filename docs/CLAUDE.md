@@ -12,7 +12,7 @@ a test reading a file there would be served stale cached results.
 
 ## Architecture passes (`architecture-pressure.md`)
 
-A weekly scheduled session keeps the ledger current, starting from its `Covered
+A scheduled session keeps the ledger current, starting from its `Covered
 through` commit. It covers the native app and its shared crates. Entries need
 evidence read in the current code and a trigger someone else can check.
 `scripts/architecture-scan.py` measures the same things each time.

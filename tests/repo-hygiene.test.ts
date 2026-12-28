@@ -34,6 +34,8 @@ describe("public repository hygiene", () => {
 
     expect(app).toMatch(/^"cargo"/);
     expect(app).toContain('- dependency-name: "gpui*"');
+    // Its path dependencies include `vendor/`, whose manifests must not change.
+    expect(app).toContain('versioning-strategy: "lockfile-only"');
   });
 
   it("declares build scripts for vendored crates with links, so manifest-only Dependabot can parse them (#1479)", () => {

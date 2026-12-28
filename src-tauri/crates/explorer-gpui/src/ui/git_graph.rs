@@ -28,7 +28,6 @@ use futures::channel::{mpsc, oneshot};
 use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-#[cfg(any(test, feature = "test-support"))]
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -49,6 +49,12 @@ jobs:
         id: clippy
         run: cargo clippy --all-targets --keep-going -- -D warnings
 
+      # As shipped: the tests' features are off, so code that only compiles
+      # with them fails here, on the pull request, not in the packages.
+      - name: Check without test features
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
+        run: cargo check --locked
+
       # The vendored platform crate's own tests (gpui-pre-windows'
       # BackdropPlan, #1903).
       - name: Vendored Windows platform tests

@@ -5970,7 +5970,7 @@ impl PaneView {
             None => match self.state.drawn_view() {
                 ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
-                ViewMode::Tiles | ViewMode::Images => self.render_tiles(&tk, cx),
+                ViewMode::Tiles | ViewMode::Images => self.render_tiles(&tk, window, cx),
             },
         }
     }

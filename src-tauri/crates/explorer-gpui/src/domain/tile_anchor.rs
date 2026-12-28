@@ -2,7 +2,11 @@
 //! `domain/tile-panel-motion.ts`): the toggled folder's row (or the
 //! dragged grip's, else the first row on screen) stays where it was on
 //! screen, an opened panel is revealed, and both hold until the opened
-//! folder's listing settles. Pure: the view owns the scrolling.
+//! folder's listing settles. What still has to move glides there
+//! ([`Glide`]). Pure: the view owns the scrolling and the frames.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use super::tile_panels::{BandSide, GroupGeometry, TileModel};
 
@@ -143,6 +147,86 @@ pub fn reveal_target(current: f32, view: f32, top: f32, bottom: f32) -> Option<f
     ((target - current).abs() >= 0.5).then_some(target)
 }
 
+/// `TILE_MOTION_MS`.
+pub const GLIDE: Duration = Duration::from_millis(150);
+
+/// Where a layout shows its rows and panels: every row's top on screen and
+/// every panel's height.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    rows: Vec<f32>,
+    panels: HashMap<String, f32>,
+}
+
+impl Placed {
+    /// `model` scrolled to `scroll_top`.
+    pub fn of(model: &TileModel, scroll_top: f32) -> Self {
+        Self {
+            rows: (model.geometry.iter().zip(&model.offsets))
+                .map(|(g, top)| top + g.row_top - scroll_top)
+                .collect(),
+            panels: (model.geometry.iter().flat_map(|g| &g.boxes))
+                .map(|b| (b.path.clone(), b.height))
+                .collect(),
+        }
+    }
+}
+
+/// A layout change's motion (#2508): the new layout and its scroll offset
+/// apply at once, and each row is drawn displaced by what it moved on
+/// screen, less and less. A panel grows from its row as the rows below
+/// uncover it; a closed one is gone, and the rows close up over its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glide {
+    start: Instant,
+    /// How far each row was from its new place on screen.
+    rows: Vec<f32>,
+    /// The panels' heights before (none for one that opens).
+    panels: HashMap<String, f32>,
+}
+
+impl Glide {
+    /// From what was on screen to `to`, or None when no row moves.
+    pub fn new(from: Placed, to: &Placed, start: Instant) -> Option<Self> {
+        if from.rows.len() != to.rows.len() {
+            return None;
+        }
+        let rows: Vec<f32> = (from.rows.iter().zip(&to.rows))
+            .map(|(a, b)| a - b)
+            .collect();
+        rows.iter().any(|d| d.abs() >= 0.5).then_some(Self {
+            start,
+            rows,
+            panels: from.panels,
+        })
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) < GLIDE
+    }
+
+    /// `model` as drawn at `now` (ease-out cubic).
+    pub fn frame(&self, mut model: TileModel, now: Instant) -> TileModel {
+        if self.rows.len() != model.geometry.len() {
+            return model;
+        }
+        let t = now.saturating_duration_since(self.start).as_secs_f32() / GLIDE.as_secs_f32();
+        let left = (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        for (top, moved) in model.offsets.iter_mut().zip(&self.rows) {
+            *top += moved * left;
+        }
+        for b in model.geometry.iter_mut().flat_map(|g| &mut g.boxes) {
+            let before = self.panels.get(&b.path).copied().unwrap_or(0.0);
+            let cut = (b.height - before) * left;
+            b.height -= cut;
+            if b.side == BandSide::Above {
+                b.top += cut;
+            }
+        }
+        model
+    }
+}
+
 /// A user's peek toggle (`explorer.peekChange`, a temporary spring change
 /// too).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,7 +269,7 @@ impl Followed {
 mod tests {
     use super::*;
     use crate::domain::tile_panels::tests::{mock_model, source};
-    use crate::domain::tile_panels::{build_model, PanelBox, TileInput};
+    use crate::domain::tile_panels::{build_model, PanelBox, TileInput, BAND_GAP};
     use std::collections::HashMap;
 
     const EPS: f32 = 1e-3;
@@ -407,5 +491,66 @@ mod tests {
         f.note(toggle("/s", false));
         assert_eq!(f.step(|_| false), Some((toggle("/s", false), true)));
         assert_eq!(f.step(|_| true), None);
+    }
+
+    #[test]
+    fn a_glide_starts_where_the_rows_were_and_ends_at_the_layout() {
+        let (from, to) = (snap(&[]).model, snap(&["Career"]).model);
+        let t0 = Instant::now();
+        let after = Placed::of(&to, 40.0);
+        let glide = Glide::new(Placed::of(&from, 0.0), &after, t0).unwrap();
+        // On screen, scrolled to the new offset, the first frame is the
+        // layout before, and no panel has any height yet.
+        let first = Placed::of(&glide.frame(to.clone(), t0), 40.0);
+        for (a, b) in first.rows.iter().zip(Placed::of(&from, 0.0).rows) {
+            assert!(close(*a, b), "{a} {b}");
+        }
+        assert!(first.panels.values().all(|h| close(*h, 0.0)));
+        // On the way, a panel reaches no further than the padding of the
+        // row below it (the wider gap of a band is still opening).
+        for ms in [10, 40, 80, 120, 149] {
+            let now = t0 + Duration::from_millis(ms);
+            assert!(glide.running(now));
+            let f = glide.frame(to.clone(), now);
+            let b = &f.geometry[0].boxes[0];
+            let past = f.offsets[0] + b.top + b.height - f.offsets[1];
+            assert!(past <= BAND_GAP - to.metrics.gap, "{ms}: {past}");
+        }
+        assert!(!glide.running(t0 + GLIDE));
+        assert_eq!(glide.frame(to.clone(), t0 + GLIDE), to);
+        assert_eq!(glide.frame(to.clone(), t0 + GLIDE * 9), to);
+    }
+
+    #[test]
+    fn nothing_glides_that_does_not_move_or_is_another_grid() {
+        let model = snap(&["Career"]).model;
+        let (at, t0) = (Placed::of(&model, 0.0), Instant::now());
+        assert_eq!(Glide::new(at.clone(), &at, t0), None);
+        let mut short = at.clone();
+        short.rows.pop();
+        assert_eq!(Glide::new(short, &at, t0), None);
+        // A listing that changed under a running glide is drawn as it is.
+        let glide = Glide::new(at, &Placed::of(&model, 40.0), t0).unwrap();
+        let mut other = model.clone();
+        other.geometry.pop();
+        assert_eq!(glide.frame(other.clone(), t0), other);
+    }
+
+    #[test]
+    fn an_above_panel_grows_up_from_its_row() {
+        let (from, to) = (snap(&["Career"]), snap(&["Career", "Archive"]));
+        let t0 = Instant::now();
+        let glide = Glide::new(
+            Placed::of(&from.model, 0.0),
+            &Placed::of(&to.model, 0.0),
+            t0,
+        )
+        .unwrap();
+        let end = box_of(&to.model.geometry, "Archive").clone();
+        assert_eq!(end.side, BandSide::Above);
+        let mid = glide.frame(to.model.clone(), t0 + GLIDE / 3);
+        let mid = box_of(&mid.geometry, "Archive");
+        assert!(mid.height > 0.0 && mid.height < end.height);
+        assert!(close(mid.top + mid.height, end.top + end.height));
     }
 }

@@ -103,12 +103,12 @@ same-file = "1"
 # Preview pane: image headers (dimensions) and SVG size. Both are already
 # in GPUI's dependency graph. ZIP listings come from explorer-platform.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }
-usvg = { version = "0.49", default-features = false }
+usvg = { version = "0.51", default-features = false }
 # Preview pictures are decoded by the shell within the decode budget
 # (`model::picture`, #208): SVGs rasterized as GPUI's renderer would (the
 # same features GPUI enables), SVGZ inflated within the file bound. Both
 # are already in GPUI's dependency graph.
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 flate2 = "1"
 # Fenced code blocks: Sublime syntaxes with the pure-Rust regex engine,
 # coloured with the WebView's highlight.js GitHub palettes (`syntax.css`).
@@ -170,7 +170,7 @@ url = "2"
 # portal's settings, as GPUI's Linux platform reads them; same version and
 # features, already in the graph.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -178,7 +178,7 @@ libc = "0.2"
 # The SVG rasteriser's Job object (`model::svg_raster`): a memory and CPU
 # limit, and death with the shell. Already in the graph (0.61).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # The window whose icon the App Icon setting changes (`ui::app_icon`);
 # already in GPUI's graph.
 raw-window-handle = "0.6"
@@ -198,7 +198,7 @@ embed-resource = "3"
 explorer-gpui = { path = ".", features = ["test-support"] }
 # The FileChooser portal suite's client side on a private bus
 # (tests/portal.rs); both already in the graph through explorer-platform.
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }
 # The streaming search's walk gate and phase trace (model::quick_open tests),
 # and the interrupted-replacement seed File recovery's tests restore

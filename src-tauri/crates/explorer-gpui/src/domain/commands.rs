@@ -1354,8 +1354,6 @@ pub struct Availability {
     pub picking: bool,
     /// The active pane shows the home screen: it has no folder yet (#2488).
     pub home: bool,
-    /// The active tab is a home screen and nothing else.
-    pub home_alone: bool,
 }
 
 /// The commands a file picker window runs: the keys `FilePicker.svelte`
@@ -1376,21 +1374,6 @@ pub fn runs_in_picker(id: CommandId) -> bool {
             | ClearSelection
             | QuickOpen
             | FilterCurrentDir
-    )
-}
-
-/// The panels a tab that is only a home screen hides.
-fn shows_a_panel(id: CommandId) -> bool {
-    use CommandId::*;
-    matches!(
-        id,
-        FocusFilesSidebar
-            | ToggleSidebar
-            | SidebarFull
-            | SidebarNames
-            | SidebarIcons
-            | ToggleStatusBar
-            | TogglePreviewPane
     )
 }
 
@@ -1451,7 +1434,7 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
     if ctx.picking && !runs_in_picker(id) {
         return false;
     }
-    if ctx.home && (needs_folder(id) || (ctx.home_alone && shows_a_panel(id))) {
+    if ctx.home && needs_folder(id) {
         return false;
     }
     match id {

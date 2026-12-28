@@ -242,7 +242,7 @@ impl Default for Settings {
             show_manually_hidden: false,
             translucency: false,
             translucency_opacity: crate::domain::vibrancy_opacity::TRANSLUCENCY_OPACITY_DEFAULT,
-            confirm_delete: true,
+            confirm_delete: false,
             view_mode: "details".into(),
             default_file_view: String::new(),
             show_sidebar: true,

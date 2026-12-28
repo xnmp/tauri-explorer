@@ -703,11 +703,11 @@ mod tests {
         assert_eq!(settings.preview_font_size, 14.0);
 
         let mut next = settings.clone();
-        next.confirm_delete = false;
+        next.confirm_delete = true;
         next.nav_bar_buttons.refresh = true;
         file.save(&next).unwrap();
         let on_disk = read(&path);
-        assert_eq!(on_disk["confirmDelete"], json!(false));
+        assert_eq!(on_disk["confirmDelete"], json!(true));
         assert_eq!(
             on_disk["terminalApp"],
             json!("kitty"),
@@ -1410,13 +1410,13 @@ mod tests {
         // A dangling link's target is created; the link stays a link.
         std::fs::remove_file(&target).unwrap();
         let mut next2 = next.clone();
-        next2.confirm_delete = false;
+        next2.confirm_delete = true;
         file.save(&next2).unwrap();
         assert!(std::fs::symlink_metadata(&link)
             .unwrap()
             .file_type()
             .is_symlink());
-        assert_eq!(read(&target)["confirmDelete"], json!(false));
+        assert_eq!(read(&target)["confirmDelete"], json!(true));
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .flatten()

@@ -1008,7 +1008,8 @@ fn a_pane_held_over_itself_moves_above_or_below(cx: &mut TestAppContext) {
 
 /// Next to the line between two panes, as anywhere on them, the lower part of
 /// either is the bottom and the upper the top: over the other pane or over
-/// itself the pointer need not go near the edge.
+/// itself the pointer need not go near the edge. At the far edge of either, it
+/// is for that side.
 #[gpui_kit::test]
 fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
     let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
@@ -1016,13 +1017,7 @@ fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
     let (a, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
     let halfway = a.center().y;
     let quarter = a.size.height / 4.;
-    for x in [
-        a.left(),
-        a.center().x,
-        a.right() - px(16.),
-        b.left(),
-        b.right() - px(16.),
-    ] {
+    for x in [a.center().x, a.right() - px(16.), b.left(), b.center().x] {
         for (y, down) in [
             (halfway - quarter * 0.6, false),
             (halfway + quarter * 0.6, true),
@@ -1034,6 +1029,13 @@ fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
             cx.simulate_keystrokes(fx.handle, "escape");
             release(cx, &fx, point(x + px(8.), y));
         }
+    }
+    for (area, x) in [(a, a.left() + px(8.)), (b, b.right() - px(8.))] {
+        let at = point(x, halfway + quarter * 0.6);
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), area, "the far edge");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        release(cx, &fx, at);
     }
     let to = point(a.right() - px(12.), halfway + quarter * 0.6);
     hold(cx, &fx, from, to);

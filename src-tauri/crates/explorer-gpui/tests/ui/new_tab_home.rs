@@ -308,7 +308,7 @@ fn a_press_opens_a_sidebar_entry_or_a_recent_folder(cx: &mut TestAppContext) {
     click(cx, &fx, "home-place-0");
     assert_eq!(path(cx, &fx), fx.at("Downloads"));
     keys(cx, &fx, "ctrl-t");
-    assert_eq!(texts(cx, &fx, "home-recent-0"), ["Reefs"]);
+    assert_eq!(texts(cx, &fx, "home-recent-0"), ["Reefs", "Pictures"]);
     click(cx, &fx, "home-recent-0");
     assert_eq!(path(cx, &fx), fx.at("Pictures/Reefs"));
     assert_eq!(tabs(cx, &fx), 3);
@@ -324,8 +324,8 @@ fn a_closed_tab_reopens_in_place_of_the_home_screen(cx: &mut TestAppContext) {
     }
     keys(cx, &fx, "ctrl-t");
     // The latest first, and neither among the recent folders.
-    assert_eq!(texts(cx, &fx, "home-closed-0"), ["Reports"]);
-    assert_eq!(texts(cx, &fx, "home-closed-1"), ["Reefs"]);
+    assert_eq!(texts(cx, &fx, "home-closed-0"), ["Reports", "Documents"]);
+    assert_eq!(texts(cx, &fx, "home-closed-1"), ["Reefs", "Pictures"]);
     let recent = texts(cx, &fx, "home-recent-");
     assert!(recent.iter().any(|t| t == "readings"), "{recent:?}");
     assert!(!recent.iter().any(|t| t == "Reefs"), "{recent:?}");
@@ -652,6 +652,85 @@ fn with_the_setting_off_new_tabs_and_panes_open_the_current_folder(cx: &mut Test
     run(cx, &fx, CommandId::ToggleNewTabHome);
     keys(cx, &fx, "ctrl-t");
     assert!(at_home(cx, &fx));
+}
+
+/// The places are a folder's tiles: its icons' size, in rows of the same
+/// length wherever they divide so, and none left with one alone.
+#[gpui_kit::test]
+fn the_places_are_tiles_in_even_rows(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    let pins = ["/pinned/one", "/pinned/two"].map(String::from);
+    cx.update(|cx| AppState::update_store(cx, |s| s.bookmarks.extend(pins)));
+    keys(cx, &fx, "ctrl-t");
+    let tiles: Vec<_> = (0..)
+        .map_while(|i| find(cx, &fx, &format!("home-place-{i}")))
+        .collect();
+    assert_eq!(tiles.len(), 8);
+    let mut rows: Vec<usize> = Vec::new();
+    for (i, tile) in tiles.iter().enumerate() {
+        match i > 0 && tile.top() == tiles[i - 1].top() {
+            true => *rows.last_mut().unwrap() += 1,
+            false => rows.push(1),
+        }
+    }
+    assert_eq!(rows, [4, 4]);
+}
+
+/// Two folders of one name say which is which, and one in the home folder
+/// says so without the user's name.
+#[gpui_kit::test]
+fn a_recent_folder_says_where_it_is(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    let twins = ["Documents/Reefs", "Projects"].map(|f| fx.at(f));
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            for path in twins {
+                s.record_access(&path, AppState::now_ms());
+            }
+        })
+    });
+    keys(cx, &fx, "ctrl-t");
+    let recent = texts(cx, &fx, "home-recent-");
+    for line in [
+        ["Reefs", "Pictures"],
+        ["Reefs", "Documents"],
+        ["Projects", "Home"],
+    ] {
+        assert!(
+            recent.chunks(2).any(|c| c == line),
+            "{line:?} in {recent:?}"
+        );
+    }
+}
+
+/// Side by side, the lists end at a whole line however tall the pane is, and
+/// a taller one shows more.
+#[gpui_kit::test]
+fn the_panes_edge_cuts_no_recent_folder(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            for i in 0..12 {
+                s.record_access(&format!("/visited/{i}"), AppState::now_ms());
+            }
+        });
+        AppState::update_settings(cx, |s| s.recent_items_count = 10);
+    });
+    keys(cx, &fx, "ctrl-t");
+    let mut counts = Vec::new();
+    for height in [460., 500., 540., 580., 1100.] {
+        cx.simulate_window_resize(fx.handle, size(px(1200.), px(height)));
+        settle(cx, &fx);
+        let home = find(cx, &fx, "home").unwrap();
+        let lines: Vec<_> = (0..)
+            .map_while(|i| find(cx, &fx, &format!("home-recent-{i}")))
+            .collect();
+        let last = lines.last().unwrap();
+        assert!(last.bottom() <= home.bottom(), "{height}: {last:?}");
+        counts.push(lines.len());
+    }
+    assert!(counts.is_sorted() && counts[0] < counts[3], "{counts:?}");
+    assert_eq!(counts[4], 10);
 }
 
 /// Its icons and rows stay in the column and off each other, whatever the

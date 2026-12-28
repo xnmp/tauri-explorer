@@ -1,6 +1,6 @@
 //! The home screen a new tab opens on (#2488): a search over the folders the
-//! user goes to, the sidebar's entries as icons, and the recent folders
-//! beside the recently closed tabs. A new pane opens on one too. The pane
+//! user goes to, the sidebar's entries as a folder's tiles, and the recent
+//! folders beside the recently closed tabs. A new pane opens on one too. The pane
 //! behind it has loaded no folder: opening one ends the screen
 //! (`PaneView::leave_home`), and so does `ensure_loaded`, which opens the
 //! folder it came from.
@@ -9,12 +9,15 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui_kit::component::input::Input;
-
 use super::*;
+use crate::domain::file_icons::pixel::whole_size;
+use crate::domain::file_icons::IconPack;
+use crate::domain::layout::{AddressBar, SidebarStyle};
 use crate::domain::quick_open::{match_folders, Hit, RecentEntry};
-use crate::ui::icons::entry_icon;
-use crate::ui::sidebar::{press_row, row_picture, Row};
+use crate::domain::theme::Rgba;
+use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TILE_ICON_GAP, TILE_NAME_LINE};
+use crate::ui::icons::{artwork_image, entry_icon, glyph, picture};
+use crate::ui::sidebar::{press_row, Row};
 
 /// What a tab on its home screen is called.
 pub(super) const TITLE: &str = "New tab";
@@ -22,16 +25,56 @@ pub(super) const TITLE: &str = "New tab";
 pub(super) const PANE_TITLE: &str = "New pane";
 /// Folders a search lists.
 const RESULTS: usize = 10;
-/// The screen's width, and an icon's least, in design px.
+/// The screen's width, in design px, as is every measure here.
 const WIDTH: f32 = 528.;
-const TILE: f32 = 66.;
-/// Icons in one row of a wide enough window.
-const TILES: usize = 8;
+/// The search field's height.
+const FIELD: f32 = 34.;
+/// The room between the field, the tiles and the lists.
+const GAP: f32 = 14.;
+/// The room under the lists.
+const BOTTOM: f32 = 16.;
+/// A tile's padding above and below, and at its sides.
+const TILE_PAD: (f32, f32) = (6., 4.);
+/// A list's heading, and one of its lines with its icon.
+const HEADING: f32 = 24.;
+const ROW: f32 = 32.;
+/// Past 24, for the icon packs' large art: a badge on the small is a blur.
+const ROW_ICON: f32 = 25.;
+/// The fewest lines the lists show, however short the pane.
+const LEAST_ROWS: usize = 3;
+/// The drives' and the Recycle Bin's colour, the grey of a plain file's icon.
+const SLATE: Rgba = Rgba::hex(0x7d8aa3);
 /// The least column with room for two things side by side: the two lists,
 /// or a folder's name and where it is.
 const BESIDE: f32 = 320.;
 /// The room at each side of the column.
 const MARGIN: f32 = 16.;
+
+/// The room above the search in a pane `height` tall.
+fn top(height: f32) -> f32 {
+    (height * 0.06).clamp(BOTTOM, 72.)
+}
+
+/// How wide the places' grid is: `count` tiles in as few rows as fit in
+/// `width`, evenly filled, so that eight with room for six are four and four.
+fn tile_columns(count: usize, width: f32) -> usize {
+    let least = tile_layout(ThumbnailSize::Small).min_width;
+    let fit = ((width / least) as usize).max(1);
+    let rows = count.div_ceil(fit).max(1);
+    count.div_ceil(rows).max(1)
+}
+
+fn tile_height() -> f32 {
+    let icon = tile_layout(ThumbnailSize::Small).icon();
+    icon + TILE_ICON_GAP + TILE_NAME_LINE + 2. * TILE_PAD.0
+}
+
+/// The lines each list has room for, under `rows` rows of tiles in a pane
+/// `height` tall: whole ones, so that the pane's edge cuts none.
+fn lines_that_fit(height: f32, rows: usize) -> usize {
+    let above = top(height) + FIELD + GAP + rows as f32 * tile_height() + GAP + HEADING;
+    (((height - above - BOTTOM) / ROW) as usize).max(LEAST_ROWS)
+}
 
 /// The home screen's own state: the query and the result Enter opens.
 pub struct Home {
@@ -278,10 +321,10 @@ impl WorkspaceView {
         let list = Rows {
             tk,
             pane: id,
-            radius: lt.sidebar_style.item_radius,
+            style: &lt.sidebar_style,
         };
         let below = if query.is_empty() {
-            self.render_places(&list, width, window, cx)
+            self.render_places(&list, width, height, window, cx)
         } else {
             render_results(&list, &query, at, width, window, cx)
         };
@@ -293,7 +336,7 @@ impl WorkspaceView {
             .flex_none()
             .w_full()
             .max_w(tk.px(WIDTH))
-            .child(search_field(&input, id == self.model.active_pane(), tk))
+            .child(search_field(&input, &lt.address_bar, tk, cx))
             .child(below);
         let scale = tk.scale;
         let measure = canvas(
@@ -317,8 +360,8 @@ impl WorkspaceView {
             .flex_col()
             .items_center()
             .px(tk.px(MARGIN))
-            .pt(tk.px((height * 0.13).clamp(16., 104.)))
-            .pb(tk.px(16.))
+            .pt(tk.px(top(height)))
+            .pb(tk.px(BOTTOM))
             .child(column);
         Some(
             div()
@@ -341,19 +384,29 @@ impl WorkspaceView {
         &self,
         list: &Rows,
         width: f32,
+        height: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tk = list.tk;
-        let columns = ((width / TILE) as usize).clamp(1, TILES);
         let beside = width >= BESIDE;
         let state = AppState::get(cx);
-        let count = state.settings.recent_items_count;
+        let entries: Vec<Row> = sidebar::sections(state, AppState::now_ms())
+            .into_iter()
+            .filter(|s| s.title != "Recent")
+            .flat_map(|s| s.rows)
+            .collect();
+        let columns = tile_columns(entries.len(), width);
+        let count = match (state.settings.recent_items_count, beside) {
+            (count, true) => count.min(lines_that_fit(height, entries.len().div_ceil(columns))),
+            // One under the other they scroll.
+            (count, false) => count,
+        };
         let closed = state.closed_tabs.latest_by_folder(count);
         let closed_at: HashSet<String> = (closed.iter())
             .map(|r| paths::directory_key(r.tab.active_path()))
             .collect();
-        // As many as the sidebar lists, without what the other list has.
+        // At most what the sidebar lists, without what the other list has.
         let recent: Vec<String> = state
             .store
             .recent_folders(
@@ -366,12 +419,7 @@ impl WorkspaceView {
             .filter(|p| !closed_at.contains(&paths::directory_key(p)))
             .take(count)
             .collect();
-        let entries: Vec<Row> = sidebar::sections(state, AppState::now_ms())
-            .into_iter()
-            .filter(|s| s.title != "Recent")
-            .flat_map(|s| s.rows)
-            .collect();
-        let columns = columns.min(entries.len()).max(1);
+        let home = state.home.clone();
         let tiles: Vec<AnyElement> = (entries.iter().enumerate())
             .map(|(i, row)| list.tile(i, row, window, cx))
             .collect();
@@ -381,7 +429,7 @@ impl WorkspaceView {
                 let press =
                     keyed::press(cx, move |ws: &mut Self, _, cx| ws.navigate_active(&to, cx));
                 let name = wire::display(&paths::tab_title(&path));
-                list.row(("home-recent", i), name, &path, press, window, cx)
+                list.row(("home-recent", i), name, (&path, &home), press, window, cx)
             })
             .collect();
         let closed: Vec<AnyElement> = (closed.into_iter().enumerate())
@@ -392,7 +440,7 @@ impl WorkspaceView {
                 let press = keyed::press(cx, move |ws: &mut Self, w, cx| {
                     ws.reopen_from_home(&record, w, cx)
                 });
-                list.row(("home-closed", i), name, &path, press, window, cx)
+                list.row(("home-closed", i), name, (&path, &home), press, window, cx)
             })
             .collect();
         let lists = [("Recent", recent), ("Recently closed", closed)];
@@ -400,8 +448,8 @@ impl WorkspaceView {
         div()
             .flex()
             .flex_col()
-            .gap(tk.px(16.))
-            .pt(tk.px(16.))
+            .gap(tk.px(GAP))
+            .pt(tk.px(GAP))
             .child(
                 div()
                     .id("home-places")
@@ -414,22 +462,14 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .when(!beside, |d| d.flex_col())
-                    .gap(tk.px(16.))
+                    .gap(tk.px(GAP))
                     .children(lists.map(|(title, rows)| {
                         div()
                             .when(beside, |d| d.flex_1())
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .px(tk.px(10.))
-                                    .pb(tk.px(5.))
-                                    .text_size(tk.text_px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(tk.c(|t| t.text_tertiary))
-                                    .child(title.test_text(title)),
-                            )
+                            .child(list.heading(title))
                             .children(rows)
                     })),
             )
@@ -441,10 +481,34 @@ impl WorkspaceView {
 struct Rows<'a> {
     tk: &'a Tokens,
     pane: PaneId,
-    radius: f32,
+    style: &'a SidebarStyle,
 }
 
 impl Rows<'_> {
+    /// A list's title, as the sidebar sets its own.
+    fn heading(&self, title: &'static str) -> impl IntoElement {
+        let (tk, style) = (self.tk, self.style);
+        let color = match style.section_color {
+            Some(color) => theme::hsla(color),
+            None => tk.c(|t| t.text_tertiary),
+        };
+        let title = match style.section_caps {
+            true => title.to_uppercase(),
+            false => title.to_string(),
+        };
+        div()
+            .flex_none()
+            .h(tk.px(HEADING))
+            .px(tk.px(8.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(tk.text_px(style.section_font_size))
+            .when(style.section_bold, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .text_color(color)
+            .child(title.clone().test_text(title))
+    }
+
     /// `el` as a control that shows `path` under the pointer.
     fn pressable(
         &self,
@@ -459,37 +523,50 @@ impl Rows<'_> {
         let el = el
             .test_support()
             .relative()
-            .rounded(tk.radius(self.radius))
+            .rounded(tk.radius(self.style.item_radius))
             .cursor_pointer()
             .hover(move |s| s.bg(hover));
         let stop = keyed::Stop {
             // Two panes can show the same rows.
             id: format!("{}-{id}", self.pane).into(),
-            radius: tk.px(self.radius),
+            radius: tk.px(self.style.item_radius),
             keys: keyed::Keys::Button,
             click: true,
         };
         keyed::control(el, stop, press, tk, window, cx).into_any_element()
     }
 
-    /// One line of a list: a folder's icon and `name`.
+    /// One line of a list: a folder's icon, `name`, and the folder it is in.
     fn row(
         &self,
         (list, i): (&str, usize),
         name: String,
-        path: &str,
+        (path, home): (&str, &str),
         press: keyed::Press,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let id = SharedString::from(format!("{list}-{i}"));
-        let el = self.line(id.clone(), name, path, cx);
+        let within = paths::parent(path).map(|p| match p == home {
+            true => "Home".to_string(),
+            false => wire::display(&paths::tab_title(&p)),
+        });
+        let el = self.line(id.clone(), name, path, within, cx);
         self.pressable(el, id, press, window, cx)
     }
 
-    fn line(&self, id: SharedString, name: String, path: &str, cx: &App) -> Stateful<Div> {
+    /// A folder's icon and `name`, then in what room is left, where it is.
+    fn line(
+        &self,
+        id: SharedString,
+        name: String,
+        path: &str,
+        within: Option<String>,
+        cx: &App,
+    ) -> Stateful<Div> {
         let tk = self.tk;
-        let icon = entry_icon(tk, paths::basename(path), true, false, false, 16., cx);
+        let name_of = paths::basename(path);
+        let icon = entry_icon(tk, name_of, true, false, false, ROW_ICON, cx);
         div()
             .id(id)
             .gtk_tooltip(wire::display(path))
@@ -497,8 +574,8 @@ impl Rows<'_> {
             .flex_none()
             .items_center()
             .gap(tk.px(9.))
-            .h(tk.px(28.))
-            .px(tk.px(10.))
+            .h(tk.px(ROW))
+            .px(tk.px(8.))
             .text_size(tk.text_px(13.))
             .child(icon)
             .child(
@@ -509,13 +586,60 @@ impl Rows<'_> {
                     .text_ellipsis()
                     .child(name.clone().test_text(name)),
             )
+            .children(within.map(|within| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(within.clone().test_text(within))
+            }))
     }
 
-    /// One of the sidebar's entries: its icon over its name.
+    /// `row`'s icon as a folder's tiles draw theirs: the pack's own folder,
+    /// and for what is no folder a solid picture, or in a pack of outlines
+    /// (or one with its own) the glyph.
+    fn picture(&self, row: &Row, cx: &App) -> AnyElement {
+        let tk = self.tk;
+        let size = tile_layout(ThumbnailSize::Small).icon();
+        let folder = |name: &str| entry_icon(tk, name, true, false, false, size, cx);
+        let solid = !tk.icon_pack.outlines_folders() && tk.icon_pack != IconPack::Pixel;
+        let slate = tk.t.icons.file_tint.unwrap_or(SLATE);
+        let boxed = |art, side: f32| {
+            let art = artwork_image(art, side);
+            let el = div().flex().items_center().justify_center();
+            el.size(tk.px(size)).child(art).into_any_element()
+        };
+        if tk.icon_pack == IconPack::Pixel {
+            // Pixel art at a whole multiple of its grid, as in a folder.
+            let own = |p| boxed(picture(p, tk), whole_size(f32::from(tk.px(size))));
+            match row.glyph {
+                "drive" | "cloud" => return own(Picture::Drive),
+                "recycle-bin" => return own(Picture::Trash),
+                _ => {}
+            }
+        }
+        let (name, color) = match row.glyph {
+            "drive" | "cloud" if solid => ("drive-solid", slate),
+            "recycle-bin" if solid => ("recycle-bin-solid", slate),
+            "bookmark-group" if solid => ("bookmark-group-solid", tk.t.folder),
+            name @ ("drive" | "cloud" | "recycle-bin" | "bookmark-group" | "tux") => {
+                (name, row.color.unwrap_or(tk.t.folder))
+            }
+            "google-drive" => return folder("Google Drive"),
+            _ => return folder(&row.label),
+        };
+        boxed(glyph(name, color), f32::from(tk.px(size)))
+    }
+
+    /// One of the sidebar's entries as a folder's tile: its icon over its
+    /// name.
     fn tile(&self, i: usize, row: &Row, window: &mut Window, cx: &mut App) -> AnyElement {
         let tk = self.tk;
         let id = SharedString::from(format!("home-place-{i}"));
-        let color = row.color.unwrap_or(tk.t.folder);
         let tip = match &row.mount {
             Some(_) => format!("{} is not mounted. Click to mount it.", row.label),
             None if row.path.is_empty() => row.label.clone(),
@@ -525,17 +649,16 @@ impl Rows<'_> {
             .id(id.clone())
             .gtk_tooltip(tip)
             .min_w_0()
-            .h(tk.px(54.))
-            .px(tk.px(2.))
+            .h(tk.px(tile_height()))
+            .px(tk.px(TILE_PAD.1))
+            .py(tk.px(TILE_PAD.0))
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(tk.px(5.))
-            .text_size(tk.text_px(11.))
-            .line_height(tk.px(14.))
-            .text_color(tk.c(|t| t.text_secondary))
-            .child(row_picture(row, color, 20., tk, cx))
+            .gap(tk.px(TILE_ICON_GAP))
+            .text_size(tk.text_px(13.))
+            .line_height(tk.px(TILE_NAME_LINE))
+            .child(self.picture(row, cx))
             .child(
                 div()
                     .max_w_full()
@@ -548,38 +671,40 @@ impl Rows<'_> {
     }
 }
 
-fn search_field(input: &Entity<InputState>, active: bool, tk: &Tokens) -> impl IntoElement {
-    div()
-        .id("home-search")
-        .test_support()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(tk.px(10.))
-        .h(tk.px(38.))
-        .px(tk.px(14.))
-        .rounded(tk.radius(19.))
-        .bg(tk.c(|t| t.card.over(t.background)))
-        .border_1()
-        .border_color(match active {
-            true => tk.c(|t| t.accent),
-            false => tk.c(|t| t.divider.over(t.background)),
-        })
-        .child(
-            Icon::new(IconName::Search)
-                .with_size(tk.px(16.))
-                .text_color(tk.c(|t| t.text_tertiary)),
-        )
-        .child(
-            div().flex_1().min_w_0().child(
-                Input::new(input)
-                    .appearance(false)
-                    .cleanable(false)
-                    .px(px(0.))
-                    .py(px(0.))
-                    .text_size(tk.text_px(14.)),
-            ),
-        )
+/// The folder search: the toolbar's filter field, wider, with the address
+/// bar's corners.
+fn search_field(
+    input: &Entity<InputState>,
+    bar: &AddressBar,
+    tk: &Tokens,
+    cx: &mut App,
+) -> impl IntoElement {
+    let shape = field::PillBox {
+        height: FIELD,
+        radius: bar.radius,
+        pad_x: 12.,
+    };
+    let rest = (tk.t.address_bar, tk.t.address_bar_stroke);
+    field::pill(
+        "home-search",
+        shape,
+        field::pill_chrome(rest, false, &tk.t),
+        tk,
+    )
+    .test_support()
+    .flex_none()
+    .gap(tk.px(8.))
+    .child(
+        Icon::new(IconName::Search)
+            .with_size(tk.px(15.))
+            .text_color(tk.c(|t| t.text_tertiary)),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(field::pill_input(input, tk, cx)),
+    )
 }
 
 /// The folders a search found, `at` highlighted, each beside where it is.
@@ -596,7 +721,7 @@ fn render_results(
     let lit = tk.c(|t| t.selection().over(t.background));
     let none = hits.is_empty().then(|| {
         div()
-            .px(tk.px(10.))
+            .px(tk.px(8.))
             .py(tk.px(6.))
             .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_secondary))
@@ -609,19 +734,8 @@ fn render_results(
             let within = within.map(|p| wire::display(&p));
             let name = wire::display(&hit.name);
             let el = list
-                .line(id.clone(), name, &hit.path, cx)
-                .when(i == at, |d| d.bg(lit).aria_selected(true))
-                .children(within.map(|within| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .child(within.clone().test_text(within))
-                }));
+                .line(id.clone(), name, &hit.path, within, cx)
+                .when(i == at, |d| d.bg(lit).aria_selected(true));
             let press = keyed::press(cx, move |ws: &mut WorkspaceView, _, cx| {
                 ws.navigate_active(&hit.path, cx)
             });
@@ -637,4 +751,26 @@ fn render_results(
         .children(none)
         .children(rows)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{lines_that_fit, tile_columns, tile_layout, ThumbnailSize, LEAST_ROWS};
+
+    #[test]
+    fn the_places_fill_their_rows_evenly() {
+        let six = 6. * tile_layout(ThumbnailSize::Small).min_width;
+        let columns = [0, 1, 6, 7, 8, 12, 13].map(|n| tile_columns(n, six));
+        assert_eq!(columns, [1, 1, 6, 4, 4, 6, 5]);
+        // Too narrow for one, and before the pane is measured.
+        assert_eq!(tile_columns(8, 10.), 1);
+        assert_eq!(tile_columns(8, f32::MAX), 8);
+    }
+
+    #[test]
+    fn a_short_pane_keeps_a_few_lines_and_a_tall_one_has_no_limit() {
+        assert_eq!(lines_that_fit(0., 2), LEAST_ROWS);
+        assert_eq!(lines_that_fit(450., 9), LEAST_ROWS);
+        assert!(lines_that_fit(f32::MAX, 1) > 1000);
+    }
 }

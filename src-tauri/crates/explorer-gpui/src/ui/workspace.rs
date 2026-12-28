@@ -664,6 +664,7 @@ impl WorkspaceView {
         // the graph instead of an address field nobody can see.
         if request.focus_address
             && view.effective_settings(cx).show_address_bar
+            && !view.at_home(cx)
             && view.active_pane().read(cx).graph().is_none()
         {
             view.begin_address_edit(window, cx);
@@ -832,7 +833,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> PaneId {
         let id = self.alloc_pane();
-        let mut state = self.initial_pane_state(&leaf.path, cx);
+        let home = leaf.home && AppState::get(cx).settings.new_tab_home;
+        let path = match home {
+            true => &AppState::get(cx).home,
+            false => &leaf.path,
+        };
+        let mut state = self.initial_pane_state(path, cx);
         if let Some(mode) = leaf.view {
             state.view = mode;
         }
@@ -840,6 +846,10 @@ impl WorkspaceView {
             state.file_view_choice = Some(id).filter(|id| !id.is_empty());
         }
         state.address_bar = leaf.address_bar;
+        if home {
+            self.insert_home_pane(id, state, leaf.path, window, cx);
+            return id;
+        }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -861,11 +871,16 @@ impl WorkspaceView {
                 git_graph: None,
                 file_view: None,
                 address_bar: None,
+                home: false,
             };
             return (leaf, ExpandedPaths::default());
         };
         let leaf = SavedLeaf {
-            path: pane.state.path().to_string(),
+            path: match &pane.home {
+                Some(home) => home.from.clone(),
+                None => pane.state.path().to_string(),
+            },
+            home: pane.home.is_some(),
             view: Some(pane.state.view),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
@@ -1398,6 +1413,12 @@ impl WorkspaceView {
             // A pane's first folder is a visit too: the WebView's
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),
+            // The search that had the keyboard is gone.
+            PaneEvent::LeftHome => {
+                if self.model.active_pane() == id {
+                    self.focus_active(window, cx);
+                }
+            }
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
@@ -1589,8 +1610,7 @@ impl WorkspaceView {
             };
             let is_last = self.model.tabs().len() <= 1;
             // A home screen has no folder to bring back.
-            let panes = self.model.tabs()[index].panes();
-            let reopens = !panes.iter().all(|id| self.pane_at_home(*id, cx));
+            let reopens = !saved.is_home();
             if reopens && (!is_last || AppState::other_windows_open(self.client, cx)) {
                 let seq = AppState::next_close_seq(cx);
                 AppState::push_closed_tab(
@@ -2485,6 +2505,7 @@ impl WorkspaceView {
             has_recent: !AppState::get(cx).store.recent.is_empty(),
             picking: self.file_picker.is_some(),
             home: self.at_home(cx),
+            home_alone: self.home_alone(cx),
         }
     }
 
@@ -4564,7 +4585,7 @@ impl WorkspaceView {
         let listing = listing_summary(&listed);
         let selected = selection_summary(&chosen);
         let home = self.at_home(cx);
-        let path = (!home).then(|| s.path().to_string()).unwrap_or_default();
+        let path = if home { "" } else { s.path() }.to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let names_hidden =
             s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;

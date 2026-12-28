@@ -111,7 +111,7 @@ pub fn app_updates() -> (UpdateChecker, UpdateInstaller) {
 
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
-use crate::domain::window_session::{ClosedTab, ClosedTabStack};
+use crate::domain::window_session::{ClosedTab, ClosedTabStack, SavedTab};
 use crate::model::git_graph_ops::UndoLedger;
 use crate::model::settings_file::{self, SettingsFile, SharedSettingsFile};
 use crate::model::shared_config::{self, KeyedDocument};
@@ -1524,6 +1524,7 @@ impl AppState {
         if let Some(win) = closed
             .session
             .filter(|_| closed.life != WindowLife::ClosingRecorded)
+            .filter(|win| !win.tabs.iter().all(SavedTab::is_home))
         {
             if let Some(active_tab) = win
                 .tabs

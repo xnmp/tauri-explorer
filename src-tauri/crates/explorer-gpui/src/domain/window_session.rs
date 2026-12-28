@@ -36,6 +36,9 @@ pub struct SavedLeaf {
     /// The pane's own choice to show or hide its address bar (#2387).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_bar: Option<bool>,
+    /// The pane shows the home screen, opened from `path` (#2488).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home: bool,
 }
 
 /// One persisted pane layout tree.
@@ -53,6 +56,7 @@ impl SavedNode {
             git_graph: None,
             file_view: None,
             address_bar: None,
+            home: false,
         })
     }
 
@@ -105,6 +109,13 @@ pub struct SavedTab {
 }
 
 impl SavedTab {
+    /// Whether it shows home screens alone: there is no folder to reopen.
+    pub fn is_home(&self) -> bool {
+        let mut homes = true;
+        let _ = self.layout.clone().map(&mut |leaf| homes &= leaf.home);
+        homes
+    }
+
     pub fn single(path: impl Into<String>, view: Option<ViewMode>) -> Self {
         Self {
             layout: Node::Leaf(SavedLeaf {
@@ -113,6 +124,7 @@ impl SavedTab {
                 git_graph: None,
                 file_view: None,
                 address_bar: None,
+                home: false,
             }),
             active_leaf: 0,
             name: None,

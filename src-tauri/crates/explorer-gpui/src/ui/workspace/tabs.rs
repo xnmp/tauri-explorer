@@ -402,6 +402,7 @@ impl WorkspaceView {
                 path: tab
                     .panes()
                     .iter()
+                    .filter(|p| !self.pane_at_home(**p, cx))
                     .filter_map(|p| self.panes.get(p))
                     .map(|p| wire::display(p.read(cx).state.path()))
                     .collect::<Vec<_>>()

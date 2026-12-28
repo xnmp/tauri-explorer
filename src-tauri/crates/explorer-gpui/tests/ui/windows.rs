@@ -973,6 +973,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                                 git_graph: None,
                                 file_view: None,
                                 address_bar: None,
+                                home: false,
                             })),
                             second: Box::new(SavedNode::Leaf(SavedLeaf {
                                 path: s(&downloads),
@@ -980,6 +981,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                                 git_graph: None,
                                 file_view: None,
                                 address_bar: None,
+                                home: false,
                             })),
                         },
                         active_leaf: 1,
@@ -2201,6 +2203,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
                     git_graph: Some(repo.clone()),
                     file_view: None,
                     address_bar: None,
+                    home: false,
                 }),
                 active_leaf: 0,
                 name: None,

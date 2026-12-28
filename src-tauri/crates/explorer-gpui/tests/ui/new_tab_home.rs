@@ -19,8 +19,8 @@ use gpui_kit::{
 };
 use tempfile::TempDir;
 
-use crate::common;
 use crate::common::layout::{self, Axis, Rect, Role};
+use crate::common::{self, wire};
 
 struct Fixture {
     _dir: TempDir,
@@ -327,12 +327,12 @@ fn commands_leave_the_folder_behind_the_home_screen_alone(cx: &mut TestAppContex
 fn the_search_field_keeps_its_editing_keys(cx: &mut TestAppContext) {
     let fx = roomy(cx);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("read".into())));
-    keys(cx, &fx, "ctrl-t ctrl-v");
+    keys(cx, &fx, "ctrl-t secondary-v");
     assert_eq!(texts(cx, &fx, "home-result-0")[0], "readings");
-    keys(cx, &fx, "ctrl-a");
+    keys(cx, &fx, "secondary-a");
     typed(cx, &fx, "reef");
     assert_eq!(texts(cx, &fx, "home-result-0")[0], "Reefs");
-    keys(cx, &fx, "ctrl-z");
+    keys(cx, &fx, "secondary-z");
     assert!(at_home(cx, &fx));
 }
 
@@ -397,7 +397,7 @@ fn a_new_pane_shows_the_home_screen_beside_the_folder(cx: &mut TestAppContext) {
         let reefs = Some(fx.at("Pictures/Reefs"));
         assert_eq!(folders(cx, &fx), [app.clone(), reefs], "{id:?}");
         run(cx, &fx, CommandId::ClosePane);
-        assert_eq!(folders(cx, &fx), [app.clone()], "{id:?}");
+        assert_eq!(folders(cx, &fx), std::slice::from_ref(&app), "{id:?}");
     }
     // Nothing typed: the folder it was split from.
     run(cx, &fx, CommandId::NewPane);
@@ -438,6 +438,85 @@ fn home_screens_side_by_side_keep_to_themselves(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx, &fx), 2);
 }
 
+/// A saved home screen comes back as one: a tab moved to another window,
+/// duplicated, reopened or restored at launch.
+#[gpui_kit::test]
+fn a_saved_home_screen_comes_back_as_one(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    let app = Some(fx.at("Projects/app"));
+    keys(cx, &fx, "ctrl-t");
+    cx.update_window(fx.handle, |_, w, cx| {
+        fx.ws.update(cx, |ws, cx| {
+            let (saved, peeks) = ws.capture_tab(1, cx).unwrap();
+            assert!(saved.is_home());
+            ws.adopt_tab(saved, peeks, None, w, cx);
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!((tabs(cx, &fx), folders(cx, &fx)), (3, vec![None]));
+    keys(cx, &fx, "enter");
+    assert_eq!(folders(cx, &fx), std::slice::from_ref(&app));
+    // In a split, closed and reopened.
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::CloseTab);
+    run(cx, &fx, CommandId::RestoreClosedTab);
+    assert_eq!(folders(cx, &fx), [app, None]);
+}
+
+/// However a folder opens, the list takes the keyboard from the search, and
+/// Back has nowhere to go.
+#[gpui_kit::test]
+fn the_first_folder_has_the_keyboard_and_no_history(cx: &mut TestAppContext) {
+    let fx = fixture(cx, (1200., 800.), |s| s.auto_enter_single_subdir = true);
+    keys(cx, &fx, "ctrl-t");
+    run(cx, &fx, CommandId::GoHome);
+    assert_eq!(path(cx, &fx), wire(&fx.root));
+    // The first folder in the list, and past its only subfolder.
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), fx.at("Documents/Reports"));
+    keys(cx, &fx, "ctrl-t");
+    go(cx, &fx, "Documents");
+    assert_eq!(path(cx, &fx), fx.at("Documents/Reports"));
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(path(cx, &fx), fx.at("Documents/Reports"));
+}
+
+/// Nothing that goes by the pane's path finds the folder it came from.
+#[gpui_kit::test]
+fn a_home_screen_stands_at_the_home_folder(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(path(cx, &fx), wire(&fx.root));
+    // A transfer elsewhere refreshes the active pane; it still opens.
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.refresh(cx));
+    settle(cx, &fx);
+    assert_eq!(folders(cx, &fx), [None]);
+    keys(cx, &fx, "enter");
+    assert_eq!(folders(cx, &fx), [Some(fx.at("Projects/app"))]);
+}
+
+/// While the pane beside it slides away, a home screen is already the whole
+/// tab.
+#[gpui_kit::test]
+fn a_closing_pane_no_longer_counts(cx: &mut TestAppContext) {
+    let fx = fixture(cx, (1200., 800.), |s| s.show_sidebar = false);
+    keys(cx, &fx, "ctrl-t");
+    go(cx, &fx, "Downloads");
+    run(cx, &fx, CommandId::CloseTab);
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::FocusPaneLeft);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    run(cx, &fx, CommandId::ClosePane);
+    assert_eq!(panes(cx, &fx).len(), 2, "still sliding");
+    run(cx, &fx, CommandId::ToggleSidebar);
+    assert!(
+        !cx.read(|cx| AppState::get(cx).settings.show_sidebar),
+        "a home screen's panels stay as set"
+    );
+}
+
 #[gpui_kit::test]
 fn closing_a_new_pane_leaves_nothing_to_reopen(cx: &mut TestAppContext) {
     let fx = roomy(cx);
@@ -457,8 +536,8 @@ fn a_tab_joins_a_home_screen(cx: &mut TestAppContext) {
     assert_eq!(folders(cx, &fx), [None, Some(fx.at("Projects/app"))]);
 }
 
-/// The folder a home screen came from is out of sight, so no file goes there
-/// by "Copy to Other Pane" or a drop on the tab.
+/// No folder is in sight on a home screen, so no file goes to the one it
+/// came from, or the one it stands at, by "Copy to Other Pane" or a drop on the tab.
 #[gpui_kit::test]
 fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
     let fx = roomy(cx);
@@ -469,7 +548,8 @@ fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
         names.sort();
         names
     };
-    let before = names(&fx, "Projects/app");
+    let behind = |fx: &Fixture| (names(fx, "Projects/app"), names(fx, ""));
+    let before = behind(&fx);
     // A tab and a pane, both home screens that came from Projects/app, and
     // a file elsewhere.
     keys(cx, &fx, "ctrl-t");
@@ -487,7 +567,7 @@ fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::SelectAll);
     run(cx, &fx, CommandId::CopyToOtherPane);
     run(cx, &fx, CommandId::MoveToOtherPane);
-    assert_eq!(names(&fx, "Projects/app"), before);
+    assert_eq!(behind(&fx), before);
     assert_eq!(names(&fx, "Downloads"), ["song.mp3"]);
     // Nor when it is dropped on a home screen's tab.
     let song = format!("entry-{}", fx.at("Downloads/song.mp3"));
@@ -495,7 +575,7 @@ fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
     let from = point(row.left() + px(60.), row.center().y);
     let to = tab(cx, &fx, 1);
     drag(cx, &fx, from, to);
-    assert_eq!(names(&fx, "Projects/app"), before);
+    assert_eq!(behind(&fx), before);
     assert_eq!(names(&fx, "Downloads"), ["song.mp3"]);
 }
 

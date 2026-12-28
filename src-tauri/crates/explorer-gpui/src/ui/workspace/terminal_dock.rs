@@ -107,6 +107,9 @@ impl WorkspaceView {
         let Some(panel) = self.terminal() else {
             return;
         };
+        if self.at_home(cx) {
+            return;
+        }
         let path = self.active_pane().read(cx).state.path().to_string();
         panel.update(cx, |p, cx| p.follow(&path, cx));
     }

@@ -35,6 +35,10 @@ const MARGIN: f32 = 16.;
 
 /// The home screen's own state: the query and the result Enter opens.
 pub struct Home {
+    /// The folder the tab or pane was opened from. The pane itself stands
+    /// at the user's home folder, so that nothing that goes by its path
+    /// acts on a folder that is out of sight.
+    pub(in crate::ui) from: String,
     input: Entity<InputState>,
     highlighted: usize,
     /// The pane's size as last drawn, in design px.
@@ -43,19 +47,24 @@ pub struct Home {
 }
 
 impl Home {
-    fn new(pane: PaneId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Self {
+    fn new(
+        pane: PaneId,
+        from: String,
+        window: &mut Window,
+        cx: &mut Context<WorkspaceView>,
+    ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Go to a folder"));
-        let typed =
-            cx.subscribe_in(
-                &input,
-                window,
-                move |ws, _, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::Change => ws.highlight(pane, 0, cx),
-                    InputEvent::PressEnter { .. } => ws.enter_from_home(pane, window, cx),
-                    _ => {}
-                },
-            );
+        let typed = cx.subscribe_in(
+            &input,
+            window,
+            move |ws, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => ws.highlight(pane, 0, cx),
+                InputEvent::PressEnter { .. } => ws.enter_from_home(pane, cx),
+                _ => {}
+            },
+        );
         Self {
+            from,
             input,
             highlighted: 0,
             room: Rc::new(Cell::new((f32::MAX, f32::MAX))),
@@ -118,9 +127,10 @@ impl WorkspaceView {
         self.pane_at_home(self.model.active_pane(), cx)
     }
 
-    /// Whether the active tab is a home screen and nothing else.
+    /// Whether the active tab is a home screen and nothing else. A pane that
+    /// is closing no longer counts.
     pub(super) fn home_alone(&self, cx: &App) -> bool {
-        self.at_home(cx) && self.model.active_tab().panes().len() == 1
+        self.at_home(cx) && self.staying(self.model.active_tab()).panes().len() == 1
     }
 
     pub(super) fn open_home_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -131,19 +141,38 @@ impl WorkspaceView {
         self.persist_session(cx);
     }
 
-    /// A pane on the home screen, for a new tab or a split. It stands on the
-    /// active one's folder, with its view, for Enter to open.
+    /// A pane on the home screen, for a new tab or a split, opened from the
+    /// active one's folder and with its view.
     pub(super) fn insert_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> PaneId {
-        let source = self.active_pane();
-        let state = {
-            let source = &source.read(cx).state;
-            PaneState::split_at(source, source.path())
+        let (state, from) = {
+            let source = self.active_pane().read(cx);
+            let from = match &source.home {
+                Some(home) => home.from.clone(),
+                None => source.state.path().to_string(),
+            };
+            (
+                PaneState::split_at(&source.state, &AppState::get(cx).home),
+                from,
+            )
         };
         let id = self.alloc_pane();
-        let pane = self.insert_pane(id, state, false, window, cx);
-        let home = Home::new(id, window, cx);
-        pane.update(cx, |p, _| p.home = Some(home));
+        self.insert_home_pane(id, state, from, window, cx);
         id
+    }
+
+    /// Pane `id` on the home screen, its `state` one at the user's home
+    /// folder.
+    pub(super) fn insert_home_pane(
+        &mut self,
+        id: PaneId,
+        state: PaneState,
+        from: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.insert_pane(id, state, false, window, cx);
+        let home = Home::new(id, from, window, cx);
+        pane.update(cx, |p, _| p.home = Some(home));
     }
 
     fn highlight(&mut self, pane: PaneId, index: usize, cx: &mut Context<Self>) {
@@ -159,24 +188,22 @@ impl WorkspaceView {
 
     /// Enter in the search: its highlighted folder, or with nothing typed the
     /// folder it came from.
-    fn enter_from_home(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter_from_home(&mut self, id: PaneId, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.get(&id).cloned() else {
             return;
         };
-        let Some((query, at)) = (pane.read(cx).home.as_ref()).map(|h| (h.query(cx), h.highlighted))
-        else {
+        let Some(home) = &pane.read(cx).home else {
             return;
         };
+        let (query, at, from) = (home.query(cx), home.highlighted, home.from.clone());
         if query.is_empty() {
-            pane.update(cx, |p, cx| p.ensure_loaded(cx));
+            pane.update(cx, |p, cx| p.navigate_exact(&from, cx));
         } else {
             let Some(hit) = found(&query, cx).into_iter().nth(at) else {
                 return;
             };
             pane.update(cx, |p, cx| p.navigate(&hit.path, cx));
         }
-        self.focus_active(window, cx);
-        cx.notify();
     }
 
     /// The arrows move the highlight and Escape clears the query. A key in
@@ -217,9 +244,9 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_closing(window, cx);
         if !self.home_alone(cx) {
             self.navigate_active(record.tab.active_path(), cx);
-            self.focus_active(window, cx);
             return;
         }
         let Some(closed) = AppState::take_closed(cx, |stack| stack.take(record)) else {
@@ -352,10 +379,8 @@ impl WorkspaceView {
         let recent: Vec<AnyElement> = (recent.into_iter().enumerate())
             .map(|(i, path)| {
                 let to = path.clone();
-                let press = keyed::press(cx, move |ws: &mut Self, w, cx| {
-                    ws.navigate_active(&to, cx);
-                    ws.focus_active(w, cx);
-                });
+                let press =
+                    keyed::press(cx, move |ws: &mut Self, _, cx| ws.navigate_active(&to, cx));
                 let name = wire::display(&paths::tab_title(&path));
                 list.row(("home-recent", i), name, &path, press, window, cx)
             })
@@ -598,9 +623,8 @@ fn render_results(
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(within.clone().test_text(within))
                 }));
-            let press = keyed::press(cx, move |ws: &mut WorkspaceView, w, cx| {
-                ws.navigate_active(&hit.path, cx);
-                ws.focus_active(w, cx);
+            let press = keyed::press(cx, move |ws: &mut WorkspaceView, _, cx| {
+                ws.navigate_active(&hit.path, cx)
             });
             list.pressable(el, id, press, window, cx)
         })

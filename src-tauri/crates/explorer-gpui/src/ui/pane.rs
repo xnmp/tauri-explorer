@@ -273,6 +273,8 @@ pub enum PaneEvent {
     TileNamesHidden,
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
+    /// The home screen has given way to a folder.
+    LeftHome,
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
@@ -928,6 +930,7 @@ impl PaneView {
         if self.home.is_some() {
             self.begin(cx);
             self.state.start_at(path);
+            cx.emit(PaneEvent::LeftHome);
         }
     }
 
@@ -1375,7 +1378,10 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.reload_folder(cx);
+        // A home screen has no folder to read.
+        if self.home.is_none() {
+            self.reload_folder(cx);
+        }
     }
 
     /// [`Self::refresh`], with the read's ticket.
@@ -1429,7 +1435,6 @@ impl PaneView {
     /// chain of lone subfolders under it (`navigateTo`): the descent is read
     /// first, so the view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.leave_home(path, cx);
         let wanted =
             AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
         if !wanted {
@@ -3486,7 +3491,7 @@ impl PaneView {
         };
         self.pending_select = vec![path.clone()];
         self.state.revealed_path = Some(path.clone());
-        let ticket = if self.state.path() == parent {
+        let ticket = if self.home.is_none() && self.state.path() == parent {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {

@@ -43,6 +43,16 @@ const LIST_PAD_Y: f32 = 4.;
 /// `.search-status`: 12px padding around a 16px spinner, and its border.
 const STATUS_HEIGHT: f32 = 12. + 16. + 12. + 1.;
 
+/// What a closed search leaves for the next one of its window (#2498).
+pub struct Memory {
+    root: String,
+    query: String,
+    options: Options,
+    files_only: bool,
+    results: Results,
+    selected: usize,
+}
+
 pub struct ContentSearchView {
     root: String,
     pub input: Entity<InputState>,
@@ -80,8 +90,14 @@ impl ContentSearchView {
         &self.filter
     }
 
-    /// A dialog searching under `root` (the active pane's folder).
-    pub fn new(root: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A dialog searching under `root` (the active pane's folder), with the
+    /// `last` search in it: its results too, if they are of that folder.
+    pub fn new(
+        root: String,
+        last: Option<Memory>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in files..."));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter results..."));
         input.update(cx, |st, cx| st.focus(window, cx));
@@ -107,7 +123,7 @@ impl ContentSearchView {
                 },
             ),
         ];
-        Self {
+        let mut this = Self {
             root,
             input,
             filter,
@@ -123,7 +139,41 @@ impl ContentSearchView {
             search: None,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             _subs: subs,
+        };
+        if let Some(last) = last {
+            this.restore(last, window, cx);
         }
+        this
+    }
+
+    /// Shows the last search again and runs it anew.
+    fn restore(&mut self, last: Memory, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |st, cx| {
+            st.set_value(last.query, window, cx);
+            st.select_all(window, cx);
+        });
+        self.options = last.options;
+        self.files_only = last.files_only;
+        if last.root == self.root {
+            self.results = last.results;
+            self.rebuild(cx);
+            self.selected = last.selected;
+            self.list.scroll_to_reveal_item(self.selected());
+        }
+        self.search(!self.rows.is_empty(), cx);
+    }
+
+    /// What to restore, once the dialog is gone.
+    pub fn memory(&mut self, cx: &App) -> Option<Memory> {
+        let query = self.query(cx);
+        (!query.trim().is_empty()).then(|| Memory {
+            root: self.root.clone(),
+            query,
+            options: self.options,
+            files_only: self.files_only,
+            selected: self.selected(),
+            results: std::mem::take(&mut self.results),
+        })
     }
 
     fn query(&self, cx: &App) -> String {
@@ -150,13 +200,19 @@ impl ContentSearchView {
     /// rows stay until the new search delivers, so a re-search never
     /// flashes an empty list.
     pub fn start_search(&mut self, cx: &mut Context<Self>) {
+        self.selected = 0;
+        self.search(false, cx);
+    }
+
+    /// Runs the search. To `refresh` what is listed, the new results replace
+    /// it all at once, and the highlight stays on its line.
+    fn search(&mut self, refresh: bool, cx: &mut Context<Self>) {
         self.debounce = None;
         let query = self.query(cx);
         if query.trim().is_empty() {
             return;
         }
         self.query_dirty = false;
-        self.selected = 0;
         self.loading = true;
         self.error = None;
         let started = stream::start(query, self.root.clone(), self.options);
@@ -180,16 +236,21 @@ impl ContentSearchView {
                 let done = batch.done;
                 let alive = this
                     .update(cx, |this, cx| {
-                        if let Some(fresh) = fresh.take() {
-                            this.results = fresh;
+                        if !refresh {
+                            if let Some(fresh) = fresh.take() {
+                                this.results = fresh;
+                            }
                         }
-                        this.results
-                            .ingest(batch.files, batch.files_searched, batch.total_matches);
+                        let results = fresh.as_mut().unwrap_or(&mut this.results);
+                        results.ingest(batch.files, batch.files_searched, batch.total_matches);
                         if let Some(error) = batch.error {
                             this.error = Some(error);
                         }
                         if done {
                             this.loading = false;
+                            if let Some(fresh) = fresh.take() {
+                                return this.replace(fresh, cx);
+                            }
                         }
                         this.rebuild(cx);
                     })
@@ -205,6 +266,18 @@ impl ContentSearchView {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Lists `newer` results of the same search, the highlight on its line, or
+    /// where that was if it has gone.
+    fn replace(&mut self, newer: Results, cx: &mut Context<Self>) {
+        let old = std::mem::take(&mut self.results);
+        let at = (self.rows.get(self.selected())).and_then(|row| old.place(*row));
+        self.results = old.refreshed(newer);
+        self.rebuild(cx);
+        let found = (self.rows.iter()).position(|row| self.results.place(*row) == at);
+        self.selected = found.unwrap_or(self.selected());
+        self.list.scroll_to_reveal_item(self.selected);
     }
 
     /// Recomputes the rows (filter, expansion, mode or new results).

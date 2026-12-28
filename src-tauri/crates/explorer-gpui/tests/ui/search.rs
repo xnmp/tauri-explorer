@@ -577,3 +577,110 @@ fn the_footer_follows_the_cards_rounded_corners(cx: &mut TestAppContext) {
         assert!(!footer_at(x, y), "the corner at {x},{y} is rounded off");
     }
 }
+
+fn highlighted(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    let at = read(cx, fx, |v| v.selected());
+    rows(cx, fx)[at].clone()
+}
+
+fn finished(cx: &mut TestAppContext, fx: &Fixture) {
+    wait_for(cx, fx, "the search", |cx, fx| !read(cx, fx, |v| v.loading));
+}
+
+fn opened(cx: &mut TestAppContext, fx: &Fixture, count: usize) {
+    wait_for(cx, fx, "the launch", |_, fx| {
+        fx.launched.lock().unwrap().len() == count
+    });
+}
+
+/// #2498: the next result is Down and Enter away, and typing starts anew.
+#[gpui_kit::test]
+fn reopening_brings_back_the_last_search(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    press(cx, &fx, "alt-c");
+    finished(cx, &fx);
+    press(cx, &fx, "alt-f");
+    let listed = rows(cx, &fx);
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    press(cx, &fx, "down");
+    press(cx, &fx, "enter");
+    opened(cx, &fx, 1);
+    keys(cx, &fx, "ctrl-shift-f");
+    // At once, while the search runs again.
+    assert_eq!(rows(cx, &fx), listed);
+    assert_eq!(highlighted(cx, &fx), listed[1]);
+    finished(cx, &fx);
+    assert_eq!(rows(cx, &fx), listed, "in the same order");
+    press(cx, &fx, "down");
+    press(cx, &fx, "enter");
+    opened(cx, &fx, 2);
+    let names: Vec<String> = (fx.launched.lock().unwrap().iter())
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap().to_string())
+        .collect();
+    for (row, name) in listed[1..].iter().zip(&names) {
+        assert!(row.contains(name.as_str()), "{row}: {name}");
+    }
+    // The query is selected: what is typed replaces it.
+    search(cx, &fx, "import");
+    assert_eq!(rows(cx, &fx).len(), 1);
+    assert!(rows(cx, &fx)[0].contains("main.py"));
+}
+
+/// What changed on disk since shows once the search has run again, and the
+/// highlight keeps to its line meanwhile.
+#[gpui_kit::test]
+fn a_reopened_search_catches_up_without_moving_the_highlight(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    let at = (rows(cx, &fx).iter()).position(|r| r.contains("number 3"));
+    for _ in 0..at.expect("the row") {
+        press(cx, &fx, "down");
+    }
+    let before = highlighted(cx, &fx);
+    press(cx, &fx, "escape");
+    for gone in ["index.ts", "main.py", "Upper.txt"] {
+        fs::remove_file(fx.root.join("project").join(gone)).unwrap();
+    }
+    fs::write(fx.root.join("project/a-new.txt"), "greet\n").unwrap();
+    keys(cx, &fx, "ctrl-shift-f");
+    assert_eq!(highlighted(cx, &fx), before);
+    finished(cx, &fx);
+    assert_eq!(highlighted(cx, &fx), before);
+    let now = rows(cx, &fx);
+    assert!(!now.iter().any(|r| r.contains("index.ts")), "{now:?}");
+    assert!(now.last().unwrap().contains("a-new.txt"), "{now:?}");
+}
+
+/// In another folder the query and options stay, and that folder is searched.
+#[gpui_kit::test]
+fn a_reopened_search_is_of_the_current_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join("other")).unwrap();
+    fs::write(fx.root.join("other/note.txt"), "GREET\ngreet\n").unwrap();
+    search(cx, &fx, "greet");
+    press(cx, &fx, "alt-c");
+    finished(cx, &fx);
+    press(cx, &fx, "escape");
+    let other = explorer_gpui::domain::wire::to_wire(&fx.root.join("other"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&other, cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-shift-f");
+    finished(cx, &fx);
+    assert_eq!(rows(cx, &fx), ["note.txt:2: greet"]);
+}
+
+/// A result that cannot be opened says so.
+#[gpui_kit::test]
+fn a_result_that_fails_to_open_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        let refuses = |_: &Path, _: Option<u32>| Err("gone".to_string());
+        cx.global_mut::<AppState>().launcher = Arc::new(refuses);
+    });
+    search(cx, &fx, "def greet");
+    press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the message", |cx, fx| {
+        texts(cx, fx).contains(&"Could not open main.py".to_string())
+    });
+}

@@ -701,10 +701,7 @@ impl WorkspaceView {
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
         let here = dragged.source == cx.entity().downgrade();
         let place = match dragged.carries {
-            Carried::Pane(pane) => {
-                let own = self.model.tab_of(pane).filter(|_| here);
-                x.map(|x| tab_reorder::pane_place(&slots, own, x))
-            }
+            Carried::Pane(pane) => self.pane_place(g, at, here.then_some(pane), cx),
             Carried::Tab(_) => None,
         };
         if let Some(PanePlace::In(tab)) = place {
@@ -735,7 +732,10 @@ impl WorkspaceView {
         if !dragged.floating.get() || (x.is_none() && (here || self.lights_a_pane())) {
             return rest;
         }
-        let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
+        let index = match (place, x) {
+            (Some(PanePlace::Before(index)), _) => index,
+            (_, x) => x.map_or(count, |x| tab_reorder::insertion_index(&slots, x)),
+        };
         // As wide as the others, or as the only one.
         let width = g
             .layout

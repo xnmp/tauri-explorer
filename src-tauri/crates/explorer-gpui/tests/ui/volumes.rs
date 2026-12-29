@@ -633,10 +633,8 @@ fn a_tab_on_a_drives_root_has_the_drives_name(cx: &mut TestAppContext) {
         settle(cx, &fx);
     };
     let plug = |cx: &mut TestAppContext, name: &str| {
-        cx.update(|cx| {
-            cx.global_mut::<AppState>().drives = vec![removable(name, &usb, None)];
-            cx.refresh_windows();
-        });
+        let drives = vec![removable(name, &usb, None)];
+        cx.update(|cx| explorer_gpui::ui::drives::listed_now(drives, cx));
         settle(cx, &fx);
     };
     // What the title row, 38px high, reads.
@@ -663,9 +661,17 @@ fn a_tab_on_a_drives_root_has_the_drives_name(cx: &mut TestAppContext) {
     assert_eq!(names(cx)[0], "Backup");
     go(cx, &usb);
     assert_eq!(names(cx), ["Backup", "Backup"]);
+    plug(cx, "Photos");
+    assert_eq!(names(cx), ["Photos", "Photos"]);
+    let title = gpui_kit::VisualTestContext::from_window(fx.handle, cx).window_title();
+    let title = title.unwrap();
+    assert!(
+        title.starts_with("Photos"),
+        "{title}: the window's follows too"
+    );
     let home = explorer_gpui::domain::wire::to_wire(&fx.root.join("home"));
     go(cx, &home);
-    assert_eq!(names(cx), ["Backup", "home"]);
+    assert_eq!(names(cx), ["Photos", "home"]);
 }
 
 /// #2597: in the narrow sidebar a Windows drive's icon has its letter, which

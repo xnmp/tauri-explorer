@@ -12,16 +12,38 @@ impl WorkspaceView {
         own: Option<PaneId>,
         cx: &App,
     ) -> Option<Arrival> {
-        let scale = Tokens::get(cx).scale;
-        let x = (self.content_x(at, scale)).filter(|_| self.shows_tab_strip(cx))?;
-        let g = self.strip_geometry(scale);
-        let tabs = self.model.tabs();
-        let slots = tab_reorder::slots(&g.layout, tabs.len(), self.model.active_index(), g.lead);
-        let own = own.and_then(|pane| self.model.tab_of(pane));
-        Some(match tab_reorder::pane_place(&slots, own, x) {
-            PanePlace::In(tab) => Arrival::Into(tabs[tab].id),
+        if !self.shows_tab_strip(cx) {
+            return None;
+        }
+        let g = self.strip_geometry(Tokens::get(cx).scale);
+        Some(match self.pane_place(&g, at, own, cx)? {
+            PanePlace::In(tab) => Arrival::Into(self.model.tabs()[tab].id),
             PanePlace::Before(at) => Arrival::Tab(Some(at)),
         })
+    }
+
+    /// Where on the strip `at` is for a pane; `None` off it. Beside the tabs
+    /// that show is past all of them: one scrolled out of sight is not under
+    /// the pointer.
+    pub(super) fn pane_place(
+        &self,
+        g: &Geometry,
+        at: Point<Pixels>,
+        own: Option<PaneId>,
+        cx: &App,
+    ) -> Option<PanePlace> {
+        let x = self.content_x(at, Tokens::get(cx).scale)?;
+        let tabs = self.model.tabs().len();
+        let shown = self.tabs.scroll.bounds();
+        if at.x >= shown.right() {
+            return Some(PanePlace::Before(tabs));
+        }
+        if at.x < shown.left() {
+            return Some(PanePlace::Before(0));
+        }
+        let slots = tab_reorder::slots(&g.layout, tabs, self.model.active_index(), g.lead);
+        let own = own.and_then(|pane| self.model.tab_of(pane));
+        Some(tab_reorder::pane_place(&slots, own, x))
     }
 
     /// Whether `at` is on the strip.

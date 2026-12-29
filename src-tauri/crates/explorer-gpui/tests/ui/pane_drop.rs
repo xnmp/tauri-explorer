@@ -2202,7 +2202,7 @@ fn a_pane_dropped_on_another_tab_joins_it(cx: &mut TestAppContext) {
         let grip = grip_at(cx, &fx, right, Grip::Title);
         let tab = find(cx, &fx, ("tab", 1usize)).unwrap();
         let x = match off {
-            o if o == 0.5 => tab.center().x,
+            0.5 => tab.center().x,
             o if o < 0. => tab.right() + px(o),
             o => tab.left() + px(o),
         };
@@ -2305,6 +2305,33 @@ fn a_tabs_last_pane_moves_its_tab_between_others(cx: &mut TestAppContext) {
             release(cx, &fx, begin.center() + front);
         }
     }
+}
+
+/// #2594: with more tabs than fit, the strip beside them makes a tab after the
+/// last; one scrolled out of sight there does not take the pane.
+#[gpui_kit::test]
+fn a_pane_beside_an_overflowing_strip_joins_no_hidden_tab(cx: &mut TestAppContext) {
+    let (fx, _, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let shown = |cx: &mut TestAppContext| find(cx, &fx, "new-tab").expect("New Tab").center();
+    let hidden = |cx: &mut TestAppContext| {
+        let at = shown(cx);
+        (0..60usize)
+            .filter_map(|i| find(cx, &fx, ("tab", i)))
+            .any(|tab| tab.left() < at.x && at.x < tab.right())
+    };
+    while !hidden(cx) {
+        assert!(tab_count(cx, &fx) < 60, "never overflows");
+        run(cx, &fx, CommandId::NewTab);
+        show_tab(cx, &fx, 0);
+    }
+    let tabs = tab_count(cx, &fx);
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let at = shown(cx);
+    hold(cx, &fx, grip, at);
+    release(cx, &fx, at);
+    assert_eq!(tab_count(cx, &fx), tabs + 1);
+    assert_eq!(active_tab(cx, &fx), tabs, "after the last");
+    assert_eq!(panes(cx, &fx), [right]);
 }
 
 /// #2594: the same on another window's strip, where the pointer stays with the

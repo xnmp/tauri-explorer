@@ -101,12 +101,7 @@ where
         let _open = &open;
         let listed = list().await;
         cx.update(|cx| match listed {
-            Ok(drives) => {
-                if AppState::get(cx).drives != drives {
-                    cx.global_mut::<AppState>().drives = drives;
-                    cx.refresh_windows();
-                }
-            }
+            Ok(drives) => listed_now(drives, cx),
             Err(e) => eprintln!("explorer-gpui: drive list failed: {e}"),
         });
         let timer = cx.background_executor().timer(poll()).fuse();
@@ -118,6 +113,24 @@ where
     })
     .detach();
     changed
+}
+
+/// Shows `drives` everywhere, the titles of the windows included (#2595).
+pub fn listed_now(drives: Vec<Drive>, cx: &mut App) {
+    if AppState::get(cx).drives == drives {
+        return;
+    }
+    cx.global_mut::<AppState>().drives = drives;
+    cx.refresh_windows();
+    let windows: Vec<_> = (AppState::get(cx).windows.iter())
+        .map(|w| (w.id, w.handle))
+        .collect();
+    for (id, handle) in windows {
+        let Some(shown) = AppState::get(cx).workspace(id).and_then(|w| w.upgrade()) else {
+            continue;
+        };
+        let _ = handle.update(cx, |_, window, cx| shown.read(cx).title_window(window, cx));
+    }
 }
 
 /// Mounts a discovered volume, then opens it in the active pane. While it

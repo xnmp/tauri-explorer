@@ -1397,18 +1397,27 @@ impl WorkspaceView {
                 }
             }
         }
-        let path = pane.read(cx).state.path().to_string();
+        self.title_window(window, cx);
+    }
+
+    /// Names the window after what its active pane shows.
+    pub(super) fn title_window(&self, window: &mut Window, cx: &App) {
         if self.at_home(cx) {
             window.set_window_title(match self.home_alone(cx) {
                 true => home::TITLE,
                 false => home::PANE_TITLE,
             });
         } else if self.file_picker.is_none() {
-            window.set_window_title(&wire::display(&paths::window_title(
-                &path,
-                Some(&AppState::get(cx).home),
-                drives::name_of_root(&path, cx),
-            )));
+            let pane = self.active_pane();
+            let path = pane.read(cx).state.path();
+            window.set_window_title(&match crate::model::trash::is_location(path) {
+                true => "Recycle Bin".to_string(),
+                false => wire::display(&paths::window_title(
+                    path,
+                    Some(&AppState::get(cx).home),
+                    drives::name_of_root(path, cx),
+                )),
+            });
         }
     }
 
@@ -1450,22 +1459,10 @@ impl WorkspaceView {
             PaneEvent::BackHome => self.back_home(id, window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
-            PaneEvent::Navigated(path) => {
+            PaneEvent::Navigated(_) => {
                 self.picker_intent();
-                let in_bin = crate::model::trash::is_location(path);
                 if self.model.active_pane() == id {
-                    let title = if in_bin {
-                        "Recycle Bin".to_string()
-                    } else {
-                        wire::display(&paths::window_title(
-                            path,
-                            Some(&AppState::get(cx).home),
-                            drives::name_of_root(path, cx),
-                        ))
-                    };
-                    if self.file_picker.is_none() {
-                        window.set_window_title(&title);
-                    }
+                    self.title_window(window, cx);
                     self.close_filter(cx);
                 }
                 self.persist_session(cx);

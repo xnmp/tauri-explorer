@@ -72,6 +72,8 @@ pub mod publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub mod recovery;
 pub mod recycle_bin;
+#[cfg(any(windows, test))]
+pub mod recycle_record;
 pub mod replacement;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;
@@ -98,6 +100,8 @@ pub mod windows_copy;
 pub mod windows_io;
 #[cfg(target_os = "windows")]
 pub mod windows_paths;
+#[cfg(windows)]
+pub mod windows_recycle;
 #[cfg(windows)]
 pub mod windows_removal;
 #[cfg(target_os = "windows")]

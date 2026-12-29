@@ -23,7 +23,7 @@ mod windows;
 #[path = "native_directory/windows_security.rs"]
 mod windows_security;
 #[cfg(windows)]
-pub use windows_security::validate_private as validate_private_security;
+pub use windows_security::{user_sid, validate_private as validate_private_security};
 
 #[cfg(test)]
 #[path = "../../test_support/native_directory_contract.rs"]

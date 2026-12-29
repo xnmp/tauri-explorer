@@ -5,6 +5,10 @@
 //! `RootDirectory` contract:
 //! https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile
 
+/// Folders opened as themselves, without going through those above.
+#[path = "windows_folder.rs"]
+mod folder;
+
 use std::{
     ffi::{OsStr, OsString},
     fs::{File, Metadata, OpenOptions},
@@ -74,19 +78,7 @@ const DIRECTORY_ACCESS: FILE_ACCESS_RIGHTS = FILE_ACCESS_RIGHTS(
 const ENUMERATION_BUFFER_BYTES: usize = 128 * 1024;
 
 impl Directory {
-    /// Opens the folder `path` itself, not what a link there leads to, to empty
-    /// it with [`Self::remove`] and then [`Self::remove_self`].
-    pub fn open_to_remove(path: &Path) -> io::Result<Self> {
-        let file = OpenOptions::new()
-            .access_mode((DIRECTORY_ACCESS | DELETE).0)
-            .share_mode(SHARE_ALL.0)
-            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
-            .open(path)?;
-        ensure_kind(&file, EntryKind::Directory, true)?;
-        Ok(Self { file })
-    }
-
-    /// Opens the folder `name` in this one, for the same.
+    /// Opens the folder `name` in this one, to empty it and remove it.
     pub fn child_to_remove(&self, name: &OsStr) -> io::Result<Self> {
         let file = open_unlinked(&self.file, name, DIRECTORY_ACCESS | DELETE)?;
         ensure_kind(&file, EntryKind::Directory, true)?;

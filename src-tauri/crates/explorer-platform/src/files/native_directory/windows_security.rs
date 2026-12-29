@@ -9,13 +9,14 @@ use std::{
     ptr,
 };
 
+use windows::core::PWSTR;
 use windows::Win32::{
     Foundation::{
         CloseHandle, LocalFree, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, HLOCAL,
     },
     Security::{
         AclSizeInformation, AddAccessAllowedAceEx,
-        Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+        Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT},
         CopySid, CreateWellKnownSid, GetAce, GetAclInformation, GetLengthSid,
         GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
         GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, IsValidAcl,
@@ -332,6 +333,20 @@ fn checked_allowed_ace(raw: *mut c_void) -> io::Result<(ACCESS_ALLOWED_ACE, PSID
         ));
     }
     Ok((ace, sid))
+}
+
+/// The user's SID as text (`S-1-5-…`), which names their Recycle Bin folder.
+pub fn user_sid() -> io::Result<String> {
+    let sid = current_user_sid()?;
+    let mut text = PWSTR::null();
+    // SAFETY: the SID is valid; Windows allocates the text, which is freed once
+    // copied.
+    unsafe {
+        ConvertSidToStringSidW(sid.sid(), &mut text).map_err(io_error)?;
+        let copied = text.to_string();
+        LocalFree(Some(HLOCAL(text.as_ptr().cast())));
+        copied.map_err(io::Error::other)
+    }
 }
 
 fn current_user_sid() -> io::Result<AlignedBuffer> {

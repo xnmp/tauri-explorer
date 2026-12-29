@@ -1146,6 +1146,12 @@ impl PaneState {
             .collect()
     }
 
+    /// The photo at `pos`, as it is laid out.
+    pub fn photo(&self, pos: usize) -> Option<Photo> {
+        let folder = self.drawn_folder()?;
+        Some(self.photos.photo(self.row(pos)?, folder))
+    }
+
     /// The Images view's folders, which come before its photos.
     pub fn photo_folders(&self) -> Vec<String> {
         (0..self.len())

@@ -80,6 +80,12 @@ pub struct Home {
     _typed: Subscription,
 }
 
+/// What a tab on the folder at `path` calls it.
+fn folder_title(path: &str, cx: &App) -> String {
+    let name = crate::ui::drives::name_of_root(path, cx);
+    wire::display(&name.unwrap_or_else(|| paths::tab_title(path)))
+}
+
 impl Home {
     fn new(pane: PaneId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Go to a folder"));
@@ -441,7 +447,7 @@ impl WorkspaceView {
                 let to = path.clone();
                 let press =
                     keyed::press(cx, move |ws: &mut Self, _, cx| ws.navigate_active(&to, cx));
-                let name = wire::display(&paths::tab_title(&path));
+                let name = folder_title(&path, cx);
                 list.row(("home-recent", i), name, (&path, &home), press, window, cx)
             })
             .collect();
@@ -449,7 +455,7 @@ impl WorkspaceView {
             .map(|(i, record)| {
                 let path = record.tab.active_path().to_string();
                 let named = record.tab.name.clone();
-                let name = named.unwrap_or_else(|| wire::display(&paths::tab_title(&path)));
+                let name = named.unwrap_or_else(|| folder_title(&path, cx));
                 let press = keyed::press(cx, move |ws: &mut Self, w, cx| {
                     ws.reopen_from_home(&record, w, cx)
                 });
@@ -562,7 +568,7 @@ impl Rows<'_> {
         let id = SharedString::from(format!("{list}-{i}"));
         let within = paths::parent(path).map(|p| match p == home {
             true => "Home".to_string(),
-            false => wire::display(&paths::tab_title(&p)),
+            false => folder_title(&p, cx),
         });
         let el = self.line(id.clone(), name, path, within, cx);
         self.pressable(el, id, press, window, cx)

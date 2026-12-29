@@ -349,6 +349,20 @@ impl Workspace {
         true
     }
 
+    /// Moves `pane` out of its tab, which closes if that leaves it empty, into
+    /// the tab `id`, on `side` of its active pane. That tab becomes the active
+    /// one, `pane` its active pane. False when it is in that tab already.
+    pub fn pane_into_tab(&mut self, pane: PaneId, id: u64, side: Side) -> bool {
+        let (from, to) = (self.tab_of(pane), self.tab_by_id(id));
+        if from.is_none() || to.is_none() || from == to {
+            return false;
+        }
+        self.close_pane(pane);
+        self.active = self.tab_by_id(id).expect("only the pane's own tab closes");
+        let beside = self.active_pane();
+        self.graft(Node::Leaf(pane), pane, &[beside], side)
+    }
+
     /// Dwindle placement for "New Pane": right of a wide pane, below a tall one.
     pub fn dwindle_side(width: f32, height: f32) -> Side {
         if width >= height {

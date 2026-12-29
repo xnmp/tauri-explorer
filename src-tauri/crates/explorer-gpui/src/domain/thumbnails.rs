@@ -22,6 +22,25 @@ pub struct TileSize {
     pub quality: u8,
 }
 
+impl TileSize {
+    /// This size, made larger for a picture whose longer side is drawn
+    /// `longer_side` px, which one of this size would be blurred to (#2592).
+    /// It grows in doublings, so that few sizes are made of one picture.
+    pub fn sharp_at(mut self, longer_side: f32) -> Self {
+        while (self.generate as f32) * MOST_ENLARGED < longer_side && self.generate < MOST_GENERATED
+        {
+            self.generate *= 2;
+        }
+        self
+    }
+}
+
+/// How far a thumbnail may be enlarged before a larger one is made. The
+/// usual proportions at the usual row heights stay within it: only wide
+/// pictures take more, and those have few rows of pixels.
+const MOST_ENLARGED: f32 = 1.25;
+const MOST_GENERATED: u32 = 2048;
+
 /// The `small` tier, the WebView's default.
 pub const SMALL: TileSize = TileSize {
     display: 48,

@@ -71,6 +71,33 @@ pub fn insertion_index(slots: &[TabSlot], x: f32) -> usize {
         .unwrap_or(slots.len())
 }
 
+/// What a pane released on the strip does (#2594).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanePlace {
+    /// Joins the tab at this index.
+    In(usize),
+    /// Is a tab of its own, before the one at this index.
+    Before(usize),
+}
+
+/// How much of a tab at each side of it, and at most how many px, is between
+/// it and the next one rather than on it.
+const EDGE_SHARE: f32 = 0.2;
+const EDGE_MOST: f32 = 24.0;
+
+/// Where a pane released at `x` goes: into the tab whose title it is on, but
+/// for `own`, the tab it comes from; else between tabs.
+pub fn pane_place(slots: &[TabSlot], own: Option<usize>, x: f32) -> PanePlace {
+    let on = slots.iter().position(|slot| {
+        let edge = (slot.width * EDGE_SHARE).min(EDGE_MOST);
+        x >= slot.left + edge && x < slot.left + slot.width - edge
+    });
+    match on.filter(|&tab| Some(tab) != own) {
+        Some(tab) => PanePlace::In(tab),
+        None => PanePlace::Before(insertion_index(slots, x)),
+    }
+}
+
 /// `reorderShifts`: each tab's horizontal displacement while the tab at
 /// `from` is shown at `to`. The tabs it passed close up by its width plus
 /// `gap`; it moves into the room they leave.
@@ -120,6 +147,26 @@ mod tests {
 
     use super::*;
     use crate::domain::tab_strip::{layout, TAB_GAP};
+
+    /// #2594: a tab's title takes the pane, its edges leave it a tab of its
+    /// own on that side, and so does all of the tab it comes from.
+    #[test]
+    fn a_pane_joins_the_tab_it_is_on_or_goes_between() {
+        use PanePlace::{Before, In};
+        let tab = |left, width| TabSlot { left, width };
+        let slots = [tab(0.0, 200.0), tab(204.0, 200.0), tab(408.0, 36.0)];
+        let at = |x| pane_place(&slots, Some(0), x);
+        assert_eq!(at(50.0), Before(0), "its own tab");
+        assert_eq!(at(150.0), Before(1), "its own tab's other half");
+        assert_eq!(at(202.0), Before(1), "the gap");
+        assert_eq!((at(227.0), at(229.0)), (Before(1), In(1)), "left edge");
+        assert_eq!((at(379.0), at(381.0)), (In(1), Before(2)), "right edge");
+        assert_eq!((at(410.0), at(426.0)), (Before(2), In(2)), "a narrow tab");
+        assert_eq!((at(442.0), at(900.0)), (Before(3), Before(3)));
+        assert_eq!(pane_place(&slots, None, 100.0), In(0), "from elsewhere");
+        assert_eq!(pane_place(&slots, None, f32::NAN), Before(3));
+        assert_eq!(pane_place(&[], None, 5.0), Before(0));
+    }
 
     #[test]
     fn an_arriving_tab_lands_by_the_middles_it_passed() {

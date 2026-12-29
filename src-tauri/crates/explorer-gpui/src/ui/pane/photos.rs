@@ -442,8 +442,9 @@ impl PaneView {
         )
     }
 
-    /// The photo's thumbnail over a `width` by `height` box: a plain ground
-    /// while it loads, and a glyph where there is no picture to make.
+    /// The photo's thumbnail over a `width` by `height` box, or in its middle
+    /// where the picture is smaller than that: a plain ground while it loads,
+    /// and a glyph where there is no picture to make.
     fn photo_picture(
         &self,
         pos: usize,
@@ -452,14 +453,17 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let photo = self.state.photo(pos);
+        let drawn = (photo.as_ref()).map_or((width, height), |p| p.picture((width, height)));
+        let longer = photo.map_or(0.0, |p| p.longer_side(drawn));
+        let tile = self.state.tile_layout.tile.sharp_at(longer);
         let key = (thumbnails::wants_thumbnail(&texts.name, texts.is_dir))
-            .then(|| self.thumb_key(pos, texts, self.state.tile_layout.tile))
+            .then(|| self.thumb_key(pos, texts, tile))
             .flatten();
         let none = (key.as_ref())
             .is_none_or(|key| matches!(crate::ui::thumbnails::settled(key, cx), Some(None)));
-        let picture = key.and_then(|key| {
-            self.covering_thumbnail(key, &texts.name, (width, height), px(0.), tk, cx)
-        });
+        let picture =
+            key.and_then(|key| self.covering_thumbnail(key, &texts.name, drawn, px(0.), tk, cx));
         div()
             .w(tk.px(width))
             .h(tk.px(height))

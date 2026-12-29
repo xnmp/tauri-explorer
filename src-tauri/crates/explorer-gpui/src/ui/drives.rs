@@ -12,6 +12,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Window};
 
 use crate::domain::address_anchor::Mount;
+use crate::domain::paths::directory_key;
 use crate::model::platform;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::NavigateTo;
@@ -22,18 +23,33 @@ const UNPUSHED_POLL: Duration = Duration::from_millis(1500);
 /// The mounted volumes the address bar marks: Google Drive, and what the
 /// sidebar lists under Removable Drives.
 pub fn address_mounts(cx: &App) -> Vec<Mount> {
-    let marked = |d: &Drive| {
-        let google_drive = d.provider == Some(CloudProvider::GoogleDrive);
-        let removable = matches!(d.kind, DriveKind::Removable | DriveKind::Unknown);
-        (google_drive || removable).then(|| {
-            Some(Mount {
-                path: d.path.clone()?,
-                google_drive,
-                detail: d.detail.clone(),
-            })
-        })?
+    let mount = |d: &Drive| {
+        Some(Mount {
+            path: d.path.clone()?,
+            google_drive: is_google_drive(d),
+            detail: d.detail.clone(),
+        })
     };
-    AppState::get(cx).drives.iter().filter_map(marked).collect()
+    let drives = AppState::get(cx).drives.iter();
+    drives.filter(|d| marked(d)).filter_map(mount).collect()
+}
+
+fn is_google_drive(drive: &Drive) -> bool {
+    drive.provider == Some(CloudProvider::GoogleDrive)
+}
+
+fn marked(drive: &Drive) -> bool {
+    is_google_drive(drive) || matches!(drive.kind, DriveKind::Removable | DriveKind::Unknown)
+}
+
+/// The name of the drive whose root `path` is, for the drives the address
+/// bar marks: what the sidebar calls it (#2595).
+pub fn name_of_root(path: &str, cx: &App) -> Option<String> {
+    let key = directory_key(path);
+    let drives = AppState::get(cx).drives.iter();
+    (drives.filter(|d| marked(d)))
+        .find(|d| d.path.as_deref().is_some_and(|p| directory_key(p) == key))
+        .map(|d| d.name.clone())
 }
 
 /// Starts the drive monitor for this process (the app calls it once).

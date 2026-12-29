@@ -205,6 +205,11 @@ impl WorkspaceView {
             }
         }
         let (dragged, middle) = self.opens_in_pane(cx)?;
+        // On the strip it is the strip that shows where a pane goes.
+        let pane = matches!(dragged, Dragged::Pane(_) | Dragged::Arriving(_));
+        if pane && self.on_strip(at, cx) {
+            return None;
+        }
         let reach = match dragged {
             Dragged::Pane(_) | Dragged::Arriving(_) => REACH * tk.scale,
             Dragged::Folder(_) | Dragged::Tab(_) => 0.,
@@ -282,7 +287,7 @@ impl WorkspaceView {
     }
 
     /// Where the drag in flight is in this window, if it is.
-    fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Option<Point<Pixels>> {
+    pub(super) fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Option<Point<Pixels>> {
         let foreign = (cx.active_drag_value::<PaneGrip>())
             .is_some_and(|grip| grip.source != cx.weak_entity());
         // Where its own pointer was last says nothing of that drag.
@@ -346,14 +351,16 @@ impl WorkspaceView {
         windows.into_iter().find_map(|(client, handle)| {
             let ws = crate::ui::workspace_of(handle, cx)?;
             ws.update(cx, |ws, cx| {
-                ws.pane_drop.arriving.take()?;
+                let at = ws.pane_drop.arriving.take()?;
                 cx.notify();
-                match ws.pane_drop.lit.take()?.lands {
-                    Lands::Beside(side, beside) => {
-                        Some((client, Arrival::Beside(beside.panes, side)))
-                    }
-                    Lands::Dock(_) | Lands::Link { .. } => None,
-                }
+                let to = match ws.pane_drop.lit.take() {
+                    Some(lit) => match lit.lands {
+                        Lands::Beside(side, beside) => Arrival::Beside(beside.panes, side),
+                        Lands::Dock(_) | Lands::Link { .. } => return None,
+                    },
+                    None => ws.strip_takes(at, None, cx)?,
+                };
+                Some((client, to))
             })
         })
     }
@@ -582,11 +589,7 @@ impl WorkspaceView {
         if !self.model.merge_tab(id, beside, side) {
             return;
         }
-        // What closed in the moved tab reopens beside its old neighbours.
-        let into = self.model.active_tab().id;
-        for closed in self.closed_panes.iter_mut().filter(|c| c.tab_id == id) {
-            closed.tab_id = into;
-        }
+        self.closed_panes_follow(id, self.model.active_tab().id);
         self.tabs.clear_reveal();
         self.show_split(beside, was_active, window, cx);
     }

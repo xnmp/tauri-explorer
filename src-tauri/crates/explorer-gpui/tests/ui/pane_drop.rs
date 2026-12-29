@@ -2074,6 +2074,9 @@ fn a_pane_a_window_refuses_stays_in_its_split(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_pane_dropped_on_the_tab_strip_becomes_a_tab_there(cx: &mut TestAppContext) {
     let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    // A second tab keeps the strip, which macOS hides for one alone.
+    open_tab(cx, &fx, "work/other");
+    show_tab(cx, &fx, 0);
     let grip = grip_at(cx, &fx, right, Grip::Title);
     let sidebar = bookmark(cx, &fx);
     hold(cx, &fx, grip, sidebar);
@@ -2087,7 +2090,7 @@ fn a_pane_dropped_on_the_tab_strip_becomes_a_tab_there(cx: &mut TestAppContext) 
     let shown = find(cx, &fx, "tab-landing").expect("the strip shows it");
     assert_eq!(shown.size.width, first.size.width, "a whole tab");
     release(cx, &fx, before);
-    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!(tab_count(cx, &fx), 3);
     assert_eq!(
         active_tab(cx, &fx),
         0,
@@ -2645,6 +2648,8 @@ fn alt_links_a_place_a_tab_or_a_pane_into_the_pane_under_it(cx: &mut TestAppCont
 
     open_tab(cx, &fx, "work/other");
     show_tab(cx, &fx, 0);
+    // With a second tab the strip takes its row from the panes on macOS.
+    let onto = whole_box(cx, &fx, left);
     let from = find(cx, &fx, ("tab", 1usize)).unwrap().center();
     let [_, linked] = drop_a_link(cx, &fx, from, near_edge);
     assert_eq!(linked, Some(onto));

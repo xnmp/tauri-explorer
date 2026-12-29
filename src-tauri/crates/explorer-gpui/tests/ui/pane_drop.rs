@@ -2312,9 +2312,12 @@ fn a_tabs_last_pane_moves_its_tab_between_others(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_pane_beside_an_overflowing_strip_joins_no_hidden_tab(cx: &mut TestAppContext) {
     let (fx, _, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
-    let shown = |cx: &mut TestAppContext| find(cx, &fx, "new-tab").expect("New Tab").center();
+    // macOS shows no strip for a single tab.
+    let shown = |cx: &mut TestAppContext| find(cx, &fx, "new-tab").map(|b| b.center());
     let hidden = |cx: &mut TestAppContext| {
-        let at = shown(cx);
+        let Some(at) = shown(cx) else {
+            return false;
+        };
         (0..60usize)
             .filter_map(|i| find(cx, &fx, ("tab", i)))
             .any(|tab| tab.left() < at.x && at.x < tab.right())
@@ -2326,7 +2329,7 @@ fn a_pane_beside_an_overflowing_strip_joins_no_hidden_tab(cx: &mut TestAppContex
     }
     let tabs = tab_count(cx, &fx);
     let grip = grip_at(cx, &fx, right, Grip::Title);
-    let at = shown(cx);
+    let at = shown(cx).expect("New Tab");
     hold(cx, &fx, grip, at);
     release(cx, &fx, at);
     assert_eq!(tab_count(cx, &fx), tabs + 1);

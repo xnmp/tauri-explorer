@@ -103,15 +103,6 @@ impl NetworkOperation {
     }
 }
 
-/// Whether an operation's error is its cancellation (the platform's
-/// `NETWORK_CANCELLED` and `REMOTE_DELETE_CANCELLED`): shown as information,
-/// not as a failure.
-pub fn is_cancellation(message: &str) -> bool {
-    message
-        .to_ascii_lowercase()
-        .contains("git network operation cancelled")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,25 +162,5 @@ mod tests {
     fn a_stale_phase_event_changes_nothing() {
         let pull = running("pull");
         assert_eq!(pull.with_phase(8, false), pull);
-    }
-
-    #[test]
-    fn cancellation_errors_are_recognised_case_insensitively() {
-        assert!(is_cancellation("git network operation cancelled"));
-        assert!(is_cancellation(
-            "Git network operation cancelled; remote branch may already have been deleted"
-        ));
-        assert!(!is_cancellation("fatal: could not read from remote"));
-        assert!(!is_cancellation(""));
-    }
-
-    #[test]
-    fn the_platform_cancellation_messages_are_recognised() {
-        assert!(is_cancellation(
-            explorer_platform::git_graph_ops::NETWORK_CANCELLED
-        ));
-        assert!(is_cancellation(
-            explorer_platform::git_graph_ops::REMOTE_DELETE_CANCELLED
-        ));
     }
 }

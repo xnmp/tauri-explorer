@@ -28,7 +28,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
-use crate::domain::meta_sort::MetaField;
+use crate::domain::meta_sort::{MetaField, SortValue};
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
@@ -72,6 +72,7 @@ mod marquee;
 mod miller;
 mod peek;
 mod photos;
+mod plugin_sort;
 mod spring;
 mod thumbnail;
 mod tile_anchor;
@@ -466,6 +467,8 @@ pub struct PaneView {
     /// The plugin columns offered this frame, after the built-ins in
     /// slot order, and the widths the user gave them, by key.
     plugin_columns: Vec<PluginColumn>,
+    /// How long the drawn files play that only packages know of, by path.
+    plugin_lengths: std::collections::HashMap<String, f64>,
     /// [`Self::listed_extensions`] of the listing it was read from.
     extensions: RefCell<Option<ListedExtensions>>,
     plugin_widths: std::collections::HashMap<String, f32>,
@@ -824,6 +827,7 @@ impl PaneView {
             miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
             plugin_columns: Vec::new(),
+            plugin_lengths: Default::default(),
             extensions: RefCell::default(),
             plugin_widths: Default::default(),
             column_focus: (0..COLUMN_COUNT)
@@ -4323,7 +4327,7 @@ impl PaneView {
             })
             .collect();
         let viewer = cx.entity_id();
-        let mut values = std::collections::HashMap::new();
+        let mut values = self.plugin_sort_values(field, cx);
         for (name, key) in rows {
             let value = match field {
                 MetaField::Length if crate::domain::media_length::eligible(&name) => {
@@ -4332,7 +4336,7 @@ impl PaneView {
                         image_resolution::Lookup::Pending => None,
                     }
                 }
-                MetaField::Length => AppState::get(cx).plugins.registry.plugin_length(&name),
+                MetaField::Length | MetaField::Plugin(_) => None,
                 MetaField::Resolution if image_resolution::supported(&name) => {
                     match crate::ui::resolutions::resolution(&key, viewer, cx) {
                         image_resolution::Lookup::Ready(size) => image_resolution::pixels(size),
@@ -4345,11 +4349,11 @@ impl PaneView {
                 }
             };
             if let Some(value) = value {
-                values.insert(key.path, value);
+                values.insert(key.path, SortValue::Number(value));
             }
         }
         self.state
-            .set_meta_values(|row| values.get(&row.path_wire()).copied());
+            .set_meta_values(|row| values.get(&row.path_wire()).cloned());
     }
 
     /// The Length cell's text: a video's playback length once probed
@@ -4359,10 +4363,7 @@ impl PaneView {
             return String::new();
         }
         if !crate::domain::media_length::eligible(&texts.name) {
-            let own = AppState::get(cx)
-                .plugins
-                .registry
-                .plugin_length(&texts.name);
+            let own = self.plugin_lengths.get(&texts.path).copied();
             return crate::domain::media_length::format(own);
         }
         let Some(row) = self.state.row(pos) else {
@@ -5027,6 +5028,7 @@ impl PaneView {
             shows(Column::Length),
             shows(Column::Opened),
         );
+        self.ask_lengths(&range, shows_length, cx);
         range
             .map(|ix| {
                 if creating && ix == 0 {
@@ -5459,7 +5461,7 @@ impl PaneView {
             )
             .children(self.shown_columns(cx).into_iter().map(|(i, col)| {
                 let (active, direction) = match meta {
-                    Some((field, direction)) => (col.meta_sort() == Some(field), direction),
+                    Some((field, direction)) => (self.meta_sort_of(col) == Some(field), direction),
                     None => (col.sort_field() == Some(sort.field), sort.direction),
                 };
                 let primary = tk.c(|t| t.text_primary);
@@ -5470,7 +5472,7 @@ impl PaneView {
                 } else {
                     label.to_string()
                 };
-                let sorts = col.sort_field().is_some() || col.meta_sort().is_some();
+                let sorts = col.sort_field().is_some() || self.meta_sort_of(col).is_some();
                 let button = div()
                     .id(SharedString::from(format!(
                         "col-{}",
@@ -5540,7 +5542,7 @@ impl PaneView {
                 // separator, pressed by Enter and Space.
                 let button: AnyElement = if sorts {
                     let pane = cx.weak_entity();
-                    let (field, meta) = (col.sort_field(), col.meta_sort());
+                    let (field, meta) = (col.sort_field(), self.meta_sort_of(col));
                     let press: crate::ui::keyed::Press = std::rc::Rc::new(move |_, cx| {
                         pane.update(cx, |this, cx| {
                             match (field, meta) {
@@ -5769,14 +5771,7 @@ impl PaneView {
         if ks.is_empty() {
             return Default::default();
         }
-        let creating = usize::from(self.is_creating());
-        let rows: Vec<crate::domain::ai_column::Entry> = range
-            .clone()
-            .filter_map(|ix| match self.view_row(ix.checked_sub(creating)?)? {
-                ViewRow::Entry { pos, .. } => self.state.row(pos).map(|r| column_entry(&r)),
-                ViewRow::Note(_) => None,
-            })
-            .collect();
+        let rows = self.entries_in(range);
         let (own, ai): (Vec<usize>, Vec<usize>) = ks
             .iter()
             .copied()
@@ -5816,7 +5811,10 @@ impl PaneView {
                         .map(|row| f.cell(&row.name).map(str::to_string))
                         .collect(),
                     Cells::Backend(b) => {
-                        crate::ui::plugin_columns::cells(b, &rows, self.state.path(), cx)
+                        let folder = self.state.path();
+                        (crate::ui::plugin_columns::answers(b, &rows, folder, cx).into_iter())
+                            .map(|a| Some(a?.text.clone()).filter(|t| !t.is_empty()))
+                            .collect()
                     }
                 };
                 (k, texts)
@@ -6802,6 +6800,7 @@ fn git_chip(
 
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.plugin_columns = self.offered_plugin_columns(cx);
         self.refresh_meta_order(cx);
         self.sync_edit_field(window, cx);
         {
@@ -6842,7 +6841,6 @@ impl Render for PaneView {
         // Details header, for the marquee.
         self.cursor_row.set(None);
         self.listen_for_focus(window, cx);
-        self.plugin_columns = self.offered_plugin_columns(cx);
         while self.column_focus.len() < COLUMN_COUNT + self.plugin_columns.len() {
             self.column_focus.push(cx.focus_handle().tab_stop(true));
         }

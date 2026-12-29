@@ -7,6 +7,11 @@
 //!
 //! Pure data and validation only — no UI toolkit types live here.
 
+mod detail_columns;
+pub use detail_columns::{
+    DetailCell, DetailCellsParams, DetailCellsReply, DetailColumnDecl, SortValue,
+};
+
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,8 +22,10 @@ use serde_json::Value;
 /// added file views (`file_view`), choosing where to save a file, reorderable
 /// drop zones, an image editor tool's own form and right-click menus on
 /// compact selects. Version 4 added opening a folder and a method run once at
-/// startup. Version 5 added Details columns and file icons. Every addition is optional, so older packages still run.
-pub const UI_PROTOCOL_VERSION: u32 = 5;
+/// startup. Version 5 added Details columns and file icons. Version 6 let those
+/// columns be sorted by and fill in Length. Every addition is optional, so
+/// older packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 6;
 
 /// Whether this host renders a package written for UI protocol `version`.
 pub fn supports_ui_protocol(version: u32) -> bool {
@@ -76,44 +83,6 @@ pub struct Contributes {
     /// window asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_method: Option<String>,
-}
-
-/// A Details column for files with some extensions, offered while the folder
-/// lists one. Its cells come from `method`, which is called with
-/// [`DetailCellsParams`] for the rows on screen and answers
-/// [`DetailCellsReply`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DetailColumnDecl {
-    pub id: String,
-    pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<f32>,
-    /// Lower case, without the dot.
-    pub extensions: Vec<String>,
-    pub method: String,
-}
-
-/// What a column's method is asked. `column` lets one method serve several.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DetailCellsParams {
-    pub column: String,
-    pub directory: String,
-    pub paths: Vec<String>,
-}
-
-/// Its answer, by path; a path left out has an empty cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DetailCellsReply {
-    pub cells: std::collections::HashMap<String, DetailCell>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DetailCell {
-    pub text: String,
 }
 
 /// Artwork for files with some extensions, over any icon pack's, and the

@@ -477,7 +477,7 @@ fn custom_theme_controls_stay_keyboard_operable_in_a_narrow_window(cx: &mut Test
     assert_eq!(tk.accent, Rgba(0xe4, 0xa8, 0xff, 255));
     assert_eq!(tk.text_on_accent, Rgba(0x16, 0x0f, 0x1d, 255));
 
-    // The selected option row paints in --accent (not the 8% selection wash).
+    // The selected option row is tinted with 16% of --accent (#2567).
     let row_bounds = cx
         .update_window(fx.handle, |_, w, _| {
             w.find("theme-option-selected").bounds()
@@ -507,8 +507,8 @@ fn custom_theme_controls_stay_keyboard_operable_in_a_narrow_window(cx: &mut Test
     assert!(f32::from(row_bounds.right()) <= 480.0);
     assert_eq!(
         painted_bg,
-        Some(Rgba(0xe4, 0xa8, 0xff, 255)),
-        "selected row paints --accent"
+        Some(tk.accent.mix_transparent(16.).over(tk.background)),
+        "selected row is tinted with --accent"
     );
 
     keys(cx, &fx, "enter");
@@ -638,11 +638,10 @@ fn the_theme_picker_opens_fifteen_zoomed_vh_down_with_its_emoji(cx: &mut TestApp
 /// padding round the emoji's 27px line (`.search-prefix`, 18px on the
 /// page's 1.5) and its divider: 60px, the divider 82.6px under the card's
 /// edge at 140%, where GPUI's rounded padding and line came out 2px
-/// short. `.current-tag` (`:332-341`) is an inline span: its fill is the
-/// 10px face's `normal` line and 2px padding, 16.1px, not the name's
-/// 21px line. Rows, swatches and the pill keep the layout invariants.
+/// short. The theme in use carries a 16px check mark (#2567). Rows, previews
+/// and the mark keep the layout invariants.
 #[gpui_kit::test]
-fn the_theme_picker_header_and_current_pill_have_the_css_heights(cx: &mut TestAppContext) {
+fn the_theme_picker_header_and_check_mark_have_their_heights(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
     for zoom in [100f32, 140., 175.] {
@@ -667,16 +666,16 @@ fn the_theme_picker_header_and_current_pill_have_the_css_heights(cx: &mut TestAp
                     )
                 })
                 .unwrap();
-            let pill = pill.unwrap_or_else(|| panic!("{ctx}: the CURRENT pill"));
+            let pill = pill.unwrap_or_else(|| panic!("{ctx}: the check mark"));
             assert!(
                 (header.y1 - (card.y0 + 1.) - (59. * z + 1.)).abs() <= 0.75,
                 "{ctx}: header {header:?} in card {card:?}, want {}",
                 59. * z + 1.
             );
-            let want = (10. * 1.2109375 + 4.) * z;
+            let want = 16. * z;
             assert!(
                 (pill.height() - want).abs() <= 1.0,
-                "{ctx}: pill {pill:?}, want {want} tall"
+                "{ctx}: mark {pill:?}, want {want} tall"
             );
             assert!(
                 pill.y0 >= row.y0 && pill.y1 <= row.y1,
@@ -803,14 +802,10 @@ fn theme_picker_rows_step_the_css_pitch_and_open_on_the_nearest_edge(cx: &mut Te
     }
 }
 
-/// `PX3-N3`: `.swatch { border: 1px solid }` in the theme's `--divider`
-/// over its accent background (`ThemePicker.svelte:212`, CSS
-/// `background-clip: border-box`): the ring is the divider token itself,
-/// translucent over the swatch's own fill (the WebView's Desert edge
-/// #80c3f3 on its #83c8f9 fill), not the divider flattened onto the
-/// window's background (GPUI's #404141).
+/// #2567: a theme's row shows a small preview in that theme's own colours:
+/// its side surface, background and accent, whatever theme is on.
 #[gpui_kit::test]
-fn each_swatch_ring_is_its_themes_divider_over_its_accent(cx: &mut TestAppContext) {
+fn each_preview_shows_its_themes_own_surfaces_and_accent(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_picker_on(cx, &fx, "dark", 100.);
     let ids: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
@@ -853,31 +848,22 @@ fn each_swatch_ring_is_its_themes_divider_over_its_accent(cx: &mut TestAppContex
             themes.tokens(&themes.resolve(id, false).id, false)
         });
         let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
-        let centre = f32::from(swatch.center().x);
-        let ring = common::paint::top_paint(
-            &quads,
-            scale,
-            gpui_kit::point(centre, f32::from(swatch.top()) + 0.5),
-        );
-        let fill = common::paint::top_paint(
-            &quads,
-            scale,
-            gpui_kit::point(centre, f32::from(swatch.center().y)),
-        );
-        assert_eq!(
-            ring,
+        let middle = f32::from(swatch.center().y);
+        let left = f32::from(swatch.left());
+        let paint_at =
+            |x: f32| common::paint::top_paint(&quads, scale, gpui_kit::point(left + x, middle));
+        let solid = |c: Rgba| {
             Some(common::paint::Paint::Solid(explorer_gpui::ui::theme::hsla(
-                t.divider
-            ))),
-            "{id}: the ring is the divider token"
-        );
+                c,
+            )))
+        };
         assert_eq!(
-            fill,
-            Some(common::paint::Paint::Solid(explorer_gpui::ui::theme::hsla(
-                t.accent
-            ))),
-            "{id}: the fill is the accent"
+            paint_at(7.),
+            solid(t.tab_strip_shade()),
+            "{id}: the side surface"
         );
+        assert_eq!(paint_at(24.), solid(t.accent), "{id}: the highlighted row");
+        assert_eq!(paint_at(41.), solid(t.background), "{id}: the background");
         checked += 1;
     }
     assert!(checked >= 5, "swatches checked: {checked}");
@@ -885,7 +871,7 @@ fn each_swatch_ring_is_its_themes_divider_over_its_accent(cx: &mut TestAppContex
 
 /// `PX3-N5`: the overflowing theme list draws the theme's scrollbar thumb
 /// and reserves its 8px gutter (11px at 140%, the WebView's selected row
-/// ending x1196 where GPUI's ended x1207): rows end 8px of list padding
+/// ending x1196 where GPUI's ended x1207): rows end 6px of list padding
 /// plus the gutter short of the list's right edge.
 #[gpui_kit::test]
 fn the_theme_list_reserves_the_scrollbar_gutter(cx: &mut TestAppContext) {
@@ -904,10 +890,10 @@ fn the_theme_list_reserves_the_scrollbar_gutter(cx: &mut TestAppContext) {
             })
             .unwrap();
         assert!(bar.is_some(), "{zoom}%: the list draws its scrollbar");
-        let want = (8. + 8.) * scale;
+        let want = (6. + 8.) * scale;
         assert!(
             ((list.x1 - row.x1) - want).abs() <= 1.5,
-            "{zoom}%: the row stops 8px + the 8px gutter inside: {row:?} in {list:?}"
+            "{zoom}%: the row stops 6px + the 8px gutter inside: {row:?} in {list:?}"
         );
         keys(cx, &fx, "escape");
     }

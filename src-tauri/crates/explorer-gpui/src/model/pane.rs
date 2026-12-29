@@ -19,7 +19,7 @@ use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
-use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
+use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow, SortValue};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::photo_rows::Photo;
@@ -1043,9 +1043,9 @@ impl PaneState {
         self.restore_sort(saved.unwrap_or(self.carried));
     }
 
-    /// Orders the folder by its metadata sort with `value` per row (seconds
-    /// or epoch ms; `None` while unknown). True when the order changed.
-    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<f64>) -> bool {
+    /// Orders the folder by its metadata sort with `value` per row; `None`
+    /// while unknown. True when the order changed.
+    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<SortValue>) -> bool {
         let Some((field, direction)) = self.meta_sort() else {
             return false;
         };

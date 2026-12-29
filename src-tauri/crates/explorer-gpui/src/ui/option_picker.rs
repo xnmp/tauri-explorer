@@ -1,7 +1,7 @@
 //! The secondary option picker (`OptionPicker.svelte`): "Set List View
 //! Column Count" and "Tile View: Set Size" open it from the palette. A
 //! filter field titled with the question, the options below with the
-//! current one tagged; Enter or a click chooses, Escape or a click outside
+//! current one checked; Enter or a click chooses, Escape or a click outside
 //! closes it unchanged. What a choice does is the opener's
 //! ([`OptionPickerEvent::Chosen`]).
 
@@ -10,12 +10,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::option_picker::{OptionList, PickerOption};
+use crate::domain::option_picker::{OptionGlyph, OptionList, PickerOption};
+use crate::domain::palette::matched;
+use crate::domain::thumbnails::ThumbnailSize;
 use crate::ui::field::{prompt_placeholder, Prompt};
-use crate::ui::picker::{
-    bare_input, current_badge, modal_backdrop, modal_card, reveal_scroll_item, top_offset,
-};
-use crate::ui::theme::Tokens;
+use crate::ui::picker::palette::{self, LIST_PADDING, ROW};
+use crate::ui::picker::{bare_input, modal_backdrop, modal_card, reveal_scroll_item, top_offset};
+use crate::ui::theme::{hsla, Tokens};
 
 pub enum OptionPickerEvent {
     /// The user chose the option with this id; the picker has closed.
@@ -26,10 +27,7 @@ pub enum OptionPickerEvent {
 
 impl EventEmitter<OptionPickerEvent> for OptionPicker {}
 
-/// `.option-picker-item`: 10px padding round 14px text on the page's 1.5.
-const ROW: f32 = 41.;
-/// `.options-list { padding: 8px }` in `.options-container { max-height: 300px }`.
-const LIST_PADDING: f32 = 8.;
+/// `.options-container { max-height: 300px }`.
 const LIST_MAX: f32 = 300.;
 
 pub struct OptionPicker {
@@ -135,13 +133,51 @@ impl OptionPicker {
     }
 }
 
+/// An option's picture, 16px wide: its columns side by side (as many as fit:
+/// a wide one and fainter ones after it), or its tile.
+fn option_glyph(glyph: OptionGlyph, ink: Hsla, tk: &Tokens) -> Div {
+    let whole = div()
+        .flex_none()
+        .size(tk.px(16.))
+        .flex()
+        .items_center()
+        .justify_center();
+    let bar = |opacity: f32| {
+        div()
+            .flex_1()
+            .h(tk.px(12.))
+            .rounded(tk.px(1.))
+            .bg(ink.opacity(opacity))
+    };
+    match glyph {
+        OptionGlyph::Columns(0) => whole.gap(tk.px(1.5)).children([0.85, 0.5, 0.25].map(bar)),
+        OptionGlyph::Columns(n) => whole.gap(tk.px(1.5)).children((0..n).map(|_| bar(0.85))),
+        OptionGlyph::Tile(size) => {
+            let side = match size {
+                ThumbnailSize::Small => 5.,
+                ThumbnailSize::Medium => 8.,
+                ThumbnailSize::Large => 11.,
+                ThumbnailSize::XLarge => 14.,
+            };
+            whole.child(
+                div()
+                    .size(tk.px(side))
+                    .rounded(tk.px(2.))
+                    .border_1()
+                    .border_color(ink)
+                    .bg(ink.opacity(0.2)),
+            )
+        }
+    }
+}
+
 impl Render for OptionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::OptionPicker, &tk, cx);
         let top = window.viewport_size().height * top_offset(tk.scale);
         let selected = self.list.selected_index();
-        let on_accent = tk.c(|t| t.text_on_accent);
+        let query = self.input.read(cx).value().to_string();
         let options = self.list.visible();
         let empty = options.is_empty();
         let rows: Vec<AnyElement> = options
@@ -150,21 +186,16 @@ impl Render for OptionPicker {
             .map(|(i, option)| {
                 let is_selected = Some(i) == selected;
                 let label = option.label.clone();
-                div()
-                    .id(("option-picker-item", i))
-                    .test_support()
+                let marked = matched(&label, &query, |_| true);
+                let row = div().id(("option-picker-item", i)).test_support();
+                palette::row_box(row, is_selected, &tk)
                     .flex_none()
                     .h(tk.px(ROW))
                     .flex()
                     .items_center()
-                    .gap(tk.px(12.))
-                    .px(tk.px(12.))
-                    .rounded(tk.radius(8.))
+                    .gap(tk.px(10.))
+                    .px(tk.px(10.))
                     .cursor_pointer()
-                    .when(is_selected, |d| {
-                        d.bg(tk.c(|t| t.accent)).text_color(on_accent)
-                    })
-                    .when(!is_selected, |d| d.text_color(tk.c(|t| t.text_primary)))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered && this.pointer_moved {
                             this.list.hover(i);
@@ -175,19 +206,26 @@ impl Render for OptionPicker {
                         this.list.hover(i);
                         this.choose(window, cx);
                     }))
+                    .children(option.glyph.map(|glyph| {
+                        let ink = if is_selected {
+                            tk.t.accent
+                        } else {
+                            tk.t.text_secondary
+                        };
+                        option_glyph(glyph, hsla(ink), &tk)
+                            .id(("option-picker-glyph", i))
+                            .test_support()
+                    }))
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(tk.text_px(14.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(label.clone().test_text(label)),
+                            .child(palette::marked_text(label, marked, &tk)),
                     )
                     .when(option.current, |d| {
-                        d.child(current_badge(
-                            ("option-picker-current", i),
-                            is_selected,
-                            &tk,
-                        ))
+                        d.child(palette::check_mark(("option-picker-current", i), &tk))
                     })
                     .into_any_element()
             })

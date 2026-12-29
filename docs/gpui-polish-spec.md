@@ -249,6 +249,8 @@ GPUI note: the GPUI capture already has the info rows right; fix the header stac
 
 ## 9. Command palette and Quick Open
 
+**Superseded by #2567** for the native shell, whose palettes no longer copy the WebView's: a 14px card with 6px of padding round 38px rows of 8px radius, a selected row in 16% accent with normal text, matched letters in the accent, a category icon instead of the column, switches and values on the right, one key cap per press, and no footer. `ui/palette.rs` holds the shared values. The measurements below stay as the record of the WebView.
+
 Shared modal host `Modal.svelte` with `align="top"`, `topOffset="15vh"` (`CommandPalette.svelte:165-166`, `QuickOpen.svelte:240`): overlay `position:fixed; inset:0; background: rgba(0,0,0,0.4); backdrop-filter:none` (top-aligned variant), `padding-top: 15vh` (`Modal.svelte:238-246`); non-top modals use `rgba(0,0,0,.3)` + `blur(4px)` (`:218-222`). **Opens with no animation** (`:245`).
 
 **Dialog box** (`CommandPalette.svelte:253-261`, `QuickOpen.svelte:390-398`): width **600px** (max 90vw), bg **`--background-solid`** (opaque), `1px solid --surface-stroke`, radius **16px**, shadow `0 25px 50px -12px rgba(0,0,0,.25)`, `overflow:hidden`.

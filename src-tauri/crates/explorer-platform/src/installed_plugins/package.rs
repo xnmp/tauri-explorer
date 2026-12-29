@@ -297,6 +297,10 @@ impl Manifest {
             if by_type && protocol < 5 {
                 return Err(invalid("detailColumns and fileIcons require uiProtocol 5"));
             }
+            let mut columns = contributes.detail_columns.iter();
+            if protocol < 6 && columns.any(|c| c.sortable || c.supplies_length) {
+                return Err(invalid("sortable and suppliesLength require uiProtocol 6"));
+            }
             contributes.validate()?;
         }
         if let Some(lineage) = &self.entry_lineage {
@@ -916,6 +920,12 @@ pub(super) mod tests {
         assert!(!with(serde_json::json!([map]), none(), 4), "too new for 4");
         assert!(!with(none(), serde_json::json!([svg]), 4), "too new for 4");
         assert!(!with(serde_json::json!([map, map]), none(), 5), "twice");
+        for option in ["sortable", "suppliesLength"] {
+            let mut newer = map.clone();
+            newer[option] = true.into();
+            assert!(with(serde_json::json!([newer]), none(), 6), "{option}");
+            assert!(!with(serde_json::json!([newer]), none(), 5), "{option}");
+        }
         for bad in [
             column("not a method", &["rep"]),
             column("cells", &[]),

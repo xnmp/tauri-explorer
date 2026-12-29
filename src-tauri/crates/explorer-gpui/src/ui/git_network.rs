@@ -6,6 +6,7 @@
 
 use std::future::Future;
 
+use explorer_platform::error::AppError;
 use futures::channel::mpsc;
 use futures::StreamExt as _;
 use gpui_kit::{App, AsyncApp, Global, Task};
@@ -13,6 +14,7 @@ use gpui_kit::{App, AsyncApp, Global, Task};
 use crate::domain::git_network::{admit, push_label, NetworkOperation};
 use crate::model::git_graph_ops::GitUndoAction;
 use crate::model::git_network::{self as model, GitNetworkPhaseEvent};
+use crate::ui::pane::ToastKind;
 
 /// A network job of the graph or the `git.fetch` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,13 +39,21 @@ impl NetJob {
     }
 }
 
+/// What a fetch that did not succeed tells.
+pub fn fetch_failure(error: AppError) -> (ToastKind, String) {
+    match error {
+        AppError::Cancelled(_) => (ToastKind::Info, "Git fetch cancelled".into()),
+        error => (ToastKind::Error, error.to_string()),
+    }
+}
+
 /// Runs `job` in `root` as the process-wide operation ([`run`]); a pull's
 /// result carries its undo receipt.
 pub async fn run_job(
     root: String,
     job: NetJob,
     cx: &mut AsyncApp,
-) -> Result<Option<GitUndoAction>, String> {
+) -> Result<Option<GitUndoAction>, AppError> {
     let label = job.label();
     let repo = root.clone();
     let task = cx.update(|cx| {
@@ -91,13 +101,13 @@ pub fn run<T, Fut>(
     label: &str,
     work: impl FnOnce(u64, OnPhase) -> Fut,
     cx: &mut App,
-) -> Result<Task<Result<T, String>>, String>
+) -> Result<Task<Result<T, AppError>>, AppError>
 where
     T: 'static,
-    Fut: Future<Output = Result<T, String>> + 'static,
+    Fut: Future<Output = Result<T, AppError>> + 'static,
 {
     let task_id = model::next_task_id();
-    let operation = admit(active(cx).as_ref(), task_id, repo, label)?;
+    let operation = admit(active(cx).as_ref(), task_id, repo, label).map_err(AppError::Other)?;
     cx.default_global::<GitNetwork>().active = Some(operation);
     let (tx, mut rx) = mpsc::unbounded::<GitNetworkPhaseEvent>();
     cx.spawn(async move |cx| {

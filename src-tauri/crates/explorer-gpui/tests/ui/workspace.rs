@@ -2500,25 +2500,30 @@ fn quick_open_downvotes_drop_a_result_from_the_recent_list(cx: &mut TestAppConte
     );
 }
 
-/// Quick Open's footer offers Alt+D (`quickopen-debug.spec.ts`), which
-/// shows each row's score breakdown and is remembered.
+/// Alt+D in Quick Open (`quickopen-debug.spec.ts`) shows each row's score
+/// breakdown and is remembered. Its list does not say so (#2567); the
+/// shortcut reference does.
 #[gpui_kit::test]
 fn quick_open_alt_d_shows_the_score_breakdown(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     keys(cx, &fx, "ctrl-p");
-    let footer = texts_in(cx, &fx, "picker-footer");
-    assert!(footer.iter().any(|t| t == "Debug"), "{footer:?}");
-    assert!(footer.iter().any(|t| t == "Downvote"), "{footer:?}");
     type_text(cx, &fx, "alpha");
     assert!(texts_in(cx, &fx, "quick-open-debug-0").is_empty());
     keys(cx, &fx, "alt-d");
     assert!(cx.read(|cx| AppState::get(cx).settings.quick_open_debug));
-    assert!(texts_in(cx, &fx, "picker-footer")
-        .iter()
-        .any(|t| t == "Debug ON"));
     let lines = texts_in(cx, &fx, "quick-open-debug-0");
     assert!(lines.iter().any(|l| l.starts_with("name:")), "{lines:?}");
     assert!(lines.iter().any(|l| l == "dir:\u{d7}1.25"), "{lines:?}");
+    press(cx, &fx, "escape");
+    run(cx, &fx, CommandId::ShortcutCheatsheet);
+    let keys = texts_in(cx, &fx, "cheatsheet");
+    for (label, chord) in [
+        ("Quick Open: Show Debug Scores", "Alt+D"),
+        ("Quick Open: Downvote Result", "Ctrl+Del"),
+    ] {
+        let at = keys.iter().position(|t| t == label).expect(label);
+        assert_eq!(keys[at + 1], chord);
+    }
 }
 
 /// A typed query matches recent and frecent paths outside the pane's
@@ -3701,21 +3706,17 @@ fn palette_box_rows_and_backdrop_match_the_webview_geometry(cx: &mut TestAppCont
     });
     assert!(rows.len() > 3, "the palette lists commands");
     let first = rows[0].bounds();
-    // The list has 8px padding inside the box's 1px stroke; every command
+    // The list has 6px padding inside the box's 1px stroke; every command
     // overflows it, so its right side also keeps the 8px scrollbar gutter
     // (`PX2-N6`).
     assert!(
-        near(first.left(), picker.left() + px(9.), 0.5)
-            && near(first.right(), picker.right() - px(17.), 0.5),
+        near(first.left(), picker.left() + px(7.), 0.5)
+            && near(first.right(), picker.right() - px(15.), 0.5),
         "rows span the list: {first:?} in {picker:?}"
     );
     for pair in rows.windows(2) {
         let (a, b) = (pair[0].bounds(), pair[1].bounds());
         assert_eq!((a.left(), a.size.width), (b.left(), b.size.width));
-    }
-    let footer = texts_in(cx, &fx, "picker-footer");
-    for hint in ["Navigate", "Execute", "Close"] {
-        assert!(footer.iter().any(|t| t == hint), "{hint} in {footer:?}");
     }
 }
 
@@ -4973,63 +4974,46 @@ fn picker_input_rows_match_the_webview_heights(cx: &mut TestAppContext) {
     );
 }
 
-/// `QuickOpen.svelte`: the selected row's icon turns white on the accent
-/// fill; other rows keep their colours.
+/// #2567: the highlighted row is tinted with 16% of the accent, and its text
+/// and icon keep the colours every other row has.
 #[gpui_kit::test]
-fn quick_open_whitens_the_selected_rows_icon(cx: &mut TestAppContext) {
+fn the_highlighted_row_is_tinted_and_keeps_its_colours(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     cx.executor().allow_parking();
     fs::write(fx.root.join("needle-a.txt"), "").unwrap();
-    fs::write(fx.root.join("needle-b.txt"), "").unwrap();
-    keys(cx, &fx, "ctrl-p");
-    type_text(cx, &fx, "needle");
-    cx.executor().advance_clock(Duration::from_millis(200));
-    wait_for(cx, &fx, "the walk", |cx, fx| {
-        quick_open_labels(cx, fx).len() >= 2
-    });
-    let white = |cx: &mut TestAppContext, i: usize| {
-        with_window(cx, &fx, |w, _| {
-            w.try_find(("quick-open-icon-white", i)).is_some()
-        })
-    };
-    assert!(white(cx, 0), "the selected row's icon is white");
-    assert!(!white(cx, 1), "the others keep their colours");
-    press(cx, &fx, "down");
-    assert!(white(cx, 1) && !white(cx, 0), "it follows the selection");
-}
-
-/// PIX-2(u) (`QuickOpen.svelte`: `class:file-icon={result.kind !==
-/// "directory"}`): only a file's icon turns white when selected; a selected
-/// folder keeps its folder colour (quick-open-empty's recent folder).
-#[gpui_kit::test]
-fn a_selected_folders_icon_keeps_its_colour(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    cx.executor().allow_parking();
     fs::create_dir(fx.root.join("needle-dir")).unwrap();
-    fs::write(fx.root.join("needle-file.txt"), "").unwrap();
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "needle");
     cx.executor().advance_clock(Duration::from_millis(200));
     wait_for(cx, &fx, "the walk", |cx, fx| {
         quick_open_labels(cx, fx).len() >= 2
     });
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let tint = explorer_gpui::ui::theme::hsla(t.accent.mix_transparent(16.).over(t.background));
+    let plain = explorer_gpui::ui::theme::hsla(t.text_primary);
     let labels = quick_open_labels(cx, &fx);
-    let dir = labels
-        .iter()
-        .position(|l| l.contains("needle-dir"))
-        .unwrap_or_else(|| panic!("the folder listed: {labels:?}"));
-    for _ in 0..dir {
+    for highlighted in [0usize, 1] {
+        for row in [0usize, 1] {
+            let bounds = find_bounds(cx, &fx, ("picker-item", row));
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            // Inside the row, clear of its corners, icon and text.
+            let at = point(f32::from(bounds.left()) + 5., f32::from(bounds.center().y));
+            let paint = common::paint::top_paint(&quads, scale, at);
+            assert_eq!(
+                paint == Some(common::paint::Paint::Solid(tint)),
+                row == highlighted,
+                "row {row} with {highlighted} highlighted: {paint:?}"
+            );
+            let colour = with_window(cx, &fx, |w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| *t.text() == *labels[row])
+                    .map(|t| t.color())
+            });
+            assert_eq!(colour, Some(plain), "row {row}'s name");
+        }
         press(cx, &fx, "down");
     }
-    let white = |cx: &mut TestAppContext, i: usize| {
-        with_window(cx, &fx, |w, _| {
-            w.try_find(("quick-open-icon-white", i)).is_some()
-        })
-    };
-    assert!(!white(cx, dir), "the selected folder keeps its colour");
-    press(cx, &fx, if dir == 0 { "down" } else { "up" });
-    let file = if dir == 0 { 1 } else { dir - 1 };
-    assert!(white(cx, file), "a selected file's icon is white");
 }
 
 /// `StatusBar.svelte`'s path is `direction: rtl; text-align: right`: flush

@@ -31,7 +31,7 @@ use crate::ui::frac_rows;
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
-use palette::{self, LIST_PADDING, ROW};
+use palette::{LIST_PADDING, ROW};
 
 /// Rows PageUp/PageDown move (`palette-page-keys.spec.ts`).
 pub const PAGE_ROWS: isize = 10;

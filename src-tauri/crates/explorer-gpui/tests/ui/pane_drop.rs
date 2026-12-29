@@ -2498,6 +2498,7 @@ fn window_beside(
 }
 
 /// The box of the one pane a window shows.
+#[cfg(not(target_os = "macos"))]
 fn only_pane(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Bounds<Pixels> {
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);

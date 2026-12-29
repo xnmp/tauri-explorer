@@ -1472,11 +1472,8 @@ impl GitGraphView {
                         toasts
                     }
                     (Ok(_), None) => vec![fetched()],
-                    (Err(AppError::Cancelled(_)), _) => {
-                        vec![(ToastKind::Info, "Git fetch cancelled".into())]
-                    }
                     (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
-                    (Err(e), _) => vec![(ToastKind::Error, e.to_string())],
+                    (Err(e), _) => vec![git_network::fetch_failure(e)],
                 };
                 (toasts, ())
             },

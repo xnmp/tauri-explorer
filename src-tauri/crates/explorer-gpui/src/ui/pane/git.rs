@@ -664,10 +664,10 @@ impl PaneView {
                         ToastKind::Success,
                         "Fetched from remotes".into(),
                     )),
-                    Err(explorer_platform::error::AppError::Cancelled(_)) => cx.emit(
-                        PaneEvent::Toast(ToastKind::Info, "Git fetch cancelled".into()),
-                    ),
-                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e.to_string())),
+                    Err(e) => {
+                        let (kind, text) = crate::ui::git_network::fetch_failure(e);
+                        cx.emit(PaneEvent::Toast(kind, text));
+                    }
                 }
                 this.refresh_git(cx);
             })

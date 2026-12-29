@@ -14,6 +14,7 @@ use gpui_kit::{App, AsyncApp, Global, Task};
 use crate::domain::git_network::{admit, push_label, NetworkOperation};
 use crate::model::git_graph_ops::GitUndoAction;
 use crate::model::git_network::{self as model, GitNetworkPhaseEvent};
+use crate::ui::pane::ToastKind;
 
 /// A network job of the graph or the `git.fetch` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +36,14 @@ impl NetJob {
             NetJob::Pull => "pull".into(),
             NetJob::DeleteRemote { remote, .. } => push_label(remote),
         }
+    }
+}
+
+/// What a fetch that did not succeed tells.
+pub fn fetch_failure(error: AppError) -> (ToastKind, String) {
+    match error {
+        AppError::Cancelled(_) => (ToastKind::Info, "Git fetch cancelled".into()),
+        error => (ToastKind::Error, error.to_string()),
     }
 }
 

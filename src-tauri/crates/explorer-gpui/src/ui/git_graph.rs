@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use explorer_platform::error::AppError;
 use futures::channel::{mpsc, oneshot};
 use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
@@ -43,7 +44,7 @@ use crate::domain::git_graph::{
     AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_COL_RESIZE, GRAPH_LANES_EXTRA,
     GRAPH_ROW_FONT_PX, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
-use crate::domain::git_network::{is_cancellation, pull_offer_text};
+use crate::domain::git_network::pull_offer_text;
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
 use crate::model::git_graph::{self as model, GraphFilter, GraphState, MoreOutcome};
@@ -1471,10 +1472,8 @@ impl GitGraphView {
                         toasts
                     }
                     (Ok(_), None) => vec![fetched()],
-                    (Err(e), _) if is_cancellation(&e) => {
-                        vec![(ToastKind::Info, "Git fetch cancelled".into())]
-                    }
-                    (Ok(_), Some(Err(e))) | (Err(e), _) => vec![(ToastKind::Error, e)],
+                    (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
+                    (Err(e), _) => vec![git_network::fetch_failure(e)],
                 };
                 (toasts, ())
             },
@@ -1525,7 +1524,9 @@ impl GitGraphView {
                         force: false,
                     },
                 );
-                let receipt = in_turn(&turns, move || ops::run(&job_root, &op), cx).await?;
+                let receipt = in_turn(&turns, move || ops::run(&job_root, &op), cx)
+                    .await
+                    .map_err(AppError::Other)?;
                 record_undo(root, receipt, cx);
                 for remote in remotes {
                     let job = NetJob::DeleteRemote {
@@ -1547,7 +1548,7 @@ impl GitGraphView {
     fn network_mutation(
         &mut self,
         done: String,
-        work: impl AsyncFnOnce(&str, &mut AsyncApp) -> Result<Option<GitUndoAction>, String> + 'static,
+        work: impl AsyncFnOnce(&str, &mut AsyncApp) -> Result<Option<GitUndoAction>, AppError> + 'static,
         cx: &mut Context<Self>,
     ) {
         self.mutate(
@@ -1557,8 +1558,8 @@ impl GitGraphView {
                         record_undo(root, receipt, cx);
                         (ToastKind::Success, done)
                     }
-                    Err(e) if is_cancellation(&e) => (ToastKind::Info, e),
-                    Err(e) => (ToastKind::Error, e),
+                    Err(AppError::Cancelled(message)) => (ToastKind::Info, message),
+                    Err(e) => (ToastKind::Error, e.to_string()),
                 };
                 (vec![toast], ())
             },

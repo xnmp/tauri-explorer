@@ -10,7 +10,7 @@ filed only for an obvious quick win or something that is hurting now. Entries fo
 the WebView shell and the log of passes before 2026-12-28 are in this file's git
 history.
 
-Covered through: 082dadc7aef82315877263d86c5723446075fd58
+Covered through: 7adc2a5ca59443924eeaec0580ac773c6fe6acb5
 
 ## Strained abstractions
 
@@ -18,15 +18,16 @@ Things that exist and are carrying more than they were built for.
 
 | Abstraction | Evidence | Trend | Smallest relief | Trigger | Review by |
 | --- | --- | --- | --- | --- | --- |
-| `AppState`, one global for every service | 129 fields; every change wakes 9 observers, so each works out whether it was concerned (#2550) | new | Move out groups that change together, settings first | crossed: #2558 | 2027-03-31 |
-| `PaneView` | 80 fields, 7,215 lines; changed by 24 commits in December, 4 of them fixes; `model/pane.rs` changes with it (12 times) | new | Give the editor, the columns and loading their own structs, as `peek` and `marquee` have | crossed: #2556 | 2027-03-31 |
-| `WorkspaceView` | 62 fields, 6,151 lines; the most changes (27) and fixes (5) in December; `render_title_bar` is 848 lines, `render_nav_bar` 767 | new | Move out the address bar, the reveal and updates | crossed: #2557 | 2027-03-31 |
-| Vendored GPUI | 7 crates, 177 marked patches; 7 pull requests changed them in the two weeks to 2026-12-28 | rising | Keep the patches as files that can be re-applied | crossed: #2544, then #2545 and #2546 | 2027-03-31 |
-| Durable copy and move recovery | No release has enabled it; ADR 0020 sets the decision for 2027-01-01 | flat | Delete it | crossed: #2553 | 2027-01-31 |
-| `AppError::Other(String)` | About 600 uses. Three places read the message to decide what happened: `ui/file_actions.rs` ("cancelled"), `ai/cli.rs` ("exceeded its limit"), `recovery/move_execution.rs` ("budget"). The first is a bug (#2547) | new | A variant for each case a caller needs to tell apart, and no more | crossed for `Cancelled`: #2547. For others: a fourth place that reads a message | 2027-03-31 |
+| `AppState`, one global for every service | 129 fields; every change wakes 9 observers, so each works out whether it was concerned. The costliest one no longer copies all settings to find out (#2550) | flat | Move out groups that change together, settings first | crossed: #2558 | 2027-03-31 |
+| `PaneView` | 80 fields, 7,256 lines, which CI now holds it to (#2549); changed by 27 commits in December, 6 of them fixes; `model/pane.rs` changes with it (13 times) | rising | Give the editor, the columns and loading their own structs, as `peek` and `marquee` have | crossed: #2556 | 2027-03-31 |
+| `WorkspaceView` | 62 fields, 6,203 lines, which CI now holds it to (#2549); the most changes (30) and fixes (7) in December; `render_title_bar` is 848 lines, `render_nav_bar` 767 | rising | Move out the address bar, the reveal and updates | crossed: #2557 | 2027-03-31 |
+| Vendored GPUI | 7 crates, 179 marked patches; 8 pull requests changed them in the two weeks to 2026-12-28 | rising | Keep the patches as files that can be re-applied | crossed: #2544, then #2545 and #2546 | 2027-03-31 |
+| Durable copy and move recovery | No release has enabled it; ADR 0020 sets the decision for 2027-01-01. Still taxing other work: `AppError::Cancelled` needed its own arm in `recovery/forward_copy/batch.rs` (#2582) | flat | Delete it | crossed: #2553 | 2027-01-31 |
+| `AppError::Other(String)` | About 600 uses. Archives now report `AppError::Cancelled` (#2582). Six places still read a message to decide what happened, all read: `domain/git_network.rs` (a cancel), `ai/cli.rs` ("exceeded its limit"), `recovery/move_execution.rs` ("budget"), `installed_plugins/job_bridge.rs` ("identity already belongs"), `installed_plugins/mod.rs` (not the owner; shares the constant), `git_discard.rs` (names the path). The last pass counted three | falling | A variant for each case a caller needs to tell apart, and no more. Git's cancel is next: what is left of #2547 | A second bug from a read message, or a seventh reader | 2027-03-31 |
 | Layout tokens (`domain/layout.rs`) | `LayoutTokens::resolve` is 701 lines. Terminal (#2366) changed 23 files and Bevel (#2390) 70, most of them views that draw their own edges | new | One owner for edge and surface drawing, which views call | The next layout has to change more than 10 files under `ui/` | 2027-03-31 |
 | `refresh_windows()` as a change signal | 45 calls, 16 in `ui/jobs.rs`. It redraws every view in every window for one job's progress | new | Observe the state that changed. Follows from splitting `AppState` | A slow frame traced to it, or #2558 lands | 2027-03-31 |
 | `ui/button.rs` `Family` | Four variants; `paint` ignores it, `metrics` uses it for one offset, and callers pass only `Modal` and `GoUp` | new | Delete `Family`; pass the ring offset | Next change to `button.rs` | 2027-03-31 |
+| A path as a row's identity | A lineage merge output is listed under each parent, so one path names several rows. `cursor_pos` was added to tell them apart (#1431), and #2582 re-keyed two tooltip ids by row. `row_shell` still uses `entry-{path}`, as do about 20 ids under `ui/pane*` (3 read, the rest counted), and `peek.hovered` holds a path | new | Reuse the occurrence key `domain/folder_peek.rs` already gives each row, for the row's own id; the ids inside it are scoped by it | A bug where two rows of one file share hover, press or animation, or a third id re-keyed by row | 2027-03-31 |
 
 ## Abstractions not yet earned
 
@@ -48,6 +49,9 @@ So that a later pass does not raise them again without new evidence.
 - **One ticket type for every load.** `model/pane.rs`, `model/folders.rs` and
   `WorkingDiff` also count requests, but each does more: a load that carries its
   path, a floor per folder, a rerun once the current one lands.
+- **`PaneView::press_claimed`**. Two bugs in one day (#2569, #2571), both a claim
+  that outlived its press. The pane now clears it before any child sees a press,
+  so it cannot, and nothing is left to relieve.
 - **`Settings`** (73 fields). It is a plain serialised struct with a default for
   each field, and a new setting is one field, one default and one row. Size is
   not strain here.

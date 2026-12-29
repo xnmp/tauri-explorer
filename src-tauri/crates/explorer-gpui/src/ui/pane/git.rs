@@ -51,7 +51,7 @@ pub(super) struct PaneGit {
     scm: Option<(Entity<ScmPanel>, Subscription)>,
     /// This pane's own Source Control choice (`TabPane.scmPanel`); `None`
     /// follows the `showScmPanel` setting.
-    scm_choice: Option<bool>,
+    pub(super) scm_choice: Option<bool>,
     /// The commit graph shown in place of the file list.
     graph: Option<(Entity<GitGraphView>, Subscription)>,
     /// The repository of a graph hidden while the Git Commit Graph flag is
@@ -664,10 +664,10 @@ impl PaneView {
                         ToastKind::Success,
                         "Fetched from remotes".into(),
                     )),
-                    Err(e) if crate::domain::git_network::is_cancellation(&e) => cx.emit(
-                        PaneEvent::Toast(ToastKind::Info, "Git fetch cancelled".into()),
-                    ),
-                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
+                    Err(e) => {
+                        let (kind, text) = crate::ui::git_network::fetch_failure(e);
+                        cx.emit(PaneEvent::Toast(kind, text));
+                    }
                 }
                 this.refresh_git(cx);
             })

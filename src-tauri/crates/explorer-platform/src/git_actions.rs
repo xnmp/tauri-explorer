@@ -156,7 +156,7 @@ where
     run_git_network_sync(repo_path, &["fetch", "--atomic"], cancelled, "git")?;
     after_fetch(cancelled);
     if cancelled.load(Ordering::Relaxed) {
-        return Err(AppError::Other(NETWORK_CANCELLED.into()));
+        return Err(AppError::Cancelled(NETWORK_CANCELLED.into()));
     }
 
     // Cancellation owns only the unbounded network phase. Once this boundary
@@ -892,9 +892,7 @@ mod tests {
         })
         .expect_err("cancelling the registered operation must reject its command");
 
-        assert!(error
-            .to_string()
-            .contains("git network operation cancelled"));
+        assert!(matches!(error, AppError::Cancelled(_)), "{error}");
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "cancel did not terminate the network child promptly"
@@ -974,21 +972,19 @@ mod tests {
         tokio_test_block(async {
             cancel_git_network_operation(528_010).await.unwrap();
             let fetch = git_fetch(repo.clone(), 528_010).await.unwrap_err();
-            assert!(fetch
-                .to_string()
-                .contains("git network operation cancelled"));
+            assert!(matches!(fetch, AppError::Cancelled(_)), "{fetch}");
 
             cancel_git_network_operation(528_011).await.unwrap();
             let pull = run_network_pull(repo.clone(), 528_011, || Ok(()))
                 .await
                 .unwrap_err();
-            assert!(pull.to_string().contains("git network operation cancelled"));
+            assert!(matches!(pull, AppError::Cancelled(_)), "{pull}");
 
             cancel_git_network_operation(528_012).await.unwrap();
             let push = git_delete_remote_branch(repo, "origin".into(), "topic".into(), 528_012)
                 .await
                 .unwrap_err();
-            assert!(push.to_string().contains("git network operation cancelled"));
+            assert!(matches!(push, AppError::Cancelled(_)), "{push}");
         });
     }
 
@@ -1010,7 +1006,7 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(error.to_string().contains(NETWORK_CANCELLED));
+        assert!(matches!(error, AppError::Cancelled(_)), "{error}");
         assert_eq!(
             git_out(dir.path(), &["rev-parse", "refs/remotes/origin/main"]),
             remote_tip
@@ -1099,7 +1095,7 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(error.to_string().contains(NETWORK_CANCELLED));
+        assert!(matches!(error, AppError::Cancelled(_)), "{error}");
         assert_eq!(completed.len(), 1);
 
         for name in ["origin", "backup"] {
@@ -1403,7 +1399,7 @@ mod tests {
         let cancel_started = Instant::now();
         cancelled.store(true, Ordering::Relaxed);
         let error = worker.join().unwrap().unwrap_err();
-        assert!(error.to_string().contains(NETWORK_CANCELLED));
+        assert!(matches!(error, AppError::Cancelled(_)), "{error}");
         assert!(
             cancel_started.elapsed() < Duration::from_secs(5),
             "cancel did not terminate the in-flight multi-ref fetch promptly"
@@ -1450,7 +1446,7 @@ mod tests {
             |_| Ok(()),
         )
         .unwrap_err();
-        assert!(error.to_string().contains(NETWORK_CANCELLED));
+        assert!(matches!(error, AppError::Cancelled(_)), "{error}");
         assert_eq!(git_out(dir.path(), &["rev-parse", "HEAD"]), before_head);
         assert_eq!(
             git_out(dir.path(), &["rev-parse", "refs/remotes/origin/main"]),
@@ -1509,7 +1505,10 @@ mod tests {
         )
         .unwrap_err();
 
-        assert_eq!(error.to_string(), REMOTE_DELETE_CANCELLED);
+        assert!(
+            matches!(&error, AppError::Cancelled(message) if message == REMOTE_DELETE_CANCELLED),
+            "{error}"
+        );
         assert!(git_out(dir.path(), &["ls-remote", "origin", "refs/heads/topic"]).is_empty());
         assert!(!git_out(dir.path(), &["show-ref", "refs/heads/topic"]).is_empty());
         git(dir.path(), &["fetch", "--prune", "origin"]);

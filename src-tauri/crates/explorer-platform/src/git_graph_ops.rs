@@ -146,7 +146,7 @@ where
     let output = output_cancellable(&mut command, cancelled, cancel_message)?;
     after_output();
     if cancelled.load(Ordering::Relaxed) {
-        return Err(AppError::Other(cancel_message.into()));
+        return Err(AppError::Cancelled(cancel_message.into()));
     }
     if output.status.success() {
         return Ok(());
@@ -193,7 +193,7 @@ where
     F: FnMut(&str, &AtomicBool),
 {
     if cancelled.load(Ordering::Relaxed) {
-        return Err(AppError::Other(NETWORK_CANCELLED.into()));
+        return Err(AppError::Cancelled(NETWORK_CANCELLED.into()));
     }
 
     let mut failures = Vec::new();
@@ -205,14 +205,14 @@ where
             "git",
         );
         if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other(NETWORK_CANCELLED.into()));
+            return Err(AppError::Cancelled(NETWORK_CANCELLED.into()));
         }
         match result {
             Ok(()) => after_remote(&remote, cancelled),
             Err(error) => failures.push(format!("{remote}: {error}")),
         }
         if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other(NETWORK_CANCELLED.into()));
+            return Err(AppError::Cancelled(NETWORK_CANCELLED.into()));
         }
     }
 

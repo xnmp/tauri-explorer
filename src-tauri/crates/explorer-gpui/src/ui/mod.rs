@@ -71,12 +71,13 @@ pub mod watch_slot;
 pub mod window_chrome;
 pub mod workspace;
 pub mod workspaces_dialog;
+pub(crate) use workspace::transfer::transfer;
+pub use workspace::transfer::{tear_off_tab, transfer_tab};
 
 use gpui_kit::*;
 
 use crate::domain::titlebar::WindowOs;
 use crate::domain::window_session::SavedFrame;
-use crate::model::workspace::Leaving;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::WorkspaceView;
 
@@ -400,12 +401,8 @@ pub struct WindowRequest {
     /// restore or closed-window reopen). Child windows leave this `None`
     /// (`A:164`, `0e3484c02`).
     pub restore_window: Option<crate::domain::window_session::SavedWindow>,
-    /// Transferred tab seed (tab tear-off into a new window), with transient
-    /// Folder Peek expansions per leaf.
-    pub tab_seed: Option<(
-        crate::domain::window_session::SavedTab,
-        Vec<crate::domain::folder_peek::ExpandedPaths>,
-    )>,
+    /// The tab or pane torn off into this window.
+    pub tab_seed: Option<workspace::Transfer>,
 }
 
 /// The workspace of the window `handle`, while it is open.
@@ -640,94 +637,6 @@ pub fn open_file_picker(
     })
     .map_err(|e| format!("The file picker could not open: {e}"))?;
     Ok((rx, window))
-}
-
-/// Transfers a tab or pane (`what`) from `source` to the explorer window
-/// `target_client` (#2007): the target adopts it as a tab, then the source
-/// removes it. Returns `true` iff the target adopted it; otherwise `source`
-/// keeps it untouched, a pane in its split. `at` is where it lands in the target's strip (a drop on
-/// it), else after its last tab. Admission, adoption and removal run in this one synchronous
-/// call on the UI thread, so nothing can interleave between them and the
-/// WebView's claim/confirm registry (separate JS contexts) is not needed.
-pub fn transfer_tab(
-    source: Entity<WorkspaceView>,
-    what: impl Into<Leaving>,
-    target_client: u64,
-    at: Option<usize>,
-    source_window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let what = what.into();
-    let source_client = source.read(cx).client_id();
-    if source_client == target_client {
-        return false;
-    }
-    let Some((saved, peeks)) = source.read(cx).capture_leaving(what, cx) else {
-        return false;
-    };
-    let (target_handle, target_ws) = {
-        let state = AppState::get(cx);
-        let Some(entry) = state.window(target_client) else {
-            return false;
-        };
-        if !entry.visible || !entry.accepts_transfers || entry.closing() {
-            return false;
-        }
-        let Some(ws) = state.workspace(target_client).and_then(|w| w.upgrade()) else {
-            return false;
-        };
-        (entry.handle, ws)
-    };
-    let adopted = target_handle
-        .update(cx, |_, target_window, cx| {
-            target_ws.update(cx, |ws, cx| {
-                ws.adopt_tab(saved, peeks, at, target_window, cx);
-            });
-        })
-        .is_ok();
-    if !adopted {
-        return false;
-    }
-    source.update(cx, |ws, cx| {
-        ws.remove_transferred(what, source_window, cx);
-    });
-    true
-}
-
-/// Tears off a tab or pane (`what`) from `source` into a brand-new explorer window
-/// (preserving split layouts, view modes, and transient Folder Peek state)
-/// and selects the moved path in the new window's address bar.
-/// Source removes it ONLY after the new window opens.
-pub fn tear_off_tab(
-    source: Entity<WorkspaceView>,
-    what: impl Into<Leaving>,
-    origin: Option<Point<Pixels>>,
-    source_window: &mut Window,
-    cx: &mut App,
-) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
-    let what = what.into();
-    // A window's only tab is in a window of its own already.
-    if matches!(what, Leaving::Tab(_)) && source.read(cx).workspace().tabs().len() <= 1 {
-        return None;
-    }
-    let (saved, peeks) = source.read(cx).capture_leaving(what, cx)?;
-    let path = saved.active_path().to_string();
-    let parent = Some(source_window.bounds());
-    let opened = open_workspace_window(
-        WindowRequest {
-            path,
-            parent,
-            origin,
-            focus_address: true,
-            tab_seed: Some((saved, peeks)),
-            ..Default::default()
-        },
-        cx,
-    )?;
-    source.update(cx, |ws, cx| {
-        ws.remove_transferred(what, source_window, cx);
-    });
-    Some(opened)
 }
 
 /// Opens a launch another process handed over (`model::single_instance`,

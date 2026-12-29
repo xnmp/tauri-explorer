@@ -156,8 +156,8 @@ pub async fn run_batch(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
     {
         batch::run_dedicated_receipts(
             plan,
-            super::windows_restore::StaApartment::new,
-            |apartment, path| {
+            super::windows_recycle::Recycler::new,
+            |recycler, path| {
                 let native = crate::wire_path::decode(path)?;
                 if super::is_network_share(&native) {
                     super::permanent_delete::delete_path(path)?;
@@ -167,7 +167,7 @@ pub async fn run_batch(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
                         warning: Some("Permanently deleted from a network share, which has no Recycle Bin; Undo is unavailable for this item".into()),
                     })
                 } else {
-                    super::windows_restore::delete_item(apartment, &native)
+                    recycler.delete(&native)
                 }
             },
         )

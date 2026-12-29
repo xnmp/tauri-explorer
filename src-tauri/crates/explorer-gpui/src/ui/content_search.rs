@@ -21,9 +21,10 @@ use crate::ui::button::Unavailable as _;
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
-use crate::ui::picker::{bare_input, footer_hints, modal_backdrop, modal_card};
+use crate::ui::picker::palette;
+use crate::ui::picker::{bare_input, modal_backdrop, modal_card};
 use crate::ui::settings::DialogEvent;
-use crate::ui::theme::{hsla, Tokens};
+use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 
 /// Open a match: its file at its line (a filenames-only row opens at the
@@ -38,8 +39,6 @@ pub struct OpenMatch {
 pub const ROW_HEIGHT: f32 = 30.;
 pub const HEADER_ROW_HEIGHT: f32 = 54.;
 pub const FILE_ROW_HEIGHT: f32 = 32.;
-/// The results list's vertical padding.
-const LIST_PAD_Y: f32 = 4.;
 /// `.search-status`: 12px padding around a 16px spinner, and its border.
 const STATUS_HEIGHT: f32 = 12. + 16. + 12. + 1.;
 
@@ -433,115 +432,85 @@ impl ContentSearchView {
         };
         let selected = ix == self.selected();
         let mono = crate::ui::theme::mono_stack(crate::ui::theme::MonoStack::SearchMatch, cx);
-        let on_accent = hsla(tk.t.text_on_accent);
-        let hover = tk.c(|t| t.hover.over(t.background));
         let height = row_height(&row);
-        // `.result-item`: 8px side padding, `--radius-sm` (8px), the accent
-        // fill when selected. The list has no side padding of its own, so a
-        // row (and its selection) runs the dialog's full width.
-        let item = div()
-            .id(("content-search-row", ix))
-            .test_support()
-            .w_full()
-            .h(tk.px(height))
+        // The list has no side padding of its own, so the row's box is inset
+        // in a full-width row: the list scrolls the whole width.
+        let row_div = div().id(("content-search-row", ix)).test_support();
+        let item = palette::row_box(row_div, selected, tk)
+            .flex_1()
+            .min_h_0()
             .px(tk.px(8.))
             .flex()
             .flex_col()
             .justify_center()
-            .rounded(tk.radius(8.))
             .overflow_hidden()
-            .map(|d| {
-                if selected {
-                    d.bg(tk.c(|t| t.accent)).text_color(on_accent)
-                } else {
-                    d.hover(move |s| s.bg(hover))
-                }
-            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = ix;
                 this.activate_row(row, cx);
             }));
         let expanded = self.results.expanded.contains(&file.path);
-        let header =
-            |with_chevron: bool, total: usize| {
-                let path = file.path.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(6.))
-                    .min_h(tk.px(20.))
-                    .when(with_chevron, |d| {
-                        d.child(
-                            div()
-                                .id(("content-search-chevron", ix))
-                                .flex_none()
-                                .size(tk.px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(tk.radius(3.))
-                                .child(
-                                    Icon::new(if expanded {
-                                        IconName::ChevronDown
-                                    } else {
-                                        IconName::ChevronRight
-                                    })
-                                    .with_size(tk.px(10.))
-                                    .text_color(if selected {
-                                        on_accent
-                                    } else {
-                                        tk.c(|t| t.text_tertiary)
-                                    }),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.results.toggle_expanded(&path);
-                                    this.rebuild(cx);
-                                })),
-                        )
-                    })
-                    .child(Icon::new(IconName::File).with_size(tk.px(14.)).text_color(
-                        if selected {
-                            on_accent
-                        } else {
-                            tk.c(|t| t.accent)
-                        },
-                    ))
-                    .child(
+        let header = |with_chevron: bool, total: usize| {
+            let path = file.path.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(6.))
+                .min_h(tk.px(20.))
+                .when(with_chevron, |d| {
+                    d.child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(tk.text_px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if selected {
-                                on_accent
-                            } else {
-                                tk.c(|t| t.accent)
-                            })
-                            .child(file.relative_path.clone()),
-                    )
-                    .child(
-                        // `.match-count`: an 18px pill.
-                        div()
+                            .id(("content-search-chevron", ix))
                             .flex_none()
-                            .px(tk.px(6.))
-                            .rounded(tk.radius(8.))
-                            .line_height(tk.px(18.))
-                            .text_size(tk.text_px(11.))
-                            .map(|d| {
-                                if selected {
-                                    d.bg(white().opacity(0.2)).text_color(on_accent)
+                            .size(tk.px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(tk.radius(3.))
+                            .child(
+                                Icon::new(if expanded {
+                                    IconName::ChevronDown
                                 } else {
-                                    d.bg(tk.c(|t| t.hover.over(t.background)))
-                                        .text_color(tk.c(|t| t.text_tertiary))
-                                }
-                            })
-                            .child(total.to_string()),
+                                    IconName::ChevronRight
+                                })
+                                .with_size(tk.px(10.))
+                                .text_color(tk.c(|t| t.text_tertiary)),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.results.toggle_expanded(&path);
+                                this.rebuild(cx);
+                            })),
                     )
-            };
-        match row {
+                })
+                .child(
+                    Icon::new(IconName::File)
+                        .with_size(tk.px(14.))
+                        .text_color(tk.c(|t| t.accent)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(tk.text_px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(file.relative_path.clone()),
+                )
+                .child(
+                    // `.match-count`: an 18px pill.
+                    div()
+                        .flex_none()
+                        .px(tk.px(6.))
+                        .rounded(tk.radius(8.))
+                        .line_height(tk.px(18.))
+                        .text_size(tk.text_px(11.))
+                        .bg(tk.c(|t| t.hover.over(t.background)))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(total.to_string()),
+                )
+        };
+        let item = match row {
             Row::File { total_in_file, .. } => {
                 item.child(header(false, total_in_file)).into_any_element()
             }
@@ -551,11 +520,7 @@ impl ContentSearchView {
                     div()
                         .text_size(tk.text_px(12.))
                         .italic()
-                        .text_color(if selected {
-                            on_accent
-                        } else {
-                            tk.c(|t| t.accent)
-                        })
+                        .text_color(tk.c(|t| t.status_text.accent))
                         .when(selected, |d| d.underline())
                         .child(format!("{hidden} more matches...")),
                 )
@@ -571,18 +536,12 @@ impl ContentSearchView {
                     shaping::display_parts(&m.line_content, m.match_start, m.match_end);
                 let text = format!("{before}{mark}{after}");
                 let range = before.len()..before.len() + mark.len();
-                let mark_bg = if selected {
-                    white().opacity(0.3)
-                } else {
-                    hsla(crate::domain::theme::Rgba(255, 200, 0, 102))
+                let style = HighlightStyle {
+                    color: Some(tk.c(|t| t.status_text.accent)),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
                 };
-                let line = StyledText::new(text).with_highlights(vec![(
-                    range,
-                    HighlightStyle {
-                        background_color: Some(mark_bg),
-                        ..Default::default()
-                    },
-                )]);
+                let line = StyledText::new(text).with_highlights(vec![(range, style)]);
                 item.when(first_in_file, |d| {
                     d.pt(tk.px(6.))
                         .pb(tk.px(4.))
@@ -604,11 +563,7 @@ impl ContentSearchView {
                                 .flex_none()
                                 .min_w(tk.px(40.))
                                 .text_right()
-                                .text_color(if selected {
-                                    on_accent.opacity(0.7)
-                                } else {
-                                    tk.c(|t| t.text_tertiary)
-                                })
+                                .text_color(tk.c(|t| t.text_tertiary))
                                 .child(m.line_number.to_string()),
                         )
                         .child(
@@ -618,17 +573,21 @@ impl ContentSearchView {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_color(if selected {
-                                    on_accent
-                                } else {
-                                    tk.c(|t| t.text_secondary)
-                                })
+                                .text_color(tk.c(|t| t.text_secondary))
                                 .child(line),
                         ),
                 )
                 .into_any_element()
             }
-        }
+        };
+        div()
+            .w_full()
+            .h(tk.px(height))
+            .px(tk.px(palette::LIST_PADDING))
+            .flex()
+            .flex_col()
+            .child(item)
+            .into_any_element()
     }
 }
 
@@ -651,7 +610,7 @@ fn results_height(rows: &[Row], status: bool) -> f32 {
     let list = if rows.is_empty() {
         0.0
     } else {
-        rows.iter().map(row_height).sum::<f32>() + LIST_PAD_Y * 2.0
+        rows.iter().map(row_height).sum::<f32>() + palette::LIST_PADDING * 2.0
     };
     let status = if status { STATUS_HEIGHT } else { 0.0 };
     (list + status).clamp(200.0, 500.0)
@@ -874,7 +833,16 @@ impl Render for ContentSearchView {
                                         &self.filter,
                                         13.,
                                         &tk,
-                                    ))),
+                                    )))
+                                    .children(self.stats().map(|stats| {
+                                        div()
+                                            .id("content-search-stats")
+                                            .test_support()
+                                            .flex_none()
+                                            .text_size(tk.text_px(12.))
+                                            .text_color(tk.c(|t| t.text_tertiary))
+                                            .child(stats.clone().test_text(stats))
+                                    })),
                             )
                         }),
                 )
@@ -936,7 +904,7 @@ impl Render for ContentSearchView {
                                         )
                                         .flex_1()
                                         .w_full()
-                                        .py(tk.px(LIST_PAD_Y)),
+                                        .py(tk.px(palette::LIST_PADDING)),
                                     )
                                     .child(crate::ui::scrollbar::vertical(
                                         "content-search-vbar",
@@ -961,34 +929,6 @@ impl Render for ContentSearchView {
                                 })
                                 .child(text.clone().test_text(text))
                         })),
-                )
-                .child(
-                    // `.footer`: stats left, key hints right.
-                    div()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .px(tk.px(16.))
-                        .py(tk.px(10.))
-                        .bg(card2)
-                        // GPUI does not clip to the card's corners.
-                        .rounded_b(tk.radius(crate::ui::modal::RADIUS_LG - 1.))
-                        .border_t_1()
-                        .border_color(divider)
-                        .child(
-                            div()
-                                .text_size(tk.text_px(12.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .children(self.stats().map(|s| s.clone().test_text(s))),
-                        )
-                        .child(footer_hints(
-                            &[
-                                (&["\u{2191}", "\u{2193}"], "Navigate"),
-                                (&["Enter"], "Open"),
-                                (&["Esc"], "Close"),
-                            ],
-                            &tk,
-                        )),
                 ),
         )
     }

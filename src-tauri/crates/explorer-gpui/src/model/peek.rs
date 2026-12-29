@@ -66,6 +66,17 @@ impl PeekSession {
         }
     }
 
+    /// The user's peeks and how they are laid out, for a pane in another
+    /// window.
+    pub fn moved(&self) -> Self {
+        Self {
+            list: self.list.clone(),
+            tile_sides: self.tile_sides.clone(),
+            tile_heights: self.tile_heights.clone(),
+            ..Self::seeded(self.expanded.clone())
+        }
+    }
+
     /// Opens or closes `path`. Opening a folder with a remembered listing
     /// shows it at once and revalidates it; closing forgets its List stage.
     pub fn toggle(&mut self, folders: &mut FolderListings, path: &str) -> bool {

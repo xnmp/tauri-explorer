@@ -247,15 +247,14 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
         .unwrap();
     assert!(rows.len() >= 3, "rows drawn: {}", rows.len());
     for row in &rows {
-        // `VirtualList` has no side padding: the row (and its selection)
-        // runs the results area's full width.
+        // The palettes' 6px of padding on each side (#2567).
         assert!(
-            (row.size.width - container.size.width).abs() <= px(1.),
+            (row.size.width - container.size.width + px(12.)).abs() <= px(1.),
             "row {row:?} spans {container:?}"
         );
         assert!(
-            (row.left() - container.left()).abs() <= px(0.5),
-            "full-bleed"
+            (row.left() - container.left() - px(6.)).abs() <= px(0.5),
+            "inset"
         );
         assert_eq!(row.origin.x, rows[0].origin.x, "rows line up");
     }
@@ -297,12 +296,12 @@ fn the_results_area_fits_its_rows_between_200_and_500(cx: &mut TestAppContext) {
     assert_eq!(results_height(cx, &fx), 200.0, "one result: the minimum");
 
     // many.txt alone: its header row (54), four more matches and the
-    // "more" row (30 each), inside the list's 4px top and bottom padding.
+    // "more" row (30 each), inside the palettes' 6px of padding at the top and bottom.
     keys(cx, &fx, &common::field_chord("ctrl-a"));
     press(cx, &fx, "backspace");
     search(cx, &fx, "greet number");
     assert_eq!(rows(cx, &fx).len(), 6, "{:?}", rows(cx, &fx));
-    assert_eq!(results_height(cx, &fx), 54.0 + 5.0 * 30.0 + 8.0);
+    assert_eq!(results_height(cx, &fx), 54.0 + 5.0 * 30.0 + 12.0);
 
     keys(cx, &fx, &common::field_chord("ctrl-a"));
     press(cx, &fx, "backspace");

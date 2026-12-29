@@ -4132,7 +4132,7 @@ fn the_preview_pane_toggles_in_one_window_only(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
         .unwrap();
-    assert_eq!(badge, ["OFF"], "the child's badge follows its own pane");
+    assert_eq!(badge, ["off"], "the child's badge follows its own pane");
     keys(cx, child, "escape");
     settle(cx, child);
 

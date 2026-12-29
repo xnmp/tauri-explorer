@@ -184,6 +184,27 @@ on screen, at most 64 at a time, and answers by path:
   has an empty cell and is not asked about again before then.
 - Leaving the folder or hiding the column stops further calls. One under way is
   not cancelled; its answer is kept.
-- Text is drawn plain, up to 512 characters. Columns cannot be sorted by, and
-  cannot fill in Length.
+- Text is drawn plain, up to 512 characters.
 - Extensions are lower case and without the dot. Matching ignores case.
+
+### Sorting and Length (`uiProtocol` 6)
+
+```json
+{ "id": "map", "label": "Map", "extensions": ["rep"], "method": "replayCells", "sortable": true, "suppliesLength": true }
+{ "cells": { "/games/a.rep": { "text": "Fighting Spirit", "sortKey": 12, "lengthSeconds": 754.5 } } }
+```
+
+- `sortable` makes the column's header sort the folder. The folder remembers
+  it, as any sort.
+- A file sorts by its `sortKey`, a number or text, else by its `text`. Numbers
+  come before text; text is compared without regard to case. Files without a
+  value come last in both directions.
+- `suppliesLength` says the cells carry `lengthSeconds`. They fill in the
+  Length column for files the app cannot measure itself (video it can), and
+  its sort. The method is then also called while only Length is shown.
+- Either sort needs the value of every file, so the method is called for the
+  whole folder, still 64 files at a time, up to 20,000 files. The rest sort as
+  files without a value. Leave both options out of a column whose answers are
+  slow or cost money.
+- While the column is hidden, a folder sorted by it is shown by name and
+  nothing is asked.

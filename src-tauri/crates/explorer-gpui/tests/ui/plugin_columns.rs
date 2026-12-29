@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use common::ai::{fixture, Fixture, Scripted};
 use explorer_gpui::domain::contributions::Cells;
 use explorer_gpui::model::plugins::{Memory, Package};
+use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::menus::TogglePluginColumn;
 use explorer_gpui::ui::plugins;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 use serde_json::{json, Value};
 
@@ -28,7 +30,7 @@ fn package(version: &str) -> Package {
         version: version.into(),
         enabled: true,
         sdk_version: 4,
-        ui_protocol: Some(5),
+        ui_protocol: Some(6),
         contributes: Some(
             serde_json::from_value(json!({
                 "detailColumns": [column("map", "Map", "cells"), column("bad", "Broken", "fail")],
@@ -165,4 +167,148 @@ fn a_package_column_asks_in_batches(cx: &mut TestAppContext) {
     all.dedup();
     assert_eq!(all.len(), total, "none twice");
     assert!(total > 10 && total < 90, "the rows on screen: {total}");
+}
+
+/// Replays whose package sorts them by its own key and knows how long they
+/// play: `(file, cell)`.
+fn sorted(
+    cx: &mut TestAppContext,
+    files: &'static [(&'static str, &'static str)],
+) -> (Fixture, Calls) {
+    let calls = Calls::default();
+    let packages = Memory::default();
+    let mut inner = packages.0.lock().unwrap();
+    let mut package = package("1.0.0");
+    package.contributes = Some(
+        serde_json::from_value(json!({"detailColumns": [{
+            "id": "map", "label": "Map", "extensions": ["rep"], "method": "cells",
+            "sortable": true, "suppliesLength": true
+        }]}))
+        .unwrap(),
+    );
+    inner.packages = vec![package];
+    let seen = calls.clone();
+    inner.invoker = Some(Arc::new(move |_, _, params| {
+        let paths: Vec<String> = serde_json::from_value(params["paths"].clone()).unwrap();
+        seen.lock().unwrap().push(params);
+        let cell = |path: &String| {
+            let name = path.rsplit(['/', '\\']).next().unwrap();
+            let (_, cell) = files.iter().find(|(file, _)| *file == name)?;
+            (!cell.is_empty()).then(|| serde_json::from_str::<Value>(cell).unwrap())
+        };
+        let cells: serde_json::Map<String, Value> = (paths.iter())
+            .filter_map(|path| Some((path.clone(), cell(path)?)))
+            .collect();
+        Ok(json!({ "cells": cells }))
+    }));
+    drop(inner);
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    let fx = fixture(cx, Scripted::available(), &names, &["sub"], move |s| {
+        s.packages = Arc::new(packages);
+        s.settings.view_mode = "details".into();
+        // Room for the column without scrolling.
+        let shown = &mut s.settings.column_visibility;
+        shown.length = true;
+        shown.date = false;
+        shown.kind = false;
+        shown.resolution = false;
+    });
+    cx.update(plugins::refresh_installed_packages);
+    fx.settle(cx);
+    (fx, calls)
+}
+
+fn order(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.read_with(cx, |p, _| {
+        (0..p.state.len())
+            .map(|i| p.state.path_at(i))
+            .map(|path| path.rsplit(['/', '\\']).next().unwrap().to_string())
+            .collect()
+    })
+}
+
+fn press_header(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) {
+    fx.with_window(cx, |w, cx| w.click(id, cx));
+    fx.settle(cx);
+}
+
+const REPLAYS: &[(&str, &str)] = &[
+    (
+        "a.rep",
+        r#"{"text": "Lost Temple", "sortKey": 2, "lengthSeconds": 754}"#,
+    ),
+    (
+        "b.rep",
+        r#"{"text": "Fighting Spirit", "sortKey": 10, "lengthSeconds": 62}"#,
+    ),
+    (
+        "c.rep",
+        r#"{"text": "Arcadia", "sortKey": 1, "lengthSeconds": -5}"#,
+    ),
+    ("d.rep", ""),
+    ("notes.txt", ""),
+];
+
+/// A sortable column's header sorts by the package's key (not by the text
+/// drawn), then the other way; files it says nothing of stay last. The folder
+/// keeps the sort.
+#[gpui_kit::test]
+fn a_package_column_sorts_its_folder(cx: &mut TestAppContext) {
+    let (fx, _) = sorted(cx, REPLAYS);
+    press_header(cx, &fx, "col-Map");
+    let up = ["sub", "c.rep", "a.rep", "b.rep", "d.rep", "notes.txt"];
+    assert_eq!(order(cx, &fx), up);
+    press_header(cx, &fx, "col-Map");
+    let down = order(cx, &fx);
+    assert_eq!(down[..4], ["sub", "b.rep", "a.rep", "c.rep"]);
+    let saved = cx.read(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        let store = &AppState::get(cx).store;
+        store.sort_prefs.get(pane.read(cx).state.path())
+    });
+    assert_eq!(saved.unwrap().key.wire(), "plugin:test.replays:map");
+
+    // Hidden, it asks nothing more and the folder is by name.
+    cx.dispatch_action(fx.handle, TogglePluginColumn("test.replays:map".into()));
+    fx.settle(cx);
+    assert_eq!(order(cx, &fx).len(), 6);
+}
+
+/// Its lengths fill in the Length column and its sort, where the app cannot
+/// measure the file itself; a senseless one is left out.
+#[gpui_kit::test]
+fn a_package_fills_in_lengths_and_their_sort(cx: &mut TestAppContext) {
+    let (fx, _) = sorted(cx, REPLAYS);
+    let texts = drawn(cx, &fx);
+    for wanted in ["12:34", "1:02"] {
+        assert!(texts.iter().any(|t| t == wanted), "{wanted}: {texts:?}");
+    }
+    press_header(cx, &fx, "col-Length");
+    let by_length = order(cx, &fx);
+    assert_eq!(by_length[..3], ["sub", "b.rep", "a.rep"]);
+}
+
+/// A sort needs every file's value, also of those off screen, once each.
+#[gpui_kit::test]
+fn a_sort_asks_about_the_whole_folder_once(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..200).map(|i| format!("f{i:03}.rep")).collect();
+    let files: Vec<(&str, &str)> = (names.iter())
+        .map(|name| (&*name.clone().leak(), r#"{"text": "x"}"#))
+        .collect();
+    let (fx, calls) = sorted(cx, files.leak());
+    press_header(cx, &fx, "col-Map");
+    for _ in 0..4 {
+        cx.update(|cx| cx.refresh_windows());
+        fx.settle(cx);
+    }
+    let asked = calls.lock().unwrap();
+    let mut paths: Vec<String> = (asked.iter())
+        .flat_map(|p| p["paths"].as_array().unwrap().clone())
+        .map(|p| p.to_string())
+        .collect();
+    assert_eq!(paths.len(), 200, "each once");
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 200);
 }

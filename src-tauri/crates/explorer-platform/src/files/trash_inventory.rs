@@ -926,7 +926,7 @@ pub async fn delete<A: Admit>(
                     .restore
                     .as_ref()
                     .ok_or_else(|| AppError::Other(stale_id()))?;
-                super::windows_restore::purge_exact(apartment, &restorable.artifact)
+                super::windows_purge::purge_exact(apartment, &restorable.artifact)
             },
         )
         .await

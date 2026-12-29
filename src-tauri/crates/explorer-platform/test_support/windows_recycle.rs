@@ -5,6 +5,7 @@
 use super::*;
 use crate::files::{
     trash_artifact::RestoreRequest,
+    windows_purge,
     windows_restore::{purge_exact, restore_exact},
 };
 use std::{os::windows::fs::symlink_dir, process::Command};
@@ -13,7 +14,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 /// A Shell thread with a bin the Shell has made, and a folder to work in.
-fn with_recycler(test: impl FnOnce(&mut Recycler, &Path) + Send + 'static) {
+pub(in crate::files) fn with_recycler(test: impl FnOnce(&mut Recycler, &Path) + Send + 'static) {
     std::thread::spawn(|| {
         let mut recycler = Recycler::new().unwrap();
         let root = tempfile::tempdir().unwrap();
@@ -31,7 +32,7 @@ fn with_recycler(test: impl FnOnce(&mut Recycler, &Path) + Send + 'static) {
     .unwrap();
 }
 
-fn payload(success: &TrashSuccess) -> PathBuf {
+pub(in crate::files) fn payload(success: &TrashSuccess) -> PathBuf {
     match success.artifact.as_deref() {
         Some(TrashArtifact::WindowsShell { parsing_name_utf16 }) => {
             OsString::from_wide(parsing_name_utf16).into()
@@ -41,7 +42,7 @@ fn payload(success: &TrashSuccess) -> PathBuf {
 }
 
 /// The record that belongs to `payload`.
-fn record_of(payload: &Path) -> PathBuf {
+pub(in crate::files) fn record_of(payload: &Path) -> PathBuf {
     let name = payload.file_name().unwrap().to_str().unwrap();
     payload.with_file_name(name.replacen("$R", "$I", 1))
 }
@@ -102,7 +103,7 @@ throw "Restore did not bring $path back"
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-fn tree(at: &Path) {
+pub(in crate::files) fn tree(at: &Path) {
     fs::create_dir_all(at.join("nested").join("empty")).unwrap();
     fs::write(at.join("a.txt"), "12345").unwrap();
     fs::write(at.join("nested").join("b.bin"), vec![7; 3000]).unwrap();
@@ -670,6 +671,12 @@ fn recycle_speed() {
                 purge_exact(&recycler.apartment, slow.artifact.as_ref().unwrap()).unwrap()
             });
             files(&tree, 17_000);
+            let again = recycler.rename_into_bin(&tree).unwrap();
+            timed("folder of 17,000: purge, ours", || {
+                windows_purge::purge_exact(&recycler.apartment, again.artifact.as_ref().unwrap())
+                    .unwrap()
+            });
+            files(&tree, 17_000);
             timed("folder of 17,000: delete for good", || {
                 crate::files::windows_removal::remove_tree(&tree).unwrap()
             });
@@ -687,6 +694,19 @@ fn recycle_speed() {
             timed("200 files: purge, Shell", || {
                 for item in &gone {
                     purge_exact(&recycler.apartment, item.artifact.as_ref().unwrap()).unwrap();
+                }
+            });
+            let many = files(&tree, 200);
+            let gone: Vec<_> = (many.iter())
+                .map(|path| recycler.rename_into_bin(path).unwrap())
+                .collect();
+            timed("200 files: purge, ours", || {
+                for item in &gone {
+                    windows_purge::purge_exact(
+                        &recycler.apartment,
+                        item.artifact.as_ref().unwrap(),
+                    )
+                    .unwrap();
                 }
             });
             fs::remove_dir_all(&tree).unwrap();

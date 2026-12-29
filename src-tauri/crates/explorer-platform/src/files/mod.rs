@@ -103,6 +103,8 @@ pub mod windows_io;
 #[cfg(target_os = "windows")]
 pub mod windows_paths;
 #[cfg(windows)]
+mod windows_purge;
+#[cfg(windows)]
 pub mod windows_recycle;
 #[cfg(windows)]
 pub mod windows_removal;

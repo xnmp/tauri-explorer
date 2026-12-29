@@ -34,9 +34,6 @@ pub enum Artwork {
     /// A single-colour WebView glyph ([`glyph_svg`]) painted in `color`
     /// (`#rrggbb`); its own opacities are kept.
     Glyph { name: &'static str, color: String },
-    /// Another artwork as a one-colour silhouette (`filter: brightness(0)
-    /// invert(1)` makes a Quick Open icon white on its accent row).
-    Mono { inner: Box<Artwork>, color: String },
     /// Ready-made SVG markup (colours resolved), cached under `key`, which
     /// must name everything that changes its pixels (the folder preview's
     /// layers).
@@ -78,7 +75,6 @@ impl Artwork {
         match self {
             Artwork::Entry(art) => format!("entry:{art:?}"),
             Artwork::Glyph { name, color } => format!("glyph:{name}:{color}"),
-            Artwork::Mono { inner, color } => format!("mono:{color}:{}", inner.key()),
             Artwork::Markup { key, .. } => format!("markup:{key}"),
             Artwork::Plugin(svg) => {
                 use std::hash::{Hash as _, Hasher as _};
@@ -95,54 +91,9 @@ impl Artwork {
             Artwork::Glyph { name, color } => {
                 glyph_svg(name).map(|svg| svg.replace("currentColor", color))
             }
-            Artwork::Mono { inner, color } => inner.svg().map(|svg| silhouette(&svg, color)),
             Artwork::Markup { svg, .. } | Artwork::Plugin(svg) => Some(svg.clone()),
         }
     }
-}
-
-/// Every colour in `svg` (`#rgb` / `#rrggbb` and `white` / `black`) replaced
-/// by `color`; `none` and opacities are kept, so shapes keep their outline.
-pub fn silhouette(svg: &str, color: &str) -> String {
-    let mut out = String::with_capacity(svg.len());
-    let mut rest = svg;
-    while let Some(i) = rest.find('#') {
-        out.push_str(&rest[..i]);
-        let hex = rest[i + 1..]
-            .chars()
-            .take_while(char::is_ascii_hexdigit)
-            .count();
-        if hex == 3 || hex == 6 {
-            out.push_str(color);
-            rest = &rest[i + 1 + hex..];
-        } else {
-            out.push('#');
-            rest = &rest[i + 1..];
-        }
-    }
-    out.push_str(rest);
-    out.replace("\"white\"", &format!("\"{color}\""))
-        .replace("\"black\"", &format!("\"{color}\""))
-}
-
-/// An entry's icon as a one-colour silhouette in `color`.
-pub fn entry_silhouette(
-    tokens: &Tokens,
-    name: &str,
-    is_dir: bool,
-    color: Rgba,
-    size: f32,
-    cx: &App,
-) -> impl IntoElement {
-    let logical = (size * tokens.scale).round();
-    let inner = Artwork::for_entry(tokens, name, is_dir, false, false, size, cx);
-    artwork_image(
-        Artwork::Mono {
-            inner: Box::new(inner),
-            color: rgb_hex(color),
-        },
-        logical,
-    )
 }
 
 /// A glyph in `color`.
@@ -354,16 +305,7 @@ pub fn hover_swap(
 
 #[cfg(test)]
 mod glyph_tests {
-    use super::{glyph_svg, silhouette};
-
-    #[test]
-    fn a_silhouette_recolours_every_colour_and_keeps_none() {
-        let svg = r##"<path fill="#14773f" stroke="#FFF"/><path fill="none" stroke="white"/><g id="#a"/>"##;
-        assert_eq!(
-            silhouette(svg, "#ffffff"),
-            r##"<path fill="#ffffff" stroke="#ffffff"/><path fill="none" stroke="#ffffff"/><g id="#a"/>"##
-        );
-    }
+    use super::glyph_svg;
 
     /// Every glyph the WebView-parity surfaces draw parses: a broken SVG
     /// would rasterise to nothing, silently.

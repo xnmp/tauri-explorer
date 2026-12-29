@@ -3604,14 +3604,12 @@ fn tile_view_set_size_picks_a_size_and_switches_to_tiles(cx: &mut TestAppContext
         p.read_with(cx, |p, _| p.selected_id()),
         Some("large".into())
     );
-    let tags: Vec<String> = with_window(cx, &fx, |w, _| {
-        gpui_kit::base::test_support::texts(w)
-            .into_iter()
-            .filter(|t| t.visible() && t.text() == "current")
-            .map(|t| t.text().to_string())
+    let checked: Vec<usize> = with_window(cx, &fx, |w, _| {
+        (0..4)
+            .filter(|i| w.try_find(("option-picker-current", *i)).is_some())
             .collect()
     });
-    assert_eq!(tags.len(), 1, "one option is tagged current");
+    assert_eq!(checked, [2], "the option in use has the check mark");
     type_text(cx, &fx, "med");
     assert_eq!(p.read_with(cx, |p, _| p.labels()), ["Medium"]);
     keys(cx, &fx, "enter");
@@ -5083,10 +5081,10 @@ fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppCon
 
 /// DV-P1 (`OptionPicker.svelte`): the picker sits where the command palette
 /// does, `15vh` scaled by the zoom as the WebView's CSS zoom scales viewport
-/// units, and the current option's tag is a padded pill inside its row,
-/// white at 20% under the on-accent text while its row is highlighted.
+/// units, and the current option has a check mark inside its row and a
+/// picture of its size (#2567).
 #[gpui_kit::test]
-fn the_option_picker_sits_at_the_palettes_offset_with_a_current_pill(cx: &mut TestAppContext) {
+fn the_option_picker_sits_at_the_palettes_offset_and_checks_the_current(cx: &mut TestAppContext) {
     let fx = fixture(cx, 3, (1100., 700.), |s| {
         s.zoom_level = 125.;
         s.thumbnail_size = "large".into();
@@ -5111,13 +5109,10 @@ fn the_option_picker_sits_at_the_palettes_offset_with_a_current_pill(cx: &mut Te
     let row = at(cx, "option-picker-item");
     let tag = at(cx, "option-picker-current");
     assert!(row.contains(&tag.origin) && row.contains(&tag.bottom_right()));
-    // 2px + 12px line + 2px, at 125%.
     let h = f32::from(tag.size.height);
-    assert!((h - 16. * 1.25).abs() < 1.5, "tag height {h}");
-    assert!(
-        f32::from(tag.size.width) > 12. * 1.25,
-        "6px padding each side"
-    );
+    assert!((h - 16. * 1.25).abs() < 1.5, "mark height {h}");
+    let glyph = at(cx, "option-picker-glyph");
+    assert!(row.contains(&glyph.origin) && glyph.right() < tag.left());
 }
 
 /// PIX-1213 (d) (`OptionPicker.svelte` `.search-container`): the header is
@@ -5142,13 +5137,11 @@ fn the_option_picker_header_is_as_tall_as_the_webviews(cx: &mut TestAppContext) 
 
 /// PIX-2(j) (`OptionPicker.svelte`): the card is its two 1px borders, the
 /// 59px header (16px padding round the ">"'s 27px line) and its 1px rule,
-/// and the list's 8px padding round 41px rows (10px padding round 14px on
-/// the page's 1.5), every length zoomed unrounded as WebKit lays it out:
-/// 3 + 239 x zoom with Tile View: Set Size's four options (parity
-/// picker-tile-size 210-547 at 140%, picker-tile-size-zoomed 188-488 at
-/// 125%). GPUI rounded each row's padding and line: 335 and 305px.
+/// and the list's 6px padding round 38px rows (#2567), every length zoomed
+/// unrounded as WebKit lays it out: 3 + 223 x zoom with Tile View: Set
+/// Size's four options.
 #[gpui_kit::test]
-fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppContext) {
+fn the_option_picker_is_as_tall_as_its_rows_at_any_zoom(cx: &mut TestAppContext) {
     for zoom in [100_f64, 125., 140.] {
         let fx = fixture(cx, 3, (1100., 900.), move |s| s.zoom_level = zoom);
         run(cx, &fx, CommandId::SetTileSize);
@@ -5157,9 +5150,9 @@ fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppCont
         let height = f32::from(dialog.size.height);
         let slack = if zoom == 100. { 1. } else { 3.5 };
         assert!(
-            (height - (3. + 239. * z)).abs() <= slack,
-            "card {height}px at {zoom}% (WebView {})",
-            3. + 239. * z
+            (height - (3. + 223. * z)).abs() <= slack,
+            "card {height}px at {zoom}%, want {}",
+            3. + 223. * z
         );
         let rows: Vec<Bounds<Pixels>> = (0..4)
             .map(|i: usize| {
@@ -5174,15 +5167,15 @@ fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppCont
         for (i, r) in rows.iter().enumerate() {
             let top = f32::from(r.top() - list.top()) / z;
             assert!(
-                (top - (8. + 41. * i as f32)).abs() <= slack / z,
+                (top - (6. + 38. * i as f32)).abs() <= slack / z,
                 "row {i} at {top} design px at {zoom}%"
             );
             assert!(
-                (r.left() - list.left() - px(8. * z)).abs() <= px(1.),
+                (r.left() - list.left() - px(6. * z)).abs() <= px(1.),
                 "{r:?}"
             );
             assert!(
-                (list.right() - r.right() - px(8. * z)).abs() <= px(1.),
+                (list.right() - r.right() - px(6. * z)).abs() <= px(1.),
                 "{r:?}"
             );
         }
@@ -5202,7 +5195,9 @@ fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppCont
                         Some(Role::Clip)
                     } else if id.starts_with("option-picker-item") {
                         Some(Role::Item)
-                    } else if id.starts_with("option-picker-current") {
+                    } else if id.starts_with("option-picker-current")
+                        || id.starts_with("option-picker-glyph")
+                    {
                         Some(Role::Part)
                     } else {
                         None

@@ -22,6 +22,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
+use crate::domain::option_picker::PickerOption;
 use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
 use crate::domain::sidebar_mode::SidebarMode;
@@ -2285,7 +2286,7 @@ impl WorkspaceView {
         &mut self,
         purpose: OptionPurpose,
         title: &str,
-        options: Vec<crate::domain::option_picker::PickerOption>,
+        options: Vec<PickerOption>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2314,11 +2315,7 @@ impl WorkspaceView {
             .store
             .workspaces
             .iter()
-            .map(|w| crate::domain::option_picker::PickerOption {
-                id: w.id.clone(),
-                label: w.name.clone(),
-                current: false,
-            })
+            .map(|w| PickerOption::plain(&w.id, &w.name))
             .collect();
         self.open_option_picker(
             OptionPurpose::Workspace,

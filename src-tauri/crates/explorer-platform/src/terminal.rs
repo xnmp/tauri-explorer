@@ -22,11 +22,15 @@
 //! running before injecting a `cd`; `terminal_status` answers that.
 
 mod input;
+mod shell;
 
 use crate::error::AppError;
 pub use input::InputReceipt;
 use input::{run_input_writer, TerminalInput};
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+#[cfg(unix)]
+use shell::{wait_pty_readable, Woken};
+use shell::{SharedMaster, Shell};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,12 +38,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 struct TerminalHandle {
     master: SharedMaster,
-    child: SharedChild,
-    /// The spawned shell's pid; used for foreground-process-group busy
-    /// detection. `None` if portable-pty couldn't report it.
-    pid: Option<u32>,
+    shell: Arc<Shell>,
     /// Last cwd the shell reported via OSC 7 (updated from the reader thread).
     shell_cwd: Option<String>,
+    /// Closes with this entry, which wakes the reader thread.
+    #[cfg(unix)]
+    _open: std::io::PipeWriter,
 }
 
 /// Reservation, startup, and the running PTY share one window-owned identity.
@@ -336,87 +340,6 @@ fn remove_if_token(id: u64, token: &Arc<AtomicBool>) {
         .is_some_and(|slot| Arc::ptr_eq(&slot.token, token))
     {
         map.remove(&id);
-    }
-}
-
-type SharedChild = Arc<Mutex<Box<dyn Child + Send + Sync>>>;
-type SharedMaster = Arc<Mutex<Box<dyn MasterPty + Send>>>;
-
-fn terminate_child(child: &mut dyn Child) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let Some(pid) = child.process_id() else {
-            return child.kill();
-        };
-        let _ = child.try_wait()?;
-        let signal_group = |signal| {
-            let result = unsafe { libc::kill(-(pid as i32), signal) };
-            if result == 0 {
-                Ok(())
-            } else {
-                let error = std::io::Error::last_os_error();
-                if error.raw_os_error() == Some(libc::ESRCH) {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            }
-        };
-        signal_group(libc::SIGHUP)?;
-        for _ in 0..5 {
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        signal_group(libc::SIGKILL)
-    }
-    #[cfg(not(unix))]
-    {
-        child.kill()
-    }
-}
-
-fn kill_child(child: &SharedChild) -> std::io::Result<()> {
-    let mut child = child.lock().unwrap_or_else(|error| error.into_inner());
-    terminate_child(child.as_mut())
-}
-
-fn wait_for_child(child: &SharedChild) -> Option<portable_pty::ExitStatus> {
-    loop {
-        let status = child
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .try_wait();
-        match status {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
-            Err(_) => return None,
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wait_pty_readable(master: &SharedMaster, timeout_ms: i32) -> std::io::Result<bool> {
-    // The reader's Arc keeps this stable master (and its fd) alive. Only the
-    // descriptor lookup needs the mutex: holding it during poll can starve
-    // status/resize indefinitely as the idle reader repeatedly reacquires it.
-    let fd = {
-        let master = master.lock().unwrap_or_else(|error| error.into_inner());
-        master
-            .as_raw_fd()
-            .ok_or_else(|| std::io::Error::other("PTY master has no file descriptor"))?
-    };
-    let mut poll_fd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let result = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
-    if result < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(result > 0)
     }
 }
 
@@ -750,19 +673,18 @@ fn spawn_shell_with(
         install_zsh_shim(&mut cmd, launch.cache_root.as_deref());
     }
 
-    let mut child = pair
+    let child = pair
         .slave
         .spawn_command(cmd)
         .map_err(|e| AppError::Other(format!("shell spawn failed: {e}")))?;
     // The slave fd stays open in the child; drop our copy so EOF propagates.
     drop(pair.slave);
 
-    let pid = child.process_id();
+    let shell_process = Arc::new(Shell::of(child.as_ref()));
     let mut reader = match pair.master.try_clone_reader() {
         Ok(reader) => reader,
         Err(error) => {
-            let _ = terminate_child(child.as_mut());
-            let _ = child.wait();
+            shell_process.abandon(child);
             remove_if_token(id, &token);
             return Err(AppError::Other(format!("pty reader failed: {error}")));
         }
@@ -770,15 +692,23 @@ fn spawn_shell_with(
     let writer = match pair.master.take_writer() {
         Ok(writer) => writer,
         Err(error) => {
-            let _ = terminate_child(child.as_mut());
-            let _ = child.wait();
+            shell_process.abandon(child);
             remove_if_token(id, &token);
             return Err(AppError::Other(format!("pty writer failed: {error}")));
         }
     };
     let (input_sender, input_receiver) = std::sync::mpsc::channel();
+    #[cfg(unix)]
+    let (reader_open, open) = match std::io::pipe() {
+        Ok(ends) => ends,
+        Err(error) => {
+            shell_process.abandon(child);
+            remove_if_token(id, &token);
+            return Err(AppError::Other(format!("pty wake pipe failed: {error}")));
+        }
+    };
 
-    let child = {
+    let _reader_master = {
         let mut map = terminals()
             .lock()
             .map_err(|e| AppError::Other(format!("terminals registry lock poisoned: {e}")))?;
@@ -789,13 +719,11 @@ fn spawn_shell_with(
         });
         if publish.is_none() {
             drop(map);
-            let _ = terminate_child(child.as_mut());
-            let _ = child.wait();
+            shell_process.abandon(child);
             return Err(AppError::Other(format!(
                 "terminal {id} startup was cancelled"
             )));
         }
-        let child = Arc::new(Mutex::new(child));
         let master = Arc::new(Mutex::new(pair.master));
         let slot = publish.expect("checked above");
         // Attach under the registry lock: held typeahead enters the channel
@@ -803,19 +731,23 @@ fn spawn_shell_with(
         slot.input.attach(input_sender);
         slot.phase = TerminalPhase::Running(TerminalHandle {
             master: master.clone(),
-            child: child.clone(),
-            pid,
+            shell: shell_process.clone(),
             shell_cwd: None,
+            #[cfg(unix)]
+            _open: open,
         });
-        (child, master)
+        master
     };
-    let (child, _reader_master) = child;
 
     let writer_token = token.clone();
     std::thread::spawn(move || run_input_writer(writer, input_receiver, &writer_token));
 
+    // The threads' names tell whose they are: 15 bytes of them show.
+    let thread = |name: &str| std::thread::Builder::new().name(format!("term-{name}-{id}"));
     let reader_token = token.clone();
-    std::thread::spawn(move || {
+    let read_output = move || {
+        #[cfg(unix)]
+        let mut open = Some(reader_open);
         let mut buf = [0u8; 8192];
         let mut pending: Vec<u8> = Vec::new();
         let mut scanner = Osc7Scanner::new();
@@ -825,9 +757,14 @@ fn spawn_shell_with(
                 if reader_token.load(Ordering::Relaxed) {
                     break;
                 }
-                match wait_pty_readable(&_reader_master, 50) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
+                match wait_pty_readable(&_reader_master, open.as_ref()) {
+                    Ok(Woken::Output) => {}
+                    // Cancelled, or the shell ended by itself: then what it
+                    // left running may still write, and only that ends it.
+                    Ok(Woken::Closed) => {
+                        open = None;
+                        continue;
+                    }
                     Err(_) => break,
                 }
             }
@@ -874,15 +811,16 @@ fn spawn_shell_with(
                 }
             }
         }
-    });
-
-    std::thread::spawn(move || {
-        let code = wait_for_child(&child).map(|status| status.exit_code());
+    };
+    let wait_for_exit = move || {
+        let code = shell_process.wait(child).map(|status| status.exit_code());
         remove_if_token(id, &token);
         if !token.load(Ordering::Relaxed) {
             on_exit(code);
         }
-    });
+    };
+    thread("out").spawn(read_output).expect("a thread");
+    thread("exit").spawn(wait_for_exit).expect("a thread");
 
     Ok(TerminalSpawnInfo {
         id,
@@ -900,21 +838,21 @@ fn spawn_shell_with(
 pub fn on_window_destroyed(label: &str) {
     // Returns (): recover the registry rather than panic on a poisoned lock.
     let mut map = terminals().lock().unwrap_or_else(|e| e.into_inner());
-    let mut children = Vec::new();
+    let mut shells = Vec::new();
     map.retain(|_, slot| {
         if slot.window_label != label {
             return true;
         }
         slot.token.store(true, Ordering::Relaxed);
         if let TerminalPhase::Running(handle) = &slot.phase {
-            children.push(handle.child.clone());
+            shells.push(handle.shell.clone());
             return true;
         }
         false
     });
     drop(map);
-    for child in children {
-        let _ = kill_child(&child);
+    for shell in shells {
+        let _ = shell.kill();
     }
 }
 
@@ -1075,8 +1013,9 @@ pub async fn terminal_kill(window_label: String, id: u64) -> Result<(), AppError
         slot.token.store(true, Ordering::Relaxed);
         drop(map);
         match slot.phase {
-            TerminalPhase::Running(handle) => kill_child(&handle.child)
-                .map_err(|e| AppError::Other(format!("pty kill failed: {e}"))),
+            TerminalPhase::Running(handle) => {
+                (handle.shell.kill()).map_err(|e| AppError::Other(format!("pty kill failed: {e}")))
+            }
             TerminalPhase::Reserved | TerminalPhase::Starting => Ok(()),
         }
     })
@@ -1089,7 +1028,11 @@ pub async fn terminal_kill(window_label: String, id: u64) -> Result<(), AppError
 pub async fn terminal_status(window_label: String, id: u64) -> Result<TerminalStatus, AppError> {
     crate::executor::spawn_blocking(move || {
         let (master, pid, cwd) = running(id, &window_label, |handle| {
-            (handle.master.clone(), handle.pid, handle.shell_cwd.clone())
+            (
+                handle.master.clone(),
+                handle.shell.pid,
+                handle.shell_cwd.clone(),
+            )
         })?;
         let master = master.lock().unwrap_or_else(|error| error.into_inner());
         Ok(TerminalStatus {
@@ -1123,7 +1066,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn running_child(id: u64) -> SharedChild {
+    fn running_shell(id: u64) -> Arc<Shell> {
         let map = terminals()
             .lock()
             .unwrap_or_else(|error| error.into_inner());
@@ -1131,12 +1074,12 @@ mod tests {
         let TerminalPhase::Running(handle) = &slot.phase else {
             panic!("terminal not running")
         };
-        handle.child.clone()
+        handle.shell.clone()
     }
 
     #[cfg(unix)]
     fn kill_test_terminal(id: u64) {
-        let _ = kill_child(&running_child(id));
+        let _ = running_shell(id).kill();
     }
 
     #[test]
@@ -1227,15 +1170,17 @@ mod tests {
             .unwrap();
         assert_eq!(ready.trim(), "ready");
 
-        let child: SharedChild = Arc::new(Mutex::new(Box::new(child)));
-        kill_child(&child).unwrap();
-        let status = child.lock().unwrap().wait().unwrap();
+        let shell = Arc::new(Shell::of(&child));
+        let waiting = shell.clone();
+        let waiter = std::thread::spawn(move || waiting.wait(Box::new(child)));
+        shell.kill().unwrap();
+        let status = waiter.join().unwrap().unwrap();
         assert_ne!(status.exit_code(), 0);
     }
 
     #[test]
     #[cfg(unix)]
-    fn waiter_releases_child_lock_while_process_remains_alive() {
+    fn a_shell_can_be_killed_while_a_thread_waits_for_it() {
         use std::io::BufRead;
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
@@ -1262,16 +1207,121 @@ mod tests {
             .unwrap();
         assert_eq!(ready.trim(), "ready");
 
-        let child: SharedChild = Arc::new(Mutex::new(Box::new(child)));
-        let waiter_child = child.clone();
+        let shell = Arc::new(Shell::of(&child));
+        let waiting = shell.clone();
         let (done_tx, done_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = wait_for_child(&waiter_child);
+            let _ = waiting.wait(Box::new(child));
             let _ = done_tx.send(());
         });
         std::thread::sleep(Duration::from_millis(50));
-        kill_child(&child).unwrap();
+        shell.kill().unwrap();
         assert!(done_rx.recv_timeout(Duration::from_secs(3)).is_ok());
+    }
+
+    /// How often the threads of terminal `id` have gone to sleep; `None` once
+    /// one of them has ended.
+    #[cfg(target_os = "linux")]
+    fn sleeps(id: u64) -> Option<u64> {
+        let names = [format!("term-out-{id}"), format!("term-exit-{id}")];
+        let mut found = Vec::new();
+        for task in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+            let read = |file: &str| std::fs::read_to_string(task.path().join(file));
+            let (Ok(name), Ok(status)) = (read("comm"), read("status")) else {
+                continue;
+            };
+            if names.iter().any(|own| *own == name.trim_end()) {
+                let line = status.lines().find_map(|line| {
+                    line.strip_prefix("voluntary_ctxt_switches:")?
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                });
+                found.push(line.unwrap());
+            }
+        }
+        (found.len() == names.len()).then(|| found.iter().sum())
+    }
+
+    /// #2605: a terminal nobody uses wakes nothing. Its threads used to look
+    /// for output and the shell's end 70 times a second.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_idle_terminal_sleeps() {
+        const OWNER: &str = "idle-owner";
+        let (output, heard) = mpsc::channel::<String>();
+        let (id, token) = reserve_started(OWNER);
+        let output = move |text| {
+            let _ = output.send(text);
+        };
+        let shell = hermetic_shell();
+        spawn_shell_with(
+            &shell,
+            id,
+            OWNER.into(),
+            token,
+            None,
+            80,
+            24,
+            output,
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+        // Until the prompt is out and the shell waits for a line.
+        while heard.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        let before = sleeps(id).expect("both threads run");
+        std::thread::sleep(Duration::from_millis(1500));
+        let woken = sleeps(id).expect("both threads run") - before;
+        assert!(woken <= 2, "{woken} times in 1.5 s");
+        on_window_destroyed(OWNER);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while sleeps(id).is_some() {
+            assert!(std::time::Instant::now() < deadline, "its threads end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// #2605: closing a terminal ends its reader though a program that left
+    /// the shell's group still holds the terminal open.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn closing_a_terminal_ends_its_reader_while_a_program_holds_it() {
+        const OWNER: &str = "held-owner";
+        let (output, heard) = mpsc::channel::<String>();
+        let (id, token) = reserve_started(OWNER);
+        let output = move |text| {
+            let _ = output.send(text);
+        };
+        let shell = hermetic_shell();
+        spawn_shell_with(
+            &shell,
+            id,
+            OWNER.into(),
+            token,
+            None,
+            80,
+            24,
+            output,
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+        let line = b"setsid sh -c 'trap \"\" HUP; echo he''ld; sleep 20' &\n";
+        write_terminal(id, OWNER, 0, line.to_vec()).unwrap();
+        let mut said = String::new();
+        while !said.contains("held\r") {
+            said += &heard.recv_timeout(Duration::from_secs(10)).expect(&said);
+        }
+        on_window_destroyed(OWNER);
+        // The reader owns the sender, so its end closes the channel.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            match heard.recv_timeout(Duration::from_millis(50)) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                _ => assert!(std::time::Instant::now() < deadline, "the reader ends"),
+            }
+        }
     }
 
     #[test]
@@ -1292,7 +1342,7 @@ mod tests {
         )
         .unwrap();
         let (master, shell_pid) = running(id, "job-control-owner", |handle| {
-            (handle.master.clone(), handle.pid.unwrap())
+            (handle.master.clone(), handle.shell.pid.unwrap())
         })
         .unwrap();
         write_terminal(
@@ -1715,7 +1765,7 @@ mod tests {
             |_| {},
         )
         .expect("spawn the user's shell in a PTY");
-        let pid = running(id, OWNER, |handle| handle.pid)
+        let pid = running(id, OWNER, |handle| handle.shell.pid)
             .unwrap()
             .expect("the PTY reports its shell's pid") as libc::pid_t;
 
@@ -2273,7 +2323,7 @@ mod tests {
                 panic!("not running")
             };
             let master = handle.master.lock().unwrap();
-            is_busy(master.as_ref(), handle.pid)
+            is_busy(master.as_ref(), handle.shell.pid)
         };
 
         // Let the shell reach its prompt.

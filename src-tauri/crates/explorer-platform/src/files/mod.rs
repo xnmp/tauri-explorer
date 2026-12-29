@@ -96,6 +96,8 @@ pub mod video_info;
 pub mod watch_observation;
 #[cfg(windows)]
 pub mod windows_copy;
+#[cfg(target_os = "windows")]
+mod windows_drives;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]

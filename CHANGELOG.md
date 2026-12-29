@@ -2,6 +2,38 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.60.0 — 2026-12-30
+
+Panes that move into other tabs, drives by name on their tabs, and an app that rests when
+you do.
+
+### Added
+
+- Drop a pane on another tab's title and it goes into that tab, beside the pane that is
+  active there. Near the title's edges, between tabs or on the empty strip it still
+  becomes a tab of its own. This works on another window's tabs too (#2594).
+- The shortcut that opens the large preview (`Ctrl+Enter`) also closes it (#2602).
+
+### Changed
+
+- The tab, pane title and window title of a removable drive show its name, as the
+  sidebar does (#2595).
+- Windows: in the narrow sidebar, each drive's icon has its letter (#2597).
+- The large preview opens at once on a picture it showed before (#2598).
+- The app wakes the processor far less while idle. With a terminal, a repository and one
+  search open, it woke about 13 times a second instead of 96 in our test on Linux (#2605).
+- Windows: large folders are removed from the Recycle Bin by the app itself on a local
+  NTFS drive, about five times faster in our tests. Windows still removes anything
+  else (#2599).
+
+### Fixed
+
+- Windows: the app no longer starts PowerShell every few seconds to list the drives, which
+  could also show an error while Windows was shutting down (#2604).
+- A click on the picture or beside it closes the full screen preview again, and `Ctrl+W`
+  there closes the pane or tab (#2593).
+- The Images view no longer enlarges small pictures, and wide pictures are sharp (#2592).
+
 ## v0.59.0 — 2026-12-29
 
 Panes that move between windows, a calmer command palette, and large folders that go

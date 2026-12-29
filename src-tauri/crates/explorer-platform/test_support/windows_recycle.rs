@@ -298,6 +298,12 @@ fn links_cloud_files_and_special_folders_are_left_to_the_shell() {
         attributes(&known, FILE_ATTRIBUTE_READONLY);
         let reason = declines(recycler, root, &known);
         assert!(reason.contains("system"), "{reason}");
+        // The Shell asks before it deletes one of these.
+        let system = root.join("system.txt");
+        fs::write(&system, "x").unwrap();
+        attributes(&system, FILE_ATTRIBUTE_SYSTEM);
+        let reason = declines(recycler, root, &system);
+        assert!(reason.contains("system"), "{reason}");
         attributes(&known, FILE_FLAGS_AND_ATTRIBUTES(0x80));
 
         // A link inside goes along, and what it leads to stays.
@@ -354,11 +360,11 @@ fn an_item_in_the_bin_is_not_recycled_again() {
 #[test]
 fn delete_falls_back_to_the_shell_and_still_gives_a_receipt() {
     with_recycler(|recycler, root| {
-        let path = root.join("system.txt");
+        let path = root.join("offline.txt");
         fs::write(&path, "bytes").unwrap();
-        attributes(&path, FILE_ATTRIBUTE_SYSTEM);
+        attributes(&path, FILE_ATTRIBUTE_OFFLINE);
         let reason = declines(recycler, root, &path);
-        assert!(reason.contains("system"), "{reason}");
+        assert!(reason.contains("cloud"), "{reason}");
         let letter = drive_letter(root).unwrap();
         recycler.bins.insert(letter, Bin::of_drive(letter));
         let used = |recycler: &Recycler| recycler.bins[&letter].as_ref().unwrap().used;

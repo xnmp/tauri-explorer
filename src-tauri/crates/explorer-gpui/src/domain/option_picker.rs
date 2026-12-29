@@ -13,6 +13,18 @@ pub struct PickerOption {
     pub glyph: Option<OptionGlyph>,
 }
 
+impl PickerOption {
+    /// One that is not the current choice, with its name alone.
+    pub fn plain(id: &str, label: &str) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            current: false,
+            glyph: None,
+        }
+    }
+}
+
 /// A small picture of what an option does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionGlyph {

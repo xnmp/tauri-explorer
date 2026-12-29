@@ -1,6 +1,8 @@
 //! Quick Open (Ctrl+P) and the command palette (Ctrl+Shift+P): one modal
 //! list with a query input, keyboard selection and a background search.
 
+pub mod palette;
+
 use std::rc::Rc;
 
 use futures::StreamExt as _;
@@ -17,6 +19,7 @@ use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::palette::{self as grouping, matched, matched_name, Section};
 use crate::domain::pointer_intent::PointerIntent;
+use crate::domain::preview::DockMode;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
 use crate::domain::row_window::Rows;
 use crate::domain::theme::Rgba;
@@ -26,9 +29,9 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::frac_rows;
 use crate::ui::icons;
-use crate::ui::palette::{self, LIST_PADDING, ROW};
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
+use palette::{self, LIST_PADDING, ROW};
 
 /// Rows PageUp/PageDown move (`palette-page-keys.spec.ts`).
 pub const PAGE_ROWS: isize = 10;
@@ -1179,7 +1182,13 @@ impl Value {
                 .1
                 .into(),
             CommandId::SwitchLayout => state.layouts.resolve(&settings.layout_theme).name.clone(),
-            CommandId::CyclePreviewPanePosition => settings.dock_mode().label().into(),
+            CommandId::CyclePreviewPanePosition => match settings.dock_mode() {
+                DockMode::Right => "Right",
+                DockMode::Bottom => "Bottom",
+                DockMode::Top => "Top",
+                DockMode::Auto => "Auto",
+            }
+            .into(),
             CommandId::SetListColumns => current(option_picker::list_column_options(
                 settings.list_view_columns,
             ))?,

@@ -2314,12 +2314,7 @@ impl WorkspaceView {
             .store
             .workspaces
             .iter()
-            .map(|w| crate::domain::option_picker::PickerOption {
-                id: w.id.clone(),
-                label: w.name.clone(),
-                current: false,
-                glyph: None,
-            })
+            .map(|w| PickerOption::plain(&w.id, &w.name))
             .collect();
         self.open_option_picker(
             OptionPurpose::Workspace,

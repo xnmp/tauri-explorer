@@ -14,7 +14,7 @@ use crate::domain::option_picker::{OptionGlyph, OptionList, PickerOption};
 use crate::domain::palette::matched;
 use crate::domain::thumbnails::ThumbnailSize;
 use crate::ui::field::{prompt_placeholder, Prompt};
-use crate::ui::palette::{self, LIST_PADDING, ROW};
+use crate::ui::picker::palette::{self, LIST_PADDING, ROW};
 use crate::ui::picker::{bare_input, modal_backdrop, modal_card, reveal_scroll_item, top_offset};
 use crate::ui::theme::{hsla, Tokens};
 

@@ -21,7 +21,7 @@ use crate::ui::button::Unavailable as _;
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
-use crate::ui::palette;
+use crate::ui::picker::palette;
 use crate::ui::picker::{bare_input, modal_backdrop, modal_card};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;

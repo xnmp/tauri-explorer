@@ -38,7 +38,6 @@ pub mod mutations;
 pub mod open_with;
 pub mod opened;
 pub mod option_picker;
-pub mod palette;
 pub mod pane;
 mod pane_grip;
 mod pane_title;

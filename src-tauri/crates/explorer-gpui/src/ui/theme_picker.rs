@@ -16,7 +16,7 @@ use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::frac_rows;
-use crate::ui::palette::{self, LIST_PADDING};
+use crate::ui::picker::palette::{self, LIST_PADDING};
 use crate::ui::picker::{bare_input, modal_backdrop, modal_card, top_offset};
 use crate::ui::theme::{self, hsla, Tokens};
 

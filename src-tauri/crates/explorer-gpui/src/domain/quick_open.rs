@@ -342,6 +342,18 @@ pub fn display_path(full: &str, cwd: &str) -> String {
     }
 }
 
+/// The folder a row is in, as [`display_path`] spells it: empty for what is
+/// right in `cwd`.
+pub fn display_folder(full: &str, cwd: &str) -> String {
+    let shown = display_path(full, cwd);
+    let trimmed = shown.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
+        Some(0) => trimmed[..1].to_string(),
+        Some(at) => trimmed[..at].to_string(),
+        None => String::new(),
+    }
+}
+
 /// Keeps a highlight inside `len` rows (`clampSelection`).
 pub fn clamp_selection(index: usize, len: usize) -> usize {
     if index >= len {

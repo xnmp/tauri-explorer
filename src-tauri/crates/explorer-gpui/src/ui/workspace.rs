@@ -22,6 +22,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
+use crate::domain::option_picker::PickerOption;
 use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
 use crate::domain::sidebar_mode::SidebarMode;
@@ -50,7 +51,7 @@ use crate::ui::jobs_panel::JobsView;
 use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
-use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
+use crate::ui::pane::{EntryDrag, Luggage, PaneEvent, PaneView};
 use crate::ui::pane_grip::{Moves, PaneGrip};
 use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
@@ -74,6 +75,8 @@ mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
+pub mod transfer;
+pub use transfer::{Arrival, Transfer};
 
 pub(super) use home::Home;
 pub use notices::ShowToast;
@@ -404,7 +407,7 @@ impl WorkspaceView {
         start: String,
         view_mode: Option<crate::domain::navigation::ViewMode>,
         restore_window: Option<SavedWindow>,
-        tab_seed: Option<(SavedTab, Vec<ExpandedPaths>)>,
+        tab_seed: Option<Transfer>,
         picker: Option<(
             crate::domain::file_picker::PickerRequest,
             futures::channel::oneshot::Sender<PickerAnswer>,
@@ -612,11 +615,9 @@ impl WorkspaceView {
         if let Some(saved) = restore_window {
             view.next_pane = 1;
             view.apply_saved_window(saved, window, cx);
-        } else if let Some((seed, peeks)) = tab_seed {
+        } else if let Some(moving) = tab_seed {
             view.next_pane = 1;
-            let (root, active, name) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
-            view.model = Workspace::from_tabs(vec![(root, active)], 0);
-            view.model.set_tab_name(0, name);
+            view.start_with(moving, window, cx);
             view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
@@ -822,7 +823,7 @@ impl WorkspaceView {
         let mut peeks = peeks.iter();
         let root = saved
             .layout
-            .map(&mut |leaf| self.materialize_leaf(leaf, peeks.next(), eager, window, cx));
+            .map(&mut |leaf| self.materialize_leaf(leaf, peeks.next(), None, eager, window, cx));
         let panes = root.panes();
         let active = *panes.get(saved.active_leaf).unwrap_or(&panes[0]);
         (root, active, saved.name)
@@ -832,6 +833,7 @@ impl WorkspaceView {
         &mut self,
         leaf: SavedLeaf,
         peeks: Option<&ExpandedPaths>,
+        luggage: Option<Luggage>,
         eager: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -842,8 +844,13 @@ impl WorkspaceView {
             true => &AppState::get(cx).home,
             false => &leaf.path,
         };
-        let mut state = self.initial_pane_state(path, cx);
-        if let Some(mode) = leaf.view {
+        // A pane brought along goes on as it was; a home screen starts anew.
+        let luggage = luggage.filter(|_| !home);
+        let mut state = match &luggage {
+            Some(luggage) => luggage.state.clone(),
+            None => self.initial_pane_state(path, cx),
+        };
+        if let Some(mode) = leaf.view.filter(|_| luggage.is_none()) {
             state.view = mode;
         }
         if let Some(id) = leaf.file_view {
@@ -864,6 +871,9 @@ impl WorkspaceView {
         // off.
         if let Some(root) = leaf.git_graph {
             pane.update(cx, |p, cx| p.restore_graph_or_hide(&root, cx));
+        }
+        if let Some(luggage) = luggage {
+            pane.update(cx, |p, _| p.unpack(luggage));
         }
         id
     }
@@ -917,26 +927,6 @@ impl WorkspaceView {
             },
             peeks,
         ))
-    }
-
-    /// Captures what is about to move to another window.
-    pub fn capture_leaving(
-        &self,
-        what: Leaving,
-        cx: &App,
-    ) -> Option<(SavedTab, Vec<ExpandedPaths>)> {
-        let pane = match what {
-            Leaving::Tab(index) => return self.capture_tab(index, cx),
-            Leaving::Pane(pane) => pane,
-        };
-        self.model.tab_of(pane)?;
-        let (leaf, expanded) = self.capture_leaf(pane, cx);
-        let alone = SavedTab {
-            layout: crate::domain::pane_tree::Node::Leaf(leaf),
-            active_leaf: 0,
-            name: None,
-        };
-        Some((alone, vec![expanded]))
     }
 
     /// Captures this whole window's tabs and split layouts for persistence.
@@ -1571,62 +1561,6 @@ impl WorkspaceView {
     /// This window's session / registry client id (`window_id().as_u64()`).
     pub fn client_id(&self) -> u64 {
         self.client
-    }
-
-    /// Adopts a tab transferred from another window (#2007), materializing its
-    /// full split layout and Folder Peek state with fresh pane IDs and live
-    /// watchers, then activates it.
-    pub fn adopt_tab(
-        &mut self,
-        saved: SavedTab,
-        peeks: Vec<ExpandedPaths>,
-        at: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.end_address_edit(window, cx);
-        let (root, active, name) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
-        let idx = at.map_or(self.model.tabs().len(), |at| {
-            at.min(self.model.tabs().len())
-        });
-        self.model.insert_tab_at(idx, root, active);
-        self.model.set_tab_name(self.model.active_index(), name);
-        self.tabs.clear_reveal();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
-        cx.notify();
-    }
-
-    /// Removes a tab or pane whose ownership has already been confirmed by
-    /// another window (#2007). Does NOT push onto `closed_tabs`. If it was the
-    /// last tab, closes this window without recording it there either.
-    pub fn remove_transferred(
-        &mut self,
-        what: Leaving,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tabs = self.model.tabs().len();
-        if matches!(what, Leaving::Tab(index) if index >= tabs) {
-            return;
-        }
-        if matches!(what, Leaving::Tab(_)) && tabs <= 1 {
-            AppState::mark_window_closing_recorded(self.client, cx);
-            window.remove_window();
-            return;
-        }
-        self.end_address_edit(window, cx);
-        let closed = match what {
-            Leaving::Tab(index) => self.model.close_tab(index),
-            Leaving::Pane(pane) => self.model.close_pane(pane),
-        };
-        if let Closed::Panes(ids) = closed {
-            self.remove_pane_entities(&ids);
-        }
-        self.prune_closed_panes();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
-        cx.notify();
     }
 
     /// Snapshots and closes tab `index`.
@@ -2285,7 +2219,7 @@ impl WorkspaceView {
         &mut self,
         purpose: OptionPurpose,
         title: &str,
-        options: Vec<crate::domain::option_picker::PickerOption>,
+        options: Vec<PickerOption>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2314,11 +2248,7 @@ impl WorkspaceView {
             .store
             .workspaces
             .iter()
-            .map(|w| crate::domain::option_picker::PickerOption {
-                id: w.id.clone(),
-                label: w.name.clone(),
-                current: false,
-            })
+            .map(|w| PickerOption::plain(&w.id, &w.name))
             .collect();
         self.open_option_picker(
             OptionPurpose::Workspace,
@@ -3287,10 +3217,11 @@ impl WorkspaceView {
         self.pane_names(&panes, cx).swap_remove(at).into()
     }
 
-    /// What drags pane `id` to another place in its tab, if it has one.
+    /// What drags pane `id` to another place in its tab, or out of it. One by
+    /// itself can still go to another window (#2591).
     fn pane_grip(&self, id: PaneId, this: &WeakEntity<Self>, cx: &App) -> Option<PaneGrip> {
         let panes = self.staying(self.model.active_tab()).panes();
-        (panes.len() > 1 && panes.contains(&id))
+        (panes.contains(&id) && self.file_picker.is_none())
             .then(|| PaneGrip::new(Moves::Pane(id), self.pane_name(id, cx), this.clone()))
             .map(|grip| self.carried_by_strips(grip, id, cx))
     }

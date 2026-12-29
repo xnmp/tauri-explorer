@@ -189,6 +189,8 @@ pub struct BackendCells {
     pub id: String,
     pub extensions: Vec<String>,
     pub method: String,
+    pub sortable: bool,
+    pub supplies_length: bool,
 }
 
 impl BackendCells {

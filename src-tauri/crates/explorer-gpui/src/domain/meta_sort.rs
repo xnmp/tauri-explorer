@@ -1,9 +1,15 @@
 //! Sorting by values that are not in the listing (`sortEntries` "length",
 //! #1531, "opened", #1525, and "resolution", #2275): these values resolve
-//! after the folder is listed, so the order is recomputed as they land.
+//! after the folder is listed, so the order is recomputed as they land. A
+//! package's column sorts the same way (#2279).
 //! Pure: the pane supplies each row's value.
 
+use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
 use explorer_core::SortDirection;
+pub use explorer_platform::installed_plugins::ui_protocol::SortValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetaField {
@@ -16,6 +22,59 @@ pub enum MetaField {
     /// Pixel count (#2275); entries without one sort last in both
     /// directions.
     Resolution,
+    /// A package's column; files it has no value for sort last in both
+    /// directions.
+    Plugin(PluginSort),
+}
+
+/// A package's column a folder is sorted by, as a saved sort spells it:
+/// `plugin:<package>:<column>`. Small to copy, since sorts are; the few
+/// spellings a session meets are kept for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PluginSort(&'static str);
+
+const PLUGIN_SORT: &str = "plugin:";
+
+impl PluginSort {
+    /// The sort by the column `key` (`<package>:<column>`).
+    pub fn by(key: &str) -> Self {
+        Self::keep(&format!("{PLUGIN_SORT}{key}"))
+    }
+
+    pub fn from_wire(wire: &str) -> Option<Self> {
+        let key = wire.strip_prefix(PLUGIN_SORT)?;
+        (!key.is_empty() && key.len() <= 512).then(|| Self::keep(wire))
+    }
+
+    pub fn wire(self) -> &'static str {
+        self.0
+    }
+
+    pub fn key(self) -> &'static str {
+        &self.0[PLUGIN_SORT.len()..]
+    }
+
+    fn keep(wire: &str) -> Self {
+        static KEPT: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = kept.get_or_insert_default();
+        if let Some(known) = kept.get(wire) {
+            return Self(known);
+        }
+        let new: &'static str = Box::leak(wire.into());
+        kept.insert(new);
+        Self(new)
+    }
+}
+
+/// Numbers before text; text without regard to case.
+fn compare(a: &SortValue, b: &SortValue) -> Ordering {
+    match (a, b) {
+        (SortValue::Number(a), SortValue::Number(b)) => a.total_cmp(b),
+        (SortValue::Number(_), SortValue::Text(_)) => Ordering::Less,
+        (SortValue::Text(_), SortValue::Number(_)) => Ordering::Greater,
+        (SortValue::Text(a), SortValue::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+    }
 }
 
 /// One row to order: its listing index, whether it is a folder, its place
@@ -26,15 +85,22 @@ pub struct Row {
     pub index: u32,
     pub is_dir: bool,
     pub name_rank: usize,
-    pub value: Option<f64>,
+    pub value: Option<SortValue>,
 }
 
 /// The listing indices in display order: folders first, then by `field`.
 pub fn order(mut rows: Vec<Row>, field: MetaField, direction: SortDirection) -> Vec<u32> {
     let ascending = direction == SortDirection::Asc;
-    let known = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
+    fn known(value: &Option<SortValue>, field: MetaField) -> Option<&SortValue> {
+        value.as_ref().filter(|value| match value {
+            SortValue::Number(v) => {
+                v.is_finite() && (*v >= 0.0 || matches!(field, MetaField::Plugin(_)))
+            }
+            SortValue::Text(_) => true,
+        })
+    }
+    let unknown_last = field != MetaField::Length;
     rows.sort_by(|a, b| {
-        use std::cmp::Ordering;
         // Folders always first.
         if a.is_dir != b.is_dir {
             return if a.is_dir {
@@ -46,16 +112,16 @@ pub fn order(mut rows: Vec<Row>, field: MetaField, direction: SortDirection) -> 
         let (va, vb) = match field {
             // A folder has no length (`kind === "file"`).
             MetaField::Length if a.is_dir => (None, None),
-            _ => (known(a.value), known(b.value)),
+            _ => (known(&a.value, field), known(&b.value, field)),
         };
         let by_name = || a.name_rank.cmp(&b.name_rank);
-        let comparison = match (field, va, vb) {
-            (MetaField::Opened | MetaField::Resolution, Some(_), None) => return Ordering::Less,
-            (MetaField::Opened | MetaField::Resolution, None, Some(_)) => return Ordering::Greater,
-            (_, Some(x), Some(y)) => x.total_cmp(&y).then_with(by_name),
-            (_, Some(_), None) => Ordering::Less,
-            (_, None, Some(_)) => Ordering::Greater,
-            (_, None, None) => by_name(),
+        let comparison = match (va, vb) {
+            (Some(_), None) if unknown_last => return Ordering::Less,
+            (None, Some(_)) if unknown_last => return Ordering::Greater,
+            (Some(x), Some(y)) => compare(x, y).then_with(by_name),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => by_name(),
         };
         if ascending {
             comparison
@@ -86,7 +152,7 @@ mod tests {
                         .position(|n| *n == name.to_lowercase())
                         .unwrap()
                 },
-                value: *value,
+                value: value.map(SortValue::Number),
             })
             .collect()
     }
@@ -165,6 +231,44 @@ mod tests {
                 "notes.md"
             ]
         );
+    }
+
+    /// Numbers (also negative ones) before text, text without regard to case,
+    /// and files without a value last both ways.
+    #[test]
+    fn a_plugins_values_are_numbers_or_text() {
+        let number = |v| Some(SortValue::Number(v));
+        let text = |v: &str| Some(SortValue::Text(v.into()));
+        let values = [
+            text("Lost Temple"),
+            None,
+            number(12.0),
+            text("fighting spirit"),
+            number(-3.0),
+        ];
+        let rows = || {
+            let rows = values.iter().enumerate();
+            rows.map(|(i, value)| Row {
+                index: i as u32,
+                is_dir: false,
+                name_rank: i,
+                value: value.clone(),
+            })
+            .collect()
+        };
+        let field = MetaField::Plugin(PluginSort::by("test.replays:map"));
+        assert_eq!(order(rows(), field, SortDirection::Asc), [4, 2, 3, 0, 1]);
+        assert_eq!(order(rows(), field, SortDirection::Desc), [0, 3, 2, 4, 1]);
+    }
+
+    #[test]
+    fn a_plugin_sort_keeps_its_spelling() {
+        let sort = PluginSort::by("test.replays:map");
+        assert_eq!(sort.wire(), "plugin:test.replays:map");
+        assert_eq!(sort.key(), "test.replays:map");
+        assert_eq!(PluginSort::from_wire(sort.wire()), Some(sort));
+        assert_eq!(PluginSort::from_wire("plugin:"), None);
+        assert_eq!(PluginSort::from_wire("size"), None);
     }
 
     #[test]

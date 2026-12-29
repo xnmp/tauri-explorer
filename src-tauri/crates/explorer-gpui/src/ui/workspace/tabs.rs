@@ -20,7 +20,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{FocusReturn, TabAction, WorkspaceView};
+use super::{Arrival, FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::file_icons::pixel::Picture;
 use crate::domain::file_icons::IconPack;
@@ -697,7 +697,7 @@ impl WorkspaceView {
         let active = self.model.active_index();
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
         let here = dragged.source == cx.entity().downgrade();
-        if let (true, Carried::Tab(tab)) = (here, dragged.carries) {
+        if let Some(tab) = self.whole_tab(dragged).filter(|_| here) {
             let Some(from) = self.model.tab_by_id(tab) else {
                 return rest;
             };
@@ -712,8 +712,9 @@ impl WorkspaceView {
                 arriving: None,
             };
         }
-        // A pane over its own window becomes a tab on the strip alone.
-        if !dragged.floating.get() || (here && x.is_none()) {
+        // A pane over its own window becomes a tab on the strip alone, and
+        // over another's panes it goes beside the one that is lit.
+        if !dragged.floating.get() || (x.is_none() && (here || self.lights_a_pane())) {
             return rest;
         }
         let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
@@ -810,8 +811,8 @@ impl WorkspaceView {
         let count = self.model.tabs().len();
         let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
         if dragged.source == cx.entity().downgrade() {
-            match dragged.carries {
-                Carried::Tab(tab) => {
+            match (self.whole_tab(dragged), dragged.carries) {
+                (Some(tab), _) | (None, Carried::Tab(tab)) => {
                     if let Some(from) = self.model.tab_by_id(tab) {
                         let to = tab_reorder::target_index(&slots, from, x);
                         self.model.move_tab(from, to);
@@ -819,7 +820,7 @@ impl WorkspaceView {
                         cx.notify();
                     }
                 }
-                Carried::Pane(pane) => {
+                (None, Carried::Pane(pane)) => {
                     let to = tab_reorder::insertion_index(&slots, x);
                     self.pane_to_tab(pane, Some(to), window, cx);
                 }
@@ -829,33 +830,9 @@ impl WorkspaceView {
         let Some(source) = dragged.source.upgrade() else {
             return false;
         };
-        let here = self.client;
         let at = Some(tab_reorder::insertion_index(&slots, x));
-        dragged.in_source_window(cx, move |from, window, cx| {
-            let _ = crate::ui::transfer_tab(source, from, here, at, window, cx);
-        });
+        dragged.arrive(source, self.client, Arrival::Tab(at), cx);
         true
-    }
-
-    /// Moves `pane` out of its split tab into one of its own, at `to` or right
-    /// after its old one, and shows it.
-    pub(super) fn pane_to_tab(
-        &mut self,
-        pane: PaneId,
-        to: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.finish_closing(window, cx);
-        let Some(from) = self.model.tab_of(pane) else {
-            return;
-        };
-        if self.model.pane_to_tab(pane, to.unwrap_or(from + 1)) {
-            self.reveal = None;
-            self.dimming.set(None);
-            let own = self.model.active_index();
-            self.activate_and_reveal(own, FocusReturn::Ordinary, window, cx);
-        }
     }
 
     /// Whether the pane dragged to `at` would get a tab or window of its own.
@@ -2203,7 +2180,7 @@ struct Landing {
 
 /// What of its window is being carried.
 #[derive(Clone, Copy)]
-enum Carried {
+pub(super) enum Carried {
     Tab(u64),
     /// A pane of a split tab, which gets a tab of its own where it lands
     /// (#2536).
@@ -2214,9 +2191,9 @@ enum Carried {
 /// goes there (`WorkspaceView::drop_tab`), anywhere else `released` decides.
 #[derive(Clone)]
 pub struct DraggedTab {
-    source: WeakEntity<WorkspaceView>,
+    pub(super) source: WeakEntity<WorkspaceView>,
     source_window: AnyWindowHandle,
-    carries: Carried,
+    pub(super) carries: Carried,
     /// How many tabs its window had: opening or closing one ends a drag
     /// still in the strip.
     count: usize,
@@ -2242,6 +2219,19 @@ impl DraggedTab {
             Carried::Tab(tab) if self.floating.get() && self.source == *ws => Some(tab),
             _ => None,
         }
+    }
+
+    /// Let go over the window of `target`, it goes `to` there.
+    pub(super) fn arrive(
+        &self,
+        source: Entity<WorkspaceView>,
+        target: u64,
+        to: Arrival,
+        cx: &mut App,
+    ) {
+        self.in_source_window(cx, move |from, window, cx| {
+            let _ = crate::ui::transfer(source, from, target, to, window, cx);
+        });
     }
 
     /// What the platform carries outside the window, with the ghost.
@@ -2304,7 +2294,14 @@ impl DraggedTab {
         let joined = (here != self.source_window)
             .then(|| AppState::client_of(here, cx))
             .flatten();
+        // Where the pointer stayed with this window, the one under it shows
+        // where the pane goes ([`WorkspaceView::carry_over_others`]).
+        let lit = past_edge.and_then(|_| WorkspaceView::lit_elsewhere(cx));
         self.in_source_window(cx, move |from, window, cx| {
+            if let Some((target, to)) = lit {
+                let _ = crate::ui::transfer(source, from, target, to, window, cx);
+                return;
+            }
             let own = source.read(cx).client_id();
             let target = match past_edge {
                 Some(p) => AppState::window_at_screen_pos(

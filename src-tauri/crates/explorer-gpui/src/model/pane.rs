@@ -3,6 +3,8 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
+mod moved;
+
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +19,7 @@ use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
-use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
+use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow, SortValue};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::photo_rows::Photo;
@@ -415,23 +417,6 @@ impl PaneState {
             projection: 0,
             counted: Cell::new(None),
         }
-    }
-
-    /// A pane opened from `source`: same location and view options.
-    pub fn split_from(source: &PaneState) -> Self {
-        let mut pane = Self::split_at(source, source.path());
-        pane.labels = source.labels.clone();
-        if let Some(listing) = &source.listing {
-            pane.view = source.view;
-            pane.pane_view = source.pane_view;
-            let view = ListingView {
-                filter: String::new(),
-                ..source.listing_view()
-            };
-            pane.install(view.prepare(Arc::clone(listing.arena())));
-            pane.select_first_unless_chosen();
-        }
-        pane
     }
 
     /// A pane at `path` with `source`'s view options.
@@ -1058,9 +1043,9 @@ impl PaneState {
         self.restore_sort(saved.unwrap_or(self.carried));
     }
 
-    /// Orders the folder by its metadata sort with `value` per row (seconds
-    /// or epoch ms; `None` while unknown). True when the order changed.
-    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<f64>) -> bool {
+    /// Orders the folder by its metadata sort with `value` per row; `None`
+    /// while unknown. True when the order changed.
+    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<SortValue>) -> bool {
         let Some((field, direction)) = self.meta_sort() else {
             return false;
         };

@@ -1058,9 +1058,8 @@ impl PaneState {
         self.restore_sort(saved.unwrap_or(self.carried));
     }
 
-    /// Orders the folder by its metadata sort with `value` per row (seconds,
-    /// epoch ms or a package's own; `None` while unknown). True when the order
-    /// changed.
+    /// Orders the folder by its metadata sort with `value` per row; `None`
+    /// while unknown. True when the order changed.
     pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<SortValue>) -> bool {
         let Some((field, direction)) = self.meta_sort() else {
             return false;

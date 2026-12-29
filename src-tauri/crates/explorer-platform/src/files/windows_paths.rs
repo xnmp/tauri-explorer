@@ -316,7 +316,7 @@ fn validate_items(components: &[Vec<u16>], path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn reserved_device(component: &[u16]) -> bool {
+pub fn reserved_device(component: &[u16]) -> bool {
     let untrimmed = component.split(|unit| *unit == b'.' as u16).next().unwrap();
     let base = trim_ascii_spaces(untrimmed);
     if [

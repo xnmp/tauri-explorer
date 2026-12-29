@@ -22,6 +22,7 @@ use super::{
     recycle_record::{filetime, Record},
     trash_artifact::{TrashArtifact, TrashSuccess},
     windows_io::io_error,
+    windows_paths::reserved_device,
     windows_restore::{delete_item, shell_filesystem_name, StaApartment, WindowsPathKey},
 };
 use crate::error::AppError;
@@ -66,8 +67,32 @@ const DRIVE_FIXED: u32 = 3;
 /// The Shell cannot restore to a longer path.
 const MAX_PATH: usize = 260;
 
-/// Why the Shell has to do it. Nothing was changed.
-pub type Declined = String;
+/// Known folders are marked read-only or system; the Shell has rules for them.
+const KNOWN_FOLDER: u32 = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
+
+/// Why the item was not renamed. Nothing was changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declined {
+    reason: String,
+    /// The path names another item by now, so the Shell must not have it
+    /// either.
+    replaced: bool,
+}
+
+impl<T: Into<String>> From<T> for Declined {
+    fn from(reason: T) -> Self {
+        Self {
+            reason: reason.into(),
+            replaced: false,
+        }
+    }
+}
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
 
 /// One batch's deletions, on its own Shell thread.
 pub struct Recycler {
@@ -98,6 +123,9 @@ impl Recycler {
     pub fn delete(&mut self, path: &Path) -> Result<TrashSuccess, AppError> {
         match self.rename_into_bin(path) {
             Ok(success) => Ok(success),
+            Err(declined) if declined.replaced => {
+                Err(AppError::Other(format!("Nothing was deleted: {declined}")))
+            }
             Err(reason) => {
                 log::debug!("The Shell recycles an item: {reason}");
                 self.count_in(path);
@@ -108,8 +136,7 @@ impl Recycler {
 
     /// Keeps a bin's size true over what the Shell is about to put there.
     /// Asking the Shell again after each item would take longer the more the
-    /// bin holds, so that is left for folders, and for a bin the Shell may
-    /// only now make.
+    /// bin holds, so that is left for folders.
     fn count_in(&mut self, path: &Path) {
         let Some(letter) = drive_letter(path) else {
             return;
@@ -118,6 +145,7 @@ impl Recycler {
             (Some(Ok(bin)), Ok(file)) if !file.is_dir() => {
                 bin.used = bin.used.saturating_add(file.file_size());
             }
+            (Some(Err(_)), _) => {}
             _ => {
                 self.bins.remove(&letter);
             }
@@ -249,8 +277,11 @@ impl Bin {
         let moved = match identity(&original) {
             Ok(now) if now == id => parent
                 .rename_to(&name, &self.folder, &payload)
-                .map_err(|error| format!("it could not be renamed: {error}")),
-            _ => Err("another item took its place".into()),
+                .map_err(|error| format!("it could not be renamed: {error}").into()),
+            _ => Err(Declined {
+                reason: "another item took its place meanwhile".into(),
+                replaced: true,
+            }),
         };
         if let Err(reason) = moved {
             entry.withdraw();
@@ -298,14 +329,16 @@ impl Bin {
                 .open(&path)
             {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(format!("the Recycle Bin takes no record: {error}")),
+                Err(error) => {
+                    return Err(format!("the Recycle Bin takes no record: {error}").into())
+                }
                 Ok(file) => file,
             };
             let written = file.write_all(record).and_then(|()| file.sync_all());
             let entry = Entry { file, path };
             if let Err(error) = written {
                 entry.withdraw();
-                return Err(format!("the record could not be written: {error}"));
+                return Err(format!("the record could not be written: {error}").into());
             }
             return Ok((name("R"), entry));
         }
@@ -335,19 +368,16 @@ impl Item {
             .map_err(|error| format!("its folder does not open plainly: {error}"))?;
         let item = open_itself(path).map_err(|error| format!("it does not open: {error}"))?;
         let metadata = item.metadata().map_err(|error| error.to_string())?;
-        // Known folders are marked read-only or system; the Shell has rules
-        // for them. On a file, read-only is only an attribute.
-        let marked = FILE_ATTRIBUTE_SYSTEM.0
-            | if metadata.is_dir() {
-                FILE_ATTRIBUTE_READONLY.0
-            } else {
-                0
-            };
+        // On a file, read-only is only an attribute.
+        let marked = match metadata.is_dir() {
+            true => KNOWN_FOLDER,
+            false => FILE_ATTRIBUTE_SYSTEM.0,
+        };
         if metadata.file_attributes() & marked != 0 {
             return Err("a system item".into());
         }
         refuse_special(metadata.file_attributes())?;
-        if !metadata.is_dir() && is_running(path) {
+        if !metadata.is_dir() && may_run(path) {
             return Err("it is in use as a program".into());
         }
         let original = final_path(&item).map_err(|error| error.to_string())?;
@@ -368,14 +398,27 @@ fn identity(path: &Path) -> io::Result<ObjectId> {
     file_identity::of_file(&open_itself(path)?)
 }
 
-/// Whether `path` is a program or library that runs. Windows would rename it
-/// all the same, where the Shell refuses to delete it. Nothing is written.
-fn is_running(path: &Path) -> bool {
-    OpenOptions::new()
+/// Whether `path` may be a program or library that runs. Windows would rename
+/// it all the same, where the Shell refuses to delete it. Nothing is written.
+fn may_run(path: &Path) -> bool {
+    let opened = OpenOptions::new()
         .access_mode(FILE_WRITE_DATA.0)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-        .open(path)
-        .is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
+        .open(path);
+    match opened {
+        Ok(_) => false,
+        Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => true,
+        // One that cannot be written tells nothing.
+        Err(_) => is_program(path),
+    }
+}
+
+fn is_program(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["exe", "dll", "com", "scr"]
+            .iter()
+            .any(|program| extension.eq_ignore_ascii_case(program))
+    })
 }
 
 /// Whether "Display delete confirmation dialog" is on, which is the Shell's
@@ -430,7 +473,7 @@ fn tree(root: &Path) -> Result<(u64, usize), Declined> {
         for entry in fs::read_dir(&folder).map_err(unreadable)? {
             let entry = entry.map_err(unreadable)?;
             let name = entry.file_name();
-            if leaves_shell_grammar(&name) {
+            if leaves_shell_grammar(&name) || is_reserved(&name) {
                 return Err("a name in it that the Shell cannot restore".into());
             }
             longest = longest.max(above + units(&name));
@@ -448,7 +491,12 @@ fn tree(root: &Path) -> Result<(u64, usize), Declined> {
             } else {
                 refuse_special(metadata.file_attributes())?;
                 if kind.is_dir() {
+                    if metadata.file_attributes() & KNOWN_FOLDER != 0 {
+                        return Err("a system folder in it".into());
+                    }
                     folders.push(entry.path());
+                } else if is_program(name.as_ref()) && may_run(&entry.path()) {
+                    return Err("a program in it is in use".into());
                 } else {
                     size = size.saturating_add(metadata.file_size());
                 }
@@ -608,6 +656,11 @@ fn same_path(left: &Path, right: &Path) -> bool {
 
 fn same_path_or_inside(path: &Path, folder: &Path) -> bool {
     path.ancestors().any(|above| same_path(above, folder))
+}
+
+/// `nul`, `aux.txt` and the like, which name a device for the Shell.
+fn is_reserved(name: &OsStr) -> bool {
+    reserved_device(&name.encode_wide().collect::<Vec<_>>())
 }
 
 /// The Shell drops a trailing dot or space, so it would look elsewhere.

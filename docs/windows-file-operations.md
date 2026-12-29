@@ -45,7 +45,7 @@ folder as one and went through it item by item, which took the minutes, until
 one item was refused. It then reported a failure after having changed
 something, which we rightly call uncertain. The rename does not have this
 state: with a file open inside it fails at once with nothing changed, and only
-then is the Shell asked.
+then is the Shell asked, as for everything else.
 
 ## Recycling by rename: what it demands
 
@@ -66,10 +66,11 @@ The Shell does it instead, with nothing changed on the disk, for:
 - a user who asked Windows to confirm each deletion;
 - cloud placeholders, links and mounted volumes: the item itself, a folder
   above it, or (except links, which go along unfollowed) anything in it;
-- a system item, and a read-only folder, which is how known folders are marked;
-- a program that runs, which Windows would rename but the Shell refuses to
-  delete;
-- names that end in a dot or a space, and paths of 260 characters or more,
+- a system file, and a folder marked system or read-only, as known folders are,
+  or one that holds such a folder;
+- a program or library that runs, or a folder with one in it: Windows would
+  rename it, and the Shell refuses to delete it;
+- names that end in a dot or a space or name a device (`nul`), and paths of 260 characters or more,
   counted both where the item is and where it would be in the bin, since the
   Shell could not bring them back;
 - anything the file system refuses to open or rename, such as a file in use.
@@ -77,6 +78,10 @@ The Shell does it instead, with nothing changed on the disk, for:
 Known limits: the size of what the bin holds is asked once for a batch and
 counted from there, so another program filling the bin meanwhile can take it
 over its limit by that much; the Shell evicts old items at its next deletion.
+
+A folder with a file in use inside still goes to the Shell, since it is not
+ours to refuse what the Shell may manage. The failure described above can
+therefore still happen to such a folder: #2606.
 
 `test_support/windows_recycle.rs` has a test for each of these. In the one
 that everything stands on, a separate PowerShell process finds the item in the

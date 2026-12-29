@@ -231,7 +231,8 @@ fn declines(recycler: &mut Recycler, root: &Path, path: &Path) -> String {
     let reason = recycler
         .rename_into_bin(path)
         .err()
-        .unwrap_or_else(|| panic!("{path:?} was taken"));
+        .unwrap_or_else(|| panic!("{path:?} was taken"))
+        .reason;
     assert!(path.symlink_metadata().is_ok(), "{path:?} is gone");
     assert_eq!(records(root), before, "{reason}");
     reason
@@ -304,7 +305,13 @@ fn links_cloud_files_and_special_folders_are_left_to_the_shell() {
         attributes(&system, FILE_ATTRIBUTE_SYSTEM);
         let reason = declines(recycler, root, &system);
         assert!(reason.contains("system"), "{reason}");
-        attributes(&known, FILE_FLAGS_AND_ATTRIBUTES(0x80));
+        let around = root.join("holds a known folder");
+        fs::create_dir(&around).unwrap();
+        let inside = around.join("known folder");
+        fs::rename(&known, &inside).unwrap();
+        let reason = declines(recycler, root, &around);
+        assert!(reason.contains("a system folder"), "{reason}");
+        attributes(&inside, FILE_FLAGS_AND_ATTRIBUTES(0x80));
 
         // A link inside goes along, and what it leads to stays.
         let holds_link = root.join("holds a link");
@@ -326,16 +333,16 @@ fn a_bin_too_small_or_a_drive_without_one_is_left_to_the_shell() {
         let mut small = Bin::of_drive(letter).unwrap();
         small.capacity = small.used + 3004;
         recycler.bins.insert(letter, Ok(small));
-        let error = recycler.rename_into_bin(&folder).unwrap_err();
+        let error = recycler.rename_into_bin(&folder).unwrap_err().reason;
         assert!(error.contains("holds"), "{error}");
         assert!(folder.join("a.txt").exists());
 
         let share = root.to_str().unwrap().replacen(':', "$", 1);
         let share = PathBuf::from(format!(r"\\localhost\{share}")).join("folder");
-        let reason = recycler.rename_into_bin(&share).unwrap_err();
+        let reason = recycler.rename_into_bin(&share).unwrap_err().reason;
         assert_eq!(reason, "not on a drive");
         let drive = PathBuf::from(format!("{}:\\", letter as char));
-        let reason = recycler.rename_into_bin(&drive).unwrap_err();
+        let reason = recycler.rename_into_bin(&drive).unwrap_err().reason;
         assert!(reason.contains("root"), "{reason}");
     });
     assert!(registry::admitted(Some(1), Some(50_000)).is_err());
@@ -422,7 +429,7 @@ fn names_and_paths_beyond_the_shell_are_left_to_it() {
         for name in ["ends in a dot.", "ends in a space "] {
             let file = root.join(name);
             fs::write(verbatim(&file), "x").unwrap();
-            let reason = recycler.rename_into_bin(&file).unwrap_err();
+            let reason = recycler.rename_into_bin(&file).unwrap_err().reason;
             assert!(reason.contains("a name"), "{reason}");
             let folder = root.join("holds a name");
             fs::create_dir_all(&folder).unwrap();
@@ -431,6 +438,13 @@ fn names_and_paths_beyond_the_shell_are_left_to_it() {
             assert!(reason.contains("a name in it"), "{reason}");
             fs::remove_dir_all(verbatim(&folder)).unwrap();
         }
+
+        let folder = root.join("holds a device's name");
+        fs::create_dir(&folder).unwrap();
+        fs::write(verbatim(&folder.join("nul")), "x").unwrap();
+        let reason = declines(recycler, root, &folder);
+        assert!(reason.contains("a name in it"), "{reason}");
+        fs::remove_dir_all(verbatim(&folder)).unwrap();
 
         // The path fits where it is, but not below the longer bin's.
         let folder = root.join("f");
@@ -456,26 +470,55 @@ fn names_and_paths_beyond_the_shell_are_left_to_it() {
     });
 }
 
-/// Windows renames a program that runs, and the Shell does not delete it.
+/// Windows renames a program that runs, also with the folder it is in, and
+/// the Shell does not delete it.
 #[test]
 fn a_running_program_is_left_to_the_shell() {
     with_recycler(|recycler, root| {
-        let program = root.join("running.exe");
+        let folder = root.join("application");
+        fs::create_dir(&folder).unwrap();
+        let program = folder.join("running.exe");
         let system = std::env::var_os("SystemRoot").unwrap();
         let ping = Path::new(&system).join("System32").join("ping.exe");
         fs::write(&program, fs::read(ping).unwrap()).unwrap();
         let mut running = Command::new(&program)
             .args(["-n", "120", "127.0.0.1"])
+            .current_dir(root)
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let reason = declines(recycler, root, &program);
+        let around = declines(recycler, root, &folder);
+        attributes(&program, FILE_ATTRIBUTE_READONLY);
+        let read_only = declines(recycler, root, &program);
+        attributes(&program, FILE_FLAGS_AND_ATTRIBUTES(0x80));
         let shell = delete_item(&recycler.apartment, &program);
         running.kill().unwrap();
         running.wait().unwrap();
-        assert!(reason.contains("program"), "{reason}");
+        assert!(reason.contains("as a program"), "{reason}");
+        assert!(around.contains("a program in it"), "{around}");
+        assert!(read_only.contains("as a program"), "{read_only}");
         assert!(shell.is_err(), "{shell:?}");
         assert!(program.exists());
+        recycler.rename_into_bin(&folder).unwrap();
+    });
+}
+
+/// Something else that took the item's place is not deleted, by the Shell
+/// either.
+#[test]
+fn an_item_that_took_the_place_of_the_chosen_one_is_kept() {
+    with_recycler(|recycler, root| {
+        let path = root.join("chosen.txt");
+        fs::write(&path, "chosen").unwrap();
+        let chosen = Item::seen(&path).unwrap();
+        fs::rename(&path, root.join("moved.txt")).unwrap();
+        fs::write(&path, "another").unwrap();
+        let mut bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
+        assert!(bin.take(chosen).unwrap_err().replaced);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "another");
+        assert!(records(root).is_empty(), "its record is gone");
+        recycler.rename_into_bin(&path).unwrap();
     });
 }
 
@@ -555,7 +598,7 @@ fn a_sync_providers_files_are_left_to_the_shell() {
         unsafe { CfUnregisterSyncRoot(cloud_name) }.unwrap();
         converted.unwrap();
         for reason in reasons {
-            let reason = reason.unwrap_err();
+            let reason = reason.unwrap_err().reason;
             assert!(
                 reason.contains("cloud") || reason.contains("does not open plainly"),
                 "{reason}"
@@ -574,7 +617,7 @@ fn a_drive_that_is_not_ntfs_is_left_to_the_shell() {
         let path = root.join("kept.txt");
         fs::write(&path, "kept").unwrap();
         let mut recycler = Recycler::new().unwrap();
-        let reason = recycler.rename_into_bin(&path).unwrap_err();
+        let reason = recycler.rename_into_bin(&path).unwrap_err().reason;
         assert!(reason.contains("NTFS"), "{reason}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
         fs::remove_file(&path).unwrap();

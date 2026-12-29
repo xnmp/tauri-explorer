@@ -13,7 +13,7 @@ description of the bin's record files; none of Arke's source was opened for it.
 | --- | --- | --- | --- |
 | Recycle | `windows_recycle.rs`, else `windows_restore.rs` (`IFileOperation`) | By rename: one listing of the tree and one rename. By the Shell: several calls for each entry | **Fixed here** |
 | Restore | `windows_restore.rs` (`IFileOperation::MoveItem`) | One Shell operation per item | Worth little: the Shell puts a large folder back quickly, and it also asks about names in use |
-| Purge, empty the bin | `purge_exact`, one Shell operation per item | Several Shell calls for each entry inside | **Worth replacing**: 9 to 16 times the time of our own removal |
+| Purge, empty the bin | `purge_exact`, one Shell operation per item | Several Shell calls for each entry inside | **Worth replacing**: 11 to 14 times the time of our own removal |
 | Delete for good | `windows_removal.rs`: `NtCreateFile` relative to the open folder and POSIX deletion, on up to 8 threads where the drive does not seek | One listing per folder, one open and removal per entry | Already native |
 | Copy | `windows_copy.rs` (`CopyFileExW`) per file, on several threads on solid-state storage; `copy_session/` | One open, copy and close per file, which any way of copying needs. `CopyFileExW` clones on ReFS and keeps streams and attributes | Already native; nothing to gain without losing metadata |
 | Move, rename | `MoveFileExW` with no flags (`publication.rs`), copy and delete across volumes | One call for a whole tree on one volume | Already native |
@@ -30,11 +30,11 @@ tree. Repeat with `cargo test -p explorer-platform --lib recycle_speed --
 
 | | Shell | Ours |
 | --- | --- | --- |
-| Recycle a folder of 17,000 files | 940-1,110 ms | 28-103 ms |
-| Recycle 200 files one by one | 1,140-1,330 ms | 136-246 ms |
-| Restore the folder | 410-425 ms | |
-| Purge the folder from the bin | 5,180-5,370 ms | 322-568 ms, as "delete for good" outside the bin |
-| Purge the 200 files | 1,200-1,216 ms | |
+| Recycle a folder of 17,000 files | 1,500-1,600 ms | 57-113 ms |
+| Recycle 200 files one by one | 1,740-1,800 ms | 204-320 ms |
+| Restore the folder | 600-790 ms | |
+| Purge the folder from the bin | 7,730-7,980 ms | 587-693 ms, as "delete for good" outside the bin |
+| Purge the 200 files | 1,840-1,880 ms | |
 
 ## Why the reported delete failed
 

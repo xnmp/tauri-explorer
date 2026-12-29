@@ -42,16 +42,16 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   # Dev pushes test the crates the released app is built from; the nightly run
   # adds the unreleased WebView shell (#2324).
-  PACKAGES: -p explorer-core -p explorer-platform
+  PACKAGES: ${{ github.event_name == 'push' && '-p explorer-core -p explorer-platform' || '--workspace' }}
 
 jobs:
   rust:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,7 +89,7 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }} --all-targets -- -D warnings
 
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib windows_recycle -- --test-threads 1 --nocapture
+        run: cargo test --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }}
 
       # Cut ownership against the real clipboard (#877): Windows' sequence
       # number and macOS' change count. Ignored by default because it replaces

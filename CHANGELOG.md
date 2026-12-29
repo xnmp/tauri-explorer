@@ -2,6 +2,39 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.59.0 — 2026-12-29
+
+Panes that move between windows, a calmer command palette, and large folders that go
+to the Windows Recycle Bin at once.
+
+### Added
+
+- Drag a pane into another window of the app: it lands beside the pane you drop it on,
+  or as a tab on the tab strip. It keeps its history, filter, selection and open peeks.
+  A window's only pane can be dragged too, by its title or address bar (#2591).
+- For plugins: a file column can sort its folder, and can fill in the Length column.
+  This needs `uiProtocol` 6 (#2279).
+
+### Changed
+
+- The command palette, Quick Open, the theme, layout and option pickers and Search in
+  Files are quieter. The selected row is a light tint, the letters that matched stand
+  out, and the bars of key hints at the bottom are gone (#2567).
+- In the command palette, icons replace the category names, switches show what is on, and
+  commands that open a picker show the current choice. With nothing typed, the commands
+  you use most come first, then the rest by category (#2567).
+- Quick Open shows each result on one line. Its own keys, `Alt+D` and `Ctrl+Delete`, are
+  listed in the shortcuts cheatsheet (#2567).
+- Windows: deleting a folder on a local NTFS drive no longer takes longer the more files
+  it holds. In our tests, a folder of 17,000 files took under 0.2 seconds instead of
+  1.5. Explorer's Recycle Bin lists and restores it as usual. Network, removable
+  and cloud folders, and anything in use, are still deleted by Windows itself (#2578).
+
+### Fixed
+
+- A fetch, pull or remote branch delete that failed is no longer shown as cancelled when
+  Git's message happens to contain those words (#2547).
+
 ## v0.58.1 — 2026-12-29
 
 Fixes for previews, the Images view and dragging.

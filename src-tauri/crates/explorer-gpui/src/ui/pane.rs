@@ -19,18 +19,15 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::auto_enter;
 use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::{width_from_key, COLUMN_MAX_WIDTH, PLUGIN_COLUMN_MIN};
 pub use crate::domain::details_columns::{Column, COLUMN_COUNT};
-use crate::domain::diagnostics;
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
-use crate::domain::image_resolution;
 use crate::domain::meta_sort::MetaField;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
@@ -38,7 +35,7 @@ use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
 use crate::domain::sort_prefs::SortKey;
 use crate::domain::wire::{self, native};
-use crate::domain::{file_types, paths};
+use crate::domain::{auto_enter, diagnostics, file_types, image_resolution, paths};
 use crate::model::mutations::{self, TransferOutcome};
 use crate::model::pane::{
     vanished_fallback, EntryVisibility, InlineEdit, ListingView, LoadError, LoadRequest, PaneState,
@@ -70,6 +67,7 @@ mod folder_tile;
 mod git;
 mod inline_panel;
 mod list;
+mod luggage;
 mod marquee;
 mod miller;
 mod peek;
@@ -79,6 +77,7 @@ mod thumbnail;
 mod tile_anchor;
 mod tiles;
 mod virtual_folder;
+pub(crate) use luggage::Luggage;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
@@ -623,41 +622,6 @@ const DRIVE_GONE_MESSAGE: &str =
     "This drive was removed or ejected. Reconnect it, or navigate elsewhere.";
 
 impl EventEmitter<PaneEvent> for PaneView {}
-
-/// What a pane moving to another window takes along besides its folder and
-/// view: [`PaneState::moved`], how far its lists are scrolled and how wide its
-/// columns are.
-#[derive(Clone)]
-pub struct Luggage {
-    pub(crate) state: PaneState,
-    rows_scroll: UniformListScrollHandle,
-    flow_scroll: ScrollHandle,
-    details_hscroll: ScrollHandle,
-    column_widths: [f32; COLUMN_COUNT],
-    plugin_widths: std::collections::HashMap<String, f32>,
-}
-
-impl PaneView {
-    pub(crate) fn luggage(&self) -> Luggage {
-        Luggage {
-            state: self.state.moved(),
-            rows_scroll: self.rows_scroll.clone(),
-            flow_scroll: self.flow_scroll.clone(),
-            details_hscroll: self.details_hscroll.clone(),
-            column_widths: self.column_widths,
-            plugin_widths: self.plugin_widths.clone(),
-        }
-    }
-
-    /// Takes on the rest of what this pane, new here, brought along.
-    pub(crate) fn unpack(&mut self, luggage: Luggage) {
-        self.rows_scroll = luggage.rows_scroll;
-        self.flow_scroll = luggage.flow_scroll;
-        self.details_hscroll = luggage.details_hscroll;
-        self.column_widths = luggage.column_widths;
-        self.plugin_widths = luggage.plugin_widths;
-    }
-}
 
 impl Focusable for PaneView {
     fn focus_handle(&self, _: &App) -> FocusHandle {

@@ -52,9 +52,11 @@ pub(super) struct PaneDrop {
     dock_room: Rc<Cell<Option<Rect>>>,
     lit: Option<NewPane>,
     glow: Glow,
-    /// Where in this window a pane of another is, while that window keeps the
-    /// pointer.
-    passed_on: Option<Point<Pixels>>,
+    /// Where in this window a pane of another one is: as this window heard
+    /// (Wayland), or as the other told, which keeps the pointer elsewhere.
+    arriving: Option<Point<Pixels>>,
+    /// A pane of this window may be over another, which has to hear the end.
+    away: bool,
 }
 
 /// What a release does, and the box that lights.
@@ -143,6 +145,15 @@ impl PaneDrop {
     }
 }
 
+/// The open explorer windows.
+fn explorer_windows(cx: &App) -> Vec<(u64, AnyWindowHandle)> {
+    let windows = AppState::get(cx).windows.iter();
+    windows
+        .filter(|w| w.is_explorer() && !w.closing())
+        .map(|w| (w.id, w.handle))
+        .collect()
+}
+
 impl WorkspaceView {
     /// What the drag in flight opens in a new pane of this window, and what
     /// the middle of a pane does with it.
@@ -203,7 +214,9 @@ impl WorkspaceView {
             return None;
         }
         let entries = cx.active_drag_value::<EntryDrag>().is_some();
-        if drop_links(window) {
+        // A pane is linked to in its own window only: the keys held are not
+        // known in another.
+        if drop_links(window) && !matches!(dragged, Dragged::Arriving(_)) {
             // The pane's own drop links to entries.
             return self.link_in(dragged, under, cx).filter(|_| !entries);
         }
@@ -243,12 +256,15 @@ impl WorkspaceView {
     /// A link to what `dragged` shows, in the folder of `under`, if both are
     /// on the disk and it is not in itself.
     fn link_in(&self, dragged: Dragged, under: PaneId, cx: &Context<Self>) -> Option<NewPane> {
-        let folder = |pane| self.pane_folder(pane, cx);
+        let folder = |pane: PaneId| {
+            let shown = (self.panes.get(&pane)).filter(|_| !self.pane_at_home(pane, cx));
+            shown.map(|p| wire::native(p.read(cx).state.path()))
+        };
         let target = match dragged {
             Dragged::Folder(path) => wire::native(&path),
             Dragged::Tab(id) => folder(self.model.tabs()[self.model.tab_by_id(id)?].active)?,
             Dragged::Pane(pane) => folder(pane)?,
-            Dragged::Arriving(tab) => tab.folder(cx)?,
+            Dragged::Arriving(_) => return None,
         };
         let into = folder(under)?;
         if linkable(std::slice::from_ref(&target), &into).is_empty() {
@@ -260,74 +276,77 @@ impl WorkspaceView {
         })
     }
 
-    /// The folder pane `pane` shows; none while it is at home.
-    pub(super) fn pane_folder(&self, pane: PaneId, cx: &App) -> Option<PathBuf> {
-        let shown = (self.panes.get(&pane)).filter(|_| !self.pane_at_home(pane, cx));
-        shown.map(|p| wire::native(p.read(cx).state.path()))
-    }
-
     /// Whether a release now would put something beside a pane.
     pub(super) fn lights_a_pane(&self) -> bool {
         self.pane_drop.lit.is_some()
     }
 
-    /// Where the drag in flight is over this window's panes.
-    fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Point<Pixels> {
+    /// Where the drag in flight is in this window, if it is.
+    fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Option<Point<Pixels>> {
         let foreign = (cx.active_drag_value::<PaneGrip>())
             .is_some_and(|grip| grip.source != cx.weak_entity());
-        (self.pane_drop.passed_on)
-            .filter(|_| foreign)
-            .unwrap_or_else(|| window.mouse_position())
+        // Where its own pointer was last says nothing of that drag.
+        match foreign {
+            true => self.pane_drop.arriving,
+            false => Some(window.mouse_position()),
+        }
+    }
+
+    /// Lights the place in the window `over` for the pane that is at that
+    /// point of it, and none in the others but `except`.
+    fn arrives_over(over: Option<(u64, Point<Pixels>)>, except: u64, cx: &mut App) {
+        for (client, handle) in explorer_windows(cx) {
+            if client == except {
+                continue;
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                let Some(ws) = crate::ui::workspace_of(window.window_handle(), cx) else {
+                    return;
+                };
+                ws.update(cx, |ws, cx| {
+                    let at = over.filter(|(over, _)| *over == client).map(|(_, at)| at);
+                    if ws.pane_drop.arriving != at {
+                        ws.pane_drop.arriving = at;
+                        // A release may come before this window draws again.
+                        ws.pane_drop.lit = at.and_then(|at| ws.new_pane_at(at, window, cx));
+                        cx.notify();
+                    }
+                });
+            });
+        }
     }
 
     /// The pane dragged to `at` past this window's edge is over another of
     /// ours, which shows where it would go. Not where the platform has taken
     /// the drag on (Wayland): that window hears the pointer itself, and
     /// nobody knows where on the screen the windows are.
-    fn carry_over_others(&self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    fn carry_over_others(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let own = (self.client, window.bounds());
         let outside = !Bounds::new(Point::default(), window.viewport_size()).contains(&at);
+        self.pane_drop.away = outside;
         cx.defer(move |cx| {
             let on_screen = own.1.origin + at;
             let kept = outside && cx.active_drag_value::<PaneGrip>().is_some();
-            let under = kept
-                .then(|| {
-                    let (x, y) = (on_screen.x.into(), on_screen.y.into());
-                    AppState::window_at_screen_pos(x, y, Some(own), cx)
-                })
-                .flatten();
-            for (client, handle) in AppState::explorer_windows(cx) {
-                if client == own.0 {
-                    continue;
-                }
-                let _ = handle.update(cx, |_, window, cx| {
-                    let Some(ws) = AppState::get(cx)
-                        .workspace(client)
-                        .and_then(|w| w.upgrade())
-                    else {
-                        return;
-                    };
-                    let here = on_screen - window.bounds().origin;
-                    ws.update(cx, |ws, cx| {
-                        let passed_on = Some(here).filter(|_| under == Some(client));
-                        if ws.pane_drop.passed_on != passed_on {
-                            ws.pane_drop.passed_on = passed_on;
-                            cx.notify();
-                        }
-                    });
+            let (x, y) = (on_screen.x.into(), on_screen.y.into());
+            let over = (kept.then(|| AppState::window_at_screen_pos(x, y, Some(own), cx)))
+                .flatten()
+                .and_then(|client| {
+                    let handle = AppState::get(cx).window(client)?.handle;
+                    let origin = handle.update(cx, |_, window, _| window.bounds().origin);
+                    Some((client, on_screen - origin.ok()?))
                 });
-            }
+            Self::arrives_over(over, own.0, cx);
         });
     }
 
     /// The window lit for the pane another window has just let go, and the
     /// place in it.
     pub(super) fn lit_elsewhere(cx: &mut App) -> Option<(u64, Arrival)> {
-        let windows = AppState::explorer_windows(cx);
-        windows.into_iter().find_map(|(client, _)| {
-            let ws = AppState::get(cx).workspace(client)?.upgrade()?;
+        let windows = explorer_windows(cx);
+        windows.into_iter().find_map(|(client, handle)| {
+            let ws = crate::ui::workspace_of(handle, cx)?;
             ws.update(cx, |ws, cx| {
-                ws.pane_drop.passed_on.take()?;
+                ws.pane_drop.arriving.take()?;
                 cx.notify();
                 match ws.pane_drop.lit.take()?.lands {
                     Lands::Beside(side, beside) => {
@@ -387,8 +406,13 @@ impl WorkspaceView {
     ) {
         let at = e.event.position;
         let grip = e.drag(cx);
-        if grip.source == cx.weak_entity() && matches!(grip.moves, Moves::Pane(_)) {
-            self.carry_over_others(at, window, cx);
+        if matches!(grip.moves, Moves::Pane(_)) {
+            if grip.source == cx.weak_entity() {
+                self.carry_over_others(at, window, cx);
+            } else if self.pane_drop.arriving.replace(at).is_none() {
+                let here = self.client;
+                cx.defer(move |cx| Self::arrives_over(None, here, cx));
+            }
         }
         let as_tab = || {
             self.lands_as_tab(at, window, cx)
@@ -424,9 +448,16 @@ impl WorkspaceView {
                 let now = cx.background_executor().now();
                 let still = cx.reduce_motion();
                 let glow = placed.update(cx, |ws, cx| {
-                    let at = ws.drag_point(window, cx);
+                    if !cx.has_active_drag() {
+                        ws.pane_drop.arriving = None;
+                        if std::mem::take(&mut ws.pane_drop.away) {
+                            let own = ws.client;
+                            cx.defer(move |cx| Self::arrives_over(None, own, cx));
+                        }
+                    }
                     let was_lit = ws.lights_a_pane();
-                    ws.pane_drop.lit = ws.new_pane_at(at, window, cx);
+                    let at = ws.drag_point(window, cx);
+                    ws.pane_drop.lit = at.and_then(|at| ws.new_pane_at(at, window, cx));
                     if was_lit != ws.lights_a_pane() {
                         // The tab strip, drawn already, shows the other place.
                         window.request_animation_frame();
@@ -505,7 +536,7 @@ impl WorkspaceView {
             }
             Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, side, window, cx),
             Dragged::Arriving(tab) => {
-                if let Some(source) = tab.source() {
+                if let Some(source) = tab.source.upgrade() {
                     tab.arrive(source, self.client, Arrival::Beside(beside.panes, side), cx);
                 }
             }

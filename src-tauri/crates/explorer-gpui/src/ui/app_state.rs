@@ -1454,15 +1454,6 @@ impl AppState {
             .map(|w| w.id)
     }
 
-    /// The open explorer windows.
-    pub fn explorer_windows(cx: &App) -> Vec<(u64, gpui_kit::AnyWindowHandle)> {
-        let windows = Self::get(cx).windows.iter();
-        windows
-            .filter(|w| w.is_explorer() && !w.closing())
-            .map(|w| (w.id, w.handle))
-            .collect()
-    }
-
     /// Returns the window a tab dragged out of `current` lands in at screen
     /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
     /// windows: `current` itself whenever it contains the point

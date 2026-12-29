@@ -835,39 +835,6 @@ impl WorkspaceView {
         true
     }
 
-    /// The tab that goes where `dragged` goes: a tab, or a pane that has one
-    /// to itself.
-    fn whole_tab(&self, dragged: &DraggedTab) -> Option<u64> {
-        match dragged.carries {
-            Carried::Tab(tab) => Some(tab),
-            Carried::Pane(pane) => {
-                let tab = self.model.tab_of(pane)?;
-                (self.model.is_alone(pane)).then(|| self.model.tabs()[tab].id)
-            }
-        }
-    }
-
-    /// Moves `pane` out of its split tab into one of its own, at `to` or right
-    /// after its old one, and shows it.
-    pub(super) fn pane_to_tab(
-        &mut self,
-        pane: PaneId,
-        to: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.finish_closing(window, cx);
-        let Some(from) = self.model.tab_of(pane) else {
-            return;
-        };
-        if self.model.pane_to_tab(pane, to.unwrap_or(from + 1)) {
-            self.reveal = None;
-            self.dimming.set(None);
-            let own = self.model.active_index();
-            self.activate_and_reveal(own, FocusReturn::Ordinary, window, cx);
-        }
-    }
-
     /// Whether the pane dragged to `at` would get a tab or window of its own.
     pub(super) fn lands_as_tab(
         &self,
@@ -2213,7 +2180,7 @@ struct Landing {
 
 /// What of its window is being carried.
 #[derive(Clone, Copy)]
-enum Carried {
+pub(super) enum Carried {
     Tab(u64),
     /// A pane of a split tab, which gets a tab of its own where it lands
     /// (#2536).
@@ -2224,9 +2191,9 @@ enum Carried {
 /// goes there (`WorkspaceView::drop_tab`), anywhere else `released` decides.
 #[derive(Clone)]
 pub struct DraggedTab {
-    source: WeakEntity<WorkspaceView>,
+    pub(super) source: WeakEntity<WorkspaceView>,
     source_window: AnyWindowHandle,
-    carries: Carried,
+    pub(super) carries: Carried,
     /// How many tabs its window had: opening or closing one ends a drag
     /// still in the strip.
     count: usize,
@@ -2254,17 +2221,6 @@ impl DraggedTab {
         }
     }
 
-    /// The folder of the pane it carries.
-    pub(super) fn folder(&self, cx: &App) -> Option<std::path::PathBuf> {
-        let source = self.source.upgrade()?;
-        let ws = source.read(cx);
-        let pane = match self.carries {
-            Carried::Pane(pane) => pane,
-            Carried::Tab(tab) => ws.model.tabs()[ws.model.tab_by_id(tab)?].active,
-        };
-        ws.pane_folder(pane, cx)
-    }
-
     /// Let go over the window of `target`, it goes `to` there.
     pub(super) fn arrive(
         &self,
@@ -2276,10 +2232,6 @@ impl DraggedTab {
         self.in_source_window(cx, move |from, window, cx| {
             let _ = crate::ui::transfer(source, from, target, to, window, cx);
         });
-    }
-
-    pub(super) fn source(&self) -> Option<Entity<WorkspaceView>> {
-        self.source.upgrade()
     }
 
     /// What the platform carries outside the window, with the ghost.

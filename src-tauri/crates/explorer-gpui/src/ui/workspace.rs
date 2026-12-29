@@ -74,6 +74,8 @@ mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
+pub mod transfer;
+pub use transfer::{Arrival, Transfer};
 
 pub(super) use home::Home;
 pub use notices::ShowToast;
@@ -222,28 +224,6 @@ struct SplitOwner {
     epoch: u64,
     /// Each pane's title, frame foot and grip.
     captions: HashMap<PaneId, Caption>,
-}
-
-/// A tab, or a pane on its own, on its way to another window, with what each of
-/// its panes has beyond what a session saves, in the layout's order.
-#[derive(Clone)]
-pub struct Transfer {
-    pub tab: SavedTab,
-    luggage: Vec<Option<Luggage>>,
-}
-
-impl std::fmt::Debug for Transfer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.tab.fmt(f)
-    }
-}
-
-/// Where a [`Transfer`] goes in the window that takes it in.
-pub enum Arrival {
-    /// A tab at this place in the strip, or after the last.
-    Tab(Option<usize>),
-    /// Panes on this side of those of the tab it shows.
-    Beside(Vec<PaneId>, Side),
 }
 
 type Caption = (SharedString, Option<SharedString>, Option<PaneGrip>);
@@ -636,9 +616,7 @@ impl WorkspaceView {
             view.apply_saved_window(saved, window, cx);
         } else if let Some(moving) = tab_seed {
             view.next_pane = 1;
-            let (root, active, name) = view.materialize(moving, window, cx);
-            view.model = Workspace::from_tabs(vec![(root, active)], 0);
-            view.model.set_tab_name(0, name);
+            view.start_with(moving, window, cx);
             view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
@@ -850,24 +828,6 @@ impl WorkspaceView {
         (root, active, saved.name)
     }
 
-    /// The panes of what another window hands over, made anew here with all
-    /// they had there.
-    fn materialize(
-        &mut self,
-        moving: Transfer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Node, PaneId, Option<String>) {
-        let mut luggage = moving.luggage.into_iter();
-        let root = moving.tab.layout.map(&mut |leaf| {
-            let luggage = luggage.next().flatten();
-            self.materialize_leaf(leaf, None, luggage, true, window, cx)
-        });
-        let panes = root.panes();
-        let active = *panes.get(moving.tab.active_leaf).unwrap_or(&panes[0]);
-        (root, active, moving.tab.name)
-    }
-
     fn materialize_leaf(
         &mut self,
         leaf: SavedLeaf,
@@ -966,30 +926,6 @@ impl WorkspaceView {
             },
             peeks,
         ))
-    }
-
-    /// Captures what is about to move to another window.
-    pub fn capture_leaving(&self, what: Leaving, cx: &App) -> Option<Transfer> {
-        let (tab, panes) = match what {
-            Leaving::Tab(index) => {
-                let (tab, _) = self.capture_tab(index, cx)?;
-                (tab, self.model.tabs()[index].panes())
-            }
-            Leaving::Pane(pane) => {
-                self.model.tab_of(pane)?;
-                let alone = SavedTab {
-                    layout: crate::domain::pane_tree::Node::Leaf(self.capture_leaf(pane, cx).0),
-                    active_leaf: 0,
-                    name: None,
-                };
-                (alone, vec![pane])
-            }
-        };
-        let luggage = |pane: &PaneId| Some(self.panes.get(pane)?.read(cx).luggage());
-        Some(Transfer {
-            luggage: panes.iter().map(luggage).collect(),
-            tab,
-        })
     }
 
     /// Captures this whole window's tabs and split layouts for persistence.
@@ -1624,77 +1560,6 @@ impl WorkspaceView {
     /// This window's session / registry client id (`window_id().as_u64()`).
     pub fn client_id(&self) -> u64 {
         self.client
-    }
-
-    /// Takes in what another window hands over (#2007), with fresh pane IDs and
-    /// live watchers, and shows it. False when its place is gone; then nothing
-    /// changes here.
-    pub fn adopt(
-        &mut self,
-        moving: Transfer,
-        to: Arrival,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.finish_closing(window, cx);
-        if let Arrival::Beside(beside, _) = &to {
-            let shown = self.model.active_tab().panes();
-            if beside.is_empty() || !beside.iter().all(|pane| shown.contains(pane)) {
-                return false;
-            }
-        }
-        self.end_address_edit(window, cx);
-        let (root, active, name) = self.materialize(moving, window, cx);
-        self.tabs.clear_reveal();
-        match to {
-            Arrival::Tab(at) => {
-                let count = self.model.tabs().len();
-                let at = at.map_or(count, |at| at.min(count));
-                self.model.insert_tab_at(at, root, active);
-                self.model.set_tab_name(self.model.active_index(), name);
-                self.focus_active(window, cx);
-                self.persist_session(cx);
-            }
-            Arrival::Beside(beside, side) => {
-                let was_active = self.model.active_pane();
-                self.model.graft(root, active, &beside, side);
-                self.show_split(&beside, was_active, window, cx);
-            }
-        }
-        cx.notify();
-        true
-    }
-
-    /// Removes a tab or pane whose ownership has already been confirmed by
-    /// another window (#2007). Does NOT push onto `closed_tabs`. If it was the
-    /// last tab, closes this window without recording it there either.
-    pub fn remove_transferred(
-        &mut self,
-        what: Leaving,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tabs = self.model.tabs().len();
-        if matches!(what, Leaving::Tab(index) if index >= tabs) {
-            return;
-        }
-        if matches!(what, Leaving::Tab(_)) && tabs <= 1 {
-            AppState::mark_window_closing_recorded(self.client, cx);
-            window.remove_window();
-            return;
-        }
-        self.end_address_edit(window, cx);
-        let closed = match what {
-            Leaving::Tab(index) => self.model.close_tab(index),
-            Leaving::Pane(pane) => self.model.close_pane(pane),
-        };
-        if let Closed::Panes(ids) = closed {
-            self.remove_pane_entities(&ids);
-        }
-        self.prune_closed_panes();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
-        cx.notify();
     }
 
     /// Snapshots and closes tab `index`.

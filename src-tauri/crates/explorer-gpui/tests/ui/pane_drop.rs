@@ -2191,6 +2191,14 @@ fn only_pane(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Bounds<Pixels>
     .unwrap()
 }
 
+/// The filter [`fill_pane`] typed: its bar is part of the address bar's row.
+fn typed(cx: &mut TestAppContext) -> &'static str {
+    match cx.read(|cx| AppState::get(cx).settings.show_address_bar) {
+        true => "txt",
+        false => "",
+    }
+}
+
 /// Gives pane `id` things to lose: a folder to go back to, a filter and what
 /// is selected.
 fn fill_pane(cx: &mut TestAppContext, fx: &Fixture, id: PaneId) {
@@ -2201,10 +2209,14 @@ fn fill_pane(cx: &mut TestAppContext, fx: &Fixture, id: PaneId) {
     cx.dispatch_action(fx.handle, NavigateTo(inner));
     settle(cx, fx);
     let two = common::wire(&fx.root.join("docs/inner/two.txt"));
+    let filter = typed(cx);
+    if !filter.is_empty() {
+        cx.simulate_keystrokes(fx.handle, "ctrl-f");
+        cx.simulate_input(fx.handle, filter);
+    }
+    settle(cx, fx);
     let pane = fx.ws.read_with(cx, |ws, _| ws.pane(id).cloned().unwrap());
     pane.update(cx, |p, cx| {
-        p.state.filter_open = true;
-        p.state.set_filter("txt");
         p.state.selection.select_paths([two]);
         cx.notify();
     });
@@ -2214,11 +2226,15 @@ fn fill_pane(cx: &mut TestAppContext, fx: &Fixture, id: PaneId) {
 /// What [`fill_pane`] gave the pane `ws` has active.
 fn assert_filled(cx: &mut TestAppContext, fx: &Fixture, ws: &Entity<WorkspaceView>, context: &str) {
     let at = |rel: &str| common::wire(&fx.root.join(rel));
+    let filter = typed(cx);
     ws.read_with(cx, |ws, cx| {
         let state = &ws.active_pane().read(cx).state;
         assert_eq!(state.path(), at("docs/inner"), "{context}");
-        assert_eq!(state.filter(), "txt", "{context}: the filter");
-        assert_eq!(state.len(), 2, "{context}: it still filters");
+        assert_eq!(state.filter(), filter, "{context}: the filter");
+        let bar = ws.filter_field(cx).unwrap_or_default();
+        assert_eq!(bar, filter, "{context}: and its bar");
+        let shown = if filter.is_empty() { 3 } else { 2 };
+        assert_eq!(state.len(), shown, "{context}: it still filters");
         assert_eq!(
             state.selected_paths(),
             [at("docs/inner/two.txt")],
@@ -2235,13 +2251,17 @@ fn assert_filled(cx: &mut TestAppContext, fx: &Fixture, ws: &Entity<WorkspaceVie
 #[gpui_kit::test]
 fn a_pane_lands_beside_a_pane_of_another_window(cx: &mut TestAppContext) {
     for side in SIDES {
-        let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+        let grip = match side {
+            Side::Left | Side::Up => Grip::Title,
+            _ => Grip::Bar,
+        };
+        let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, grip);
         fill_pane(cx, &fx, right);
         let (other, ws) = window_beside(cx, &fx);
         let own = ws.read_with(cx, |ws, _| ws.workspace().active_pane());
         let there = only_pane(cx, other);
         let over = edge(there, side, 24.) + point(px(1400.), px(0.));
-        let grip = grip_at(cx, &fx, right, Grip::Title);
+        let grip = grip_at(cx, &fx, right, grip);
         hold(cx, &fx, grip, over);
         common::settle(cx, other, 3);
         let shown = ws
@@ -2288,17 +2308,120 @@ fn a_pane_lands_beside_a_pane_of_another_window(cx: &mut TestAppContext) {
     }
 }
 
+/// What the other window lights ends with the pointer's visit, wherever its
+/// own pointer was last, and with the drag, before it draws again.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn a_window_lights_only_while_the_pane_is_over_it(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let (other, ws) = window_beside(cx, &fx);
+    let there = only_pane(cx, other);
+    let its_own = MouseMoveEvent {
+        position: edge(there, Side::Right, 20.),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    cx.update_window(other, |_, w, cx| {
+        w.dispatch_event(its_own.to_platform_input(), cx);
+    })
+    .unwrap();
+    let highlight = |cx: &mut TestAppContext| ws.read_with(cx, |ws, _| ws.new_pane_highlight());
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let over = edge(there, Side::Left, 24.) + point(px(1400.), px(0.));
+    for back in [point(px(640.), px(500.)), point(px(600.), px(1500.))] {
+        hold(cx, &fx, grip, over);
+        assert!(highlight(cx).is_some());
+        move_to(cx, &fx, over, back);
+        assert_eq!(highlight(cx), None, "the pane went on to {back:?}");
+        common::settle(cx, other, 3);
+        assert_eq!(highlight(cx), None, "and it stays dark");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        release(cx, &fx, back);
+    }
+    hold(cx, &fx, grip, over);
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!(highlight(cx), None, "given up");
+    release(cx, &fx, over);
+    cx.run_until_parked();
+    assert_eq!(panes(cx, &fx), [left, right]);
+}
+
+/// Peeks go along with their listings, so that what is selected in them holds,
+/// and so does the pane's own choice on Source Control.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn a_moved_pane_keeps_its_peeks_and_what_is_selected_in_them(cx: &mut TestAppContext) {
+    let (fx, _, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    fs::write(fx.root.join("docs/inner/one.txt"), "one").unwrap();
+    let at = |rel: &str| common::wire(&fx.root.join(rel));
+    cx.dispatch_action(fx.handle, NavigateTo(at("docs")));
+    settle(cx, &fx);
+    let pane = fx
+        .ws
+        .read_with(cx, |ws, _| ws.pane(right).cloned().unwrap());
+    pane.update(cx, |p, cx| p.toggle_peek(&at("docs/inner"), cx));
+    cx.run_until_parked();
+    settle(cx, &fx);
+    pane.update(cx, |p, cx| {
+        p.state.selection.select_paths([at("docs/inner/one.txt")]);
+        cx.notify();
+    });
+    let (other, ws) = window_beside(cx, &fx);
+    let over = edge(only_pane(cx, other), Side::Left, 24.) + point(px(1400.), px(0.));
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    hold(cx, &fx, from, over);
+    release(cx, &fx, over);
+    cx.run_until_parked();
+    common::settle(cx, other, 3);
+    ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        assert_eq!(state.path(), at("docs"));
+        assert!(state.peek.expanded.contains(&at("docs/inner")));
+        assert_eq!(state.selected_paths(), [at("docs/inner/one.txt")]);
+    });
+}
+
+/// What runs in a window's terminal is not ended by its pane going elsewhere.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_window_with_a_terminal_outlives_its_only_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane = active(cx, &fx);
+    fill_pane(cx, &fx, pane);
+    run(cx, &fx, CommandId::ToggleTerminal);
+    let (other, ws) = window_beside(cx, &fx);
+    let target = ws.read_with(cx, |ws, _| ws.client_id());
+    let moved = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, target, None, w, cx)
+        })
+        .unwrap();
+    assert!(moved);
+    settle(cx, &fx);
+    common::settle(cx, other, 3);
+    assert_filled(cx, &fx, &ws, "the pane went");
+    assert_eq!(cx.windows().len(), 2, "its window stayed");
+    fx.ws.read_with(cx, |ws, cx| {
+        assert!(ws.terminal_visible());
+        assert_eq!(ws.workspace().tabs().len(), 1);
+        let folder = ws.active_pane().read(cx).state.path().to_string();
+        assert_eq!(folder, common::wire(&fx.root.join("docs/inner")));
+    });
+}
+
 /// Where the platform carries the drag between windows (Wayland), the other
 /// window hears the pointer itself.
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn a_carried_pane_lands_beside_a_pane_of_another_window(cx: &mut TestAppContext) {
-    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
     fill_pane(cx, &fx, right);
     cx.set_start_external_drag_result(fx.handle, true);
     let (other, ws) = window_beside(cx, &fx);
     let there = only_pane(cx, other);
-    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
     // Out of its window at the bottom: where that is on the screen says
     // nothing about the other window.
     hold(cx, &fx, grip, point(px(600.), px(900.)));
@@ -2360,72 +2483,78 @@ fn a_carried_pane_lands_beside_a_pane_of_another_window(cx: &mut TestAppContext)
 /// title or its address bar, and takes its window with it.
 #[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
-fn the_only_pane_moves_to_another_window(cx: &mut TestAppContext) {
-    for grip in [Grip::Title, Grip::Bar] {
-        let fx = fixture_with(cx, |s| {
-            s.layout_theme = FLOATING_ISLANDS_ID.into();
-            s.show_window_controls = false;
-            s.show_address_bar = grip == Grip::Bar;
-            s.show_folder_title = true;
-        });
-        assert_eq!(find(cx, &fx, ("tab", 0usize)), None, "no tab bar");
-        let pane = active(cx, &fx);
-        fill_pane(cx, &fx, pane);
-        let (other, ws) = window_beside(cx, &fx);
-        let there = only_pane(cx, other);
-        let from = match grip {
-            Grip::Bar => {
-                let bar = find(cx, &fx, "breadcrumbs").expect("a bar");
-                point(bar.right() - px(16.), bar.center().y)
-            }
-            _ => grip_at(cx, &fx, pane, grip),
-        };
+fn the_only_pane_moves_to_another_window_by_its_title(cx: &mut TestAppContext) {
+    the_only_pane_moves(cx, Grip::Title);
+}
 
-        // On nothing of its own, on the desktop, or given up: it stays.
-        let home = point(px(640.), px(500.));
-        hold(cx, &fx, from, home);
-        assert_eq!(lit(cx, &fx), None, "{grip:?}: no place in its own window");
-        release(cx, &fx, home);
-        let desktop = point(px(600.), px(1500.));
-        hold(cx, &fx, from, desktop);
-        release(cx, &fx, desktop);
-        cx.run_until_parked();
-        assert_eq!(cx.windows().len(), 2, "{grip:?}: it has its own window");
-        let over = edge(there, Side::Left, 24.) + point(px(1400.), px(0.));
-        hold(cx, &fx, from, over);
-        cx.simulate_keystrokes(fx.handle, "escape");
-        settle(cx, &fx);
-        common::settle(cx, other, 3);
-        let highlight = ws.read_with(cx, |ws, _| ws.new_pane_highlight());
-        assert_eq!(highlight, None, "{grip:?}: Escape puts the light out");
-        release(cx, &fx, over);
-        cx.run_until_parked();
-        assert_eq!(panes(cx, &fx), [pane], "{grip:?}: given up, it stays");
-        assert_filled(cx, &fx, &fx.ws, "given up");
-        let count = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
-        assert_eq!(count, 1, "{grip:?}");
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn the_only_pane_moves_to_another_window_by_its_bar(cx: &mut TestAppContext) {
+    the_only_pane_moves(cx, Grip::Bar);
+}
 
-        hold(cx, &fx, from, over);
-        let e = MouseUpEvent {
-            button: MouseButton::Left,
-            position: over,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        };
-        cx.update_window(fx.handle, |_, w, cx| {
-            w.dispatch_event(e.to_platform_input(), cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        common::settle(cx, other, 3);
-        assert_eq!(cx.windows(), [other], "{grip:?}: its window closed");
-        assert_filled(cx, &fx, &ws, "the only pane");
-        let count = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
-        assert_eq!(count, 2, "{grip:?}: beside the other's");
-        let _ = cx.update_window(other, |_, w, _| w.remove_window());
-        drop((fx, ws));
-        cx.run_until_parked();
-    }
+#[cfg(not(target_os = "macos"))]
+fn the_only_pane_moves(cx: &mut TestAppContext, grip: Grip) {
+    let fx = fixture_with(cx, |s| {
+        s.layout_theme = FLOATING_ISLANDS_ID.into();
+        s.show_window_controls = false;
+        s.show_address_bar = grip == Grip::Bar;
+        s.show_folder_title = true;
+    });
+    assert_eq!(find(cx, &fx, ("tab", 0usize)), None, "no tab bar");
+    let pane = active(cx, &fx);
+    fill_pane(cx, &fx, pane);
+    let (other, ws) = window_beside(cx, &fx);
+    let there = only_pane(cx, other);
+    let from = match grip {
+        Grip::Bar => {
+            let bar = find(cx, &fx, "breadcrumbs").expect("a bar");
+            point(bar.right() - px(16.), bar.center().y)
+        }
+        _ => grip_at(cx, &fx, pane, grip),
+    };
+
+    // On nothing of its own, on the desktop, or given up: it stays.
+    let home = point(px(640.), px(500.));
+    hold(cx, &fx, from, home);
+    assert_eq!(lit(cx, &fx), None, "{grip:?}: no place in its own window");
+    release(cx, &fx, home);
+    let desktop = point(px(600.), px(1500.));
+    hold(cx, &fx, from, desktop);
+    release(cx, &fx, desktop);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "{grip:?}: it has its own window");
+    let over = edge(there, Side::Left, 24.) + point(px(1400.), px(0.));
+    hold(cx, &fx, from, over);
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    common::settle(cx, other, 3);
+    let highlight = ws.read_with(cx, |ws, _| ws.new_pane_highlight());
+    assert_eq!(highlight, None, "{grip:?}: Escape puts the light out");
+    release(cx, &fx, over);
+    cx.run_until_parked();
+    assert_eq!(panes(cx, &fx), [pane], "{grip:?}: given up, it stays");
+    assert_filled(cx, &fx, &fx.ws, "given up");
+    let count = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(count, 1, "{grip:?}");
+
+    hold(cx, &fx, from, over);
+    let e = MouseUpEvent {
+        button: MouseButton::Left,
+        position: over,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    };
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(e.to_platform_input(), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    common::settle(cx, other, 3);
+    assert_eq!(cx.windows(), [other], "{grip:?}: its window closed");
+    assert_filled(cx, &fx, &ws, "the only pane");
+    let count = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(count, 2, "{grip:?}: beside the other's");
 }
 
 /// A file picker's pane goes nowhere, and no pane goes into a picker.

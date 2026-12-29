@@ -51,7 +51,7 @@ pub(super) struct PaneGit {
     scm: Option<(Entity<ScmPanel>, Subscription)>,
     /// This pane's own Source Control choice (`TabPane.scmPanel`); `None`
     /// follows the `showScmPanel` setting.
-    scm_choice: Option<bool>,
+    pub(super) scm_choice: Option<bool>,
     /// The commit graph shown in place of the file list.
     graph: Option<(Entity<GitGraphView>, Subscription)>,
     /// The repository of a graph hidden while the Git Commit Graph flag is

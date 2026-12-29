@@ -515,9 +515,10 @@ fn an_item_that_took_the_place_of_the_chosen_one_is_kept() {
         fs::rename(&path, root.join("moved.txt")).unwrap();
         fs::write(&path, "another").unwrap();
         let mut bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
+        let before = records(root);
         assert!(bin.take(chosen).unwrap_err().replaced);
         assert_eq!(fs::read_to_string(&path).unwrap(), "another");
-        assert!(records(root).is_empty(), "its record is gone");
+        assert_eq!(records(root), before, "its record is gone");
         recycler.rename_into_bin(&path).unwrap();
     });
 }
@@ -617,7 +618,9 @@ fn a_drive_that_is_not_ntfs_is_left_to_the_shell() {
         let path = root.join("kept.txt");
         fs::write(&path, "kept").unwrap();
         let mut recycler = Recycler::new().unwrap();
-        let reason = recycler.rename_into_bin(&path).unwrap_err().reason;
+        assert!(recycler.rename_into_bin(&path).is_err());
+        let bin = Bin::of_drive(drive_letter(&path).unwrap());
+        let reason = bin.err().expect("no bin to rename into").reason;
         assert!(reason.contains("NTFS"), "{reason}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
         fs::remove_file(&path).unwrap();

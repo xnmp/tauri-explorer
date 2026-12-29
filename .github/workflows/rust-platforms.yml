@@ -89,7 +89,7 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }} --all-targets -- -D warnings
 
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib windows_recycle -- --test-threads 1 --nocapture
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib recycle_speed -- --ignored --nocapture
 
       # Cut ownership against the real clipboard (#877): Windows' sequence
       # number and macOS' change count. Ignored by default because it replaces

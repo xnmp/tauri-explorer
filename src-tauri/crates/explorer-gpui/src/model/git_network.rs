@@ -10,6 +10,7 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use explorer_platform::error::AppError;
 use explorer_platform::git_actions;
 pub use explorer_platform::git_actions::GitNetworkPhaseEvent;
 
@@ -24,9 +25,8 @@ pub fn next_task_id() -> u64 {
 }
 
 /// Fetches every remote of `root`, pruning (`git_actions::git_fetch`).
-pub fn fetch(root: String, task_id: u64) -> impl Future<Output = Result<(), String>> {
-    let work = platform::spawn(git_actions::git_fetch(root, task_id));
-    async move { work.await.map_err(|e| e.to_string()) }
+pub fn fetch(root: String, task_id: u64) -> impl Future<Output = Result<(), AppError>> {
+    platform::spawn(git_actions::git_fetch(root, task_id))
 }
 
 /// Fast-forward pull of the checked-out branch (`git_actions::git_pull`).
@@ -36,12 +36,11 @@ pub fn pull<F>(
     root: String,
     task_id: u64,
     on_phase: F,
-) -> impl Future<Output = Result<Option<GitUndoAction>, String>>
+) -> impl Future<Output = Result<Option<GitUndoAction>, AppError>>
 where
     F: FnOnce(GitNetworkPhaseEvent) -> Result<(), String> + Send + 'static,
 {
-    let work = platform::spawn(git_actions::git_pull(root, task_id, on_phase));
-    async move { work.await.map_err(|e| e.to_string()) }
+    platform::spawn(git_actions::git_pull(root, task_id, on_phase))
 }
 
 /// Deletes `branch` on `remote` (`git push <remote> --delete <branch>`).
@@ -50,11 +49,10 @@ pub fn delete_remote_branch(
     remote: String,
     branch: String,
     task_id: u64,
-) -> impl Future<Output = Result<(), String>> {
-    let work = platform::spawn(git_actions::git_delete_remote_branch(
+) -> impl Future<Output = Result<(), AppError>> {
+    platform::spawn(git_actions::git_delete_remote_branch(
         root, remote, branch, task_id,
-    ));
-    async move { work.await.map_err(|e| e.to_string()) }
+    ))
 }
 
 /// Asks the operation registered under `task_id` to stop.

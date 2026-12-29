@@ -523,6 +523,30 @@ fn git_fetch_without_the_graph_runs_as_the_cancellable_operation(cx: &mut TestAp
     assert!(cx.update(|cx| git_network::active(cx)).is_none());
 }
 
+/// #2547: what git says of a failure can hold any words, here the remote's
+/// path. It is still a failure, with the graph and without.
+#[gpui_kit::test]
+fn a_failed_fetch_that_names_a_cancellation_is_an_error(cx: &mut TestAppContext) {
+    let (dir, root, _other) = repo_with_origin();
+    let missing = "../git network operation cancelled.git";
+    git(&root, &["remote", "set-url", "origin", missing]);
+    let fx = open(cx, dir, root);
+    let toasts = record_toasts(cx, &fx);
+    run(cx, &fx, CommandId::GitFetch);
+    let failures = |toasts: &Toasts| {
+        let told = toasts.borrow();
+        let named = |(kind, text): &&(ToastKind, String)| {
+            *kind == ToastKind::Error && text.contains("git network operation cancelled.git")
+        };
+        told.iter().filter(named).count()
+    };
+    assert_eq!(failures(&toasts), 1, "{:?}", toasts.borrow());
+    show_graph(cx, &fx);
+    run(cx, &fx, CommandId::GitGraphRefresh);
+    assert_eq!(failures(&toasts), 2, "{:?}", toasts.borrow());
+    assert!(!has_toast(&toasts, ToastKind::Info, "Git fetch cancelled"));
+}
+
 /// `e2e-tauri/specs/git-graph-pull.spec.ts`: an out-of-band push, then two
 /// F5 presses back to back (the second while the first fetch runs), still
 /// converge on the fetched commit.

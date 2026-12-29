@@ -142,7 +142,7 @@ fn run(
 ) -> Result<Output, ProcessRunError> {
     use ProcessRunError::{NotStarted, Started};
     if cancelled() {
-        return Err(NotStarted(AppError::Other(cancel_message.into())));
+        return Err(NotStarted(AppError::Cancelled(cancel_message.into())));
     }
 
     #[cfg(unix)]
@@ -298,14 +298,11 @@ fn supervise(
         {
             terminate(child);
             let _ = child.wait();
-            return Err(AppError::Other(
-                if overflow.load(Ordering::Relaxed) {
-                    "Child output exceeded its limit"
-                } else {
-                    cancel_message
-                }
-                .into(),
-            ));
+            return Err(if overflow.load(Ordering::Relaxed) {
+                AppError::Other("Child output exceeded its limit".into())
+            } else {
+                AppError::Cancelled(cancel_message.into())
+            });
         }
 
         if exited.is_none() {
@@ -368,7 +365,7 @@ fn supervise(
                 });
             }
             let _ = child.wait();
-            return Err(AppError::Other(cancel_message.into()));
+            return Err(AppError::Cancelled(cancel_message.into()));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -411,7 +408,7 @@ pub fn reap_after_cancellation(
     if status.success() {
         Ok(status)
     } else {
-        Err(AppError::Other(cancel_message.into()))
+        Err(AppError::Cancelled(cancel_message.into()))
     }
 }
 

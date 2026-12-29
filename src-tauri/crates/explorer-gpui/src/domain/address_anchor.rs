@@ -112,7 +112,7 @@ fn mounted(grammar: Grammar, full: &[Crumb], mounts: &[Mount]) -> Option<Address
 }
 
 /// `E:\…` → `E`.
-fn drive_letter(path: &str) -> Option<char> {
+pub fn drive_letter(path: &str) -> Option<char> {
     let mut chars = path.chars();
     let letter = chars.next().filter(char::is_ascii_alphabetic)?;
     (chars.next() == Some(':')).then_some(letter)

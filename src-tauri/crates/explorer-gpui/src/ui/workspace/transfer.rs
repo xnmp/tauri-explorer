@@ -26,6 +26,8 @@ impl std::fmt::Debug for Transfer {
 pub enum Arrival {
     /// A tab at this place in the strip, or after the last.
     Tab(Option<usize>),
+    /// Panes in this tab, where New Pane would open one (#2594).
+    Into(u64),
     /// Panes on this side of those of the tab it shows.
     Beside(Vec<PaneId>, Side),
 }
@@ -61,6 +63,38 @@ impl WorkspaceView {
             self.dimming.set(None);
             let own = self.model.active_index();
             self.activate_and_reveal(own, FocusReturn::Ordinary, window, cx);
+        }
+    }
+
+    /// Moves `pane` into the tab `id`, where New Pane would open one, and shows
+    /// it (#2594).
+    pub(super) fn pane_into_tab(
+        &mut self,
+        pane: PaneId,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_closing(window, cx);
+        let from = self.model.tab_of(pane).map(|t| self.model.tabs()[t].id);
+        let side = self.new_pane_side(window, cx);
+        if !self.model.pane_into_tab(pane, id, side) {
+            return;
+        }
+        if let Some(from) = from.filter(|from| self.model.tab_by_id(*from).is_none()) {
+            self.closed_panes_follow(from, id);
+        }
+        self.reveal = None;
+        self.dimming.set(None);
+        let shown = self.model.active_index();
+        self.activate_and_reveal(shown, FocusReturn::Ordinary, window, cx);
+    }
+
+    /// The tab `from` has gone into the tab `into`: what was closed in it
+    /// reopens there, beside its old neighbours.
+    pub(super) fn closed_panes_follow(&mut self, from: u64, into: u64) {
+        for closed in self.closed_panes.iter_mut().filter(|c| c.tab_id == from) {
+            closed.tab_id = into;
         }
     }
 
@@ -145,6 +179,17 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         self.finish_closing(window, cx);
+        let to = match to {
+            Arrival::Into(id) => {
+                let Some(tab) = self.model.tab_by_id(id) else {
+                    return false;
+                };
+                self.activate_and_reveal(tab, FocusReturn::Ordinary, window, cx);
+                let beside = vec![self.model.active_pane()];
+                Arrival::Beside(beside, self.new_pane_side(window, cx))
+            }
+            to => to,
+        };
         if let Arrival::Beside(beside, _) = &to {
             let shown = self.model.active_tab().panes();
             if beside.is_empty() || !beside.iter().all(|pane| shown.contains(pane)) {
@@ -164,6 +209,7 @@ impl WorkspaceView {
                 self.focus_active(window, cx);
                 self.persist_session(cx);
             }
+            Arrival::Into(_) => unreachable!("it is beside the tab's active pane"),
             Arrival::Beside(beside, side) => {
                 let was_active = self.model.active_pane();
                 self.model.graft(root, active, &beside, side);

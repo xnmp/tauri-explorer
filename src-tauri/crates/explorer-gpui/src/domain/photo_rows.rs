@@ -32,6 +32,9 @@ const FEWER: f32 = 32.0;
 /// The proportions (width over height) a photo is drawn in: one past them,
 /// a panorama or a screenshot of a whole page, is cropped.
 const RATIOS: (f32, f32) = (0.4, 4.0);
+/// Rows of small pictures are no lower than this, unless rows are to be: a
+/// picture lower still stands in the middle of its place.
+const LEAST_HEIGHT: f32 = 64.0;
 /// Those of a photo whose size is not known.
 const UNKNOWN_RATIO: f32 = 1.5;
 
@@ -42,6 +45,18 @@ pub fn ratio(size: Option<(u32, u32)>) -> f32 {
             (width as f32 / height as f32).clamp(RATIOS.0, RATIOS.1)
         }
         _ => UNKNOWN_RATIO,
+    }
+}
+
+/// The tallest a photo of `size` is drawn: at its own size, one of its pixels
+/// for one of the design's, as the preview shows it (#2592).
+pub fn own_height(size: Option<(u32, u32)>) -> f32 {
+    match size {
+        // An icon tells its proportions alone, as 1 by 1.
+        Some((width, height)) if width > 0 && height > 0 && (width, height) != (1, 1) => {
+            (height as f32).min(width as f32 / ratio(size))
+        }
+        _ => f32::INFINITY,
     }
 }
 
@@ -68,7 +83,33 @@ pub struct Photo {
     pub path: String,
     /// [`ratio`] of its size.
     pub ratio: f32,
+    pub size: Option<(u32, u32)>,
     pub day: Option<NaiveDate>,
+}
+
+impl Photo {
+    /// The size its picture is drawn at in a `width` by `height` place:
+    /// filling it, but never larger than the picture is.
+    pub fn picture(&self, (width, height): (f32, f32)) -> (f32, f32) {
+        let scale = (own_height(self.size) / height).min(1.0);
+        (width * scale, height * scale)
+    }
+
+    /// The longer side of the whole picture where what shows of it is drawn
+    /// `width` by `height`.
+    pub fn longer_side(&self, (width, height): (f32, f32)) -> f32 {
+        let whole = self.size.map_or(0.0, |(w, h)| {
+            w.max(h) as f32 * height / own_height(self.size)
+        });
+        whole.max(width).max(height)
+    }
+}
+
+/// How high a row of `photos` may be: as the tallest of them is itself.
+fn most_height<'a>(photos: impl IntoIterator<Item = &'a Photo>, frame: &Frame) -> f32 {
+    (photos.into_iter())
+        .map(|photo| own_height(photo.size))
+        .fold(LEAST_HEIGHT.min(frame.row_height), f32::max)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -305,14 +346,17 @@ impl Build<'_> {
             + BETWEEN_DAYS * (days.len() - 1) as f32;
         let ratios: f32 = days.iter().map(|d| d.ratios).sum();
         let fit = (width - fixed) / ratios;
-        let height = if fit > row_height * STRETCH {
+        let filled = if fit > row_height * STRETCH {
             row_height
         } else {
             fit
         };
+        let photos = &self.photos[days[0].photos.start..days[days.len() - 1].photos.end];
+        let height = filled.min(most_height(photos, &self.frame));
         let mut x = left;
         for day in days {
-            let room = day.width(height);
+            // Room for its heading, however low its photos.
+            let room = (day.width(height)).max(day.width(filled).min(DAY_WIDTH));
             self.heading(day.photos.clone(), x, room);
             self.place(day.photos, x, self.y + HEADING, height);
             x += room + BETWEEN_DAYS;
@@ -383,16 +427,20 @@ fn break_rows(photos: &[Photo], frame: &Frame) -> Vec<(Range<usize>, f32)> {
     for start in (0..n).rev() {
         best[start].cost = f32::INFINITY;
         let mut ratios = 0.0;
+        let mut most = 0.0_f32;
         for end in start + 1..=n {
             ratios += photos[end - 1].ratio;
+            most = most.max(most_height([&photos[end - 1]], frame));
+            let wanted = frame.row_height.min(most);
             // Never nothing, however narrow the pane.
             let fit = ((frame.width - GAP * (end - start - 1) as f32) / ratios).max(1.0);
-            // A last row too short to fill the width keeps the height.
-            let short = end == n && fit > wanted * STRETCH;
-            let (height, off) = match short {
-                true => (wanted, 0.35 * (1.0 - wanted / fit)),
-                false => (fit, (fit - wanted) / wanted),
+            // A last row too short to fill the width keeps the height, and
+            // small pictures are not enlarged to fill it.
+            let height = match end == n && fit > wanted * STRETCH {
+                true => wanted,
+                false => fit.min(most),
             };
+            let off = (height - wanted).abs() / wanted + 0.35 * (1.0 - height / fit);
             let cost = off * off + best[end].cost;
             if cost < best[start].cost {
                 best[start] = Best { cost, end, height };
@@ -438,6 +486,7 @@ mod tests {
             .map(|(i, &(ratio, day))| Photo {
                 path: format!("/{i}"),
                 ratio,
+                size: None,
                 day: date(day),
             })
             .collect()
@@ -670,6 +719,83 @@ mod tests {
         assert_eq!(ratio(Some((20_000, 500))), 4.0, "a panorama");
         for unknown in [None, Some((0, 100)), Some((100, 0))] {
             assert_eq!(ratio(unknown), 1.5);
+        }
+    }
+
+    #[test]
+    fn a_photo_is_as_tall_as_what_shows_of_it() {
+        assert_eq!(own_height(Some((3000, 2000))), 2000.0);
+        assert_eq!(own_height(Some((400, 100))), 100.0);
+        assert_eq!(
+            own_height(Some((20_000, 500))),
+            500.0,
+            "cropped at its sides"
+        );
+        assert_eq!(
+            own_height(Some((100, 9000))),
+            250.0,
+            "cropped above and below"
+        );
+        for unknown in [None, Some((0, 100)), Some((100, 0)), Some((1, 1))] {
+            assert_eq!(own_height(unknown), f32::INFINITY, "{unknown:?}");
+        }
+        let panorama = Photo {
+            path: "/p".into(),
+            ratio: 4.0,
+            size: Some((8000, 500)),
+            day: None,
+        };
+        assert_eq!(panorama.longer_side((400.0, 100.0)), 1600.0);
+        let unknown = Photo {
+            size: None,
+            ..panorama
+        };
+        assert_eq!(unknown.longer_side((150.0, 100.0)), 150.0);
+    }
+
+    /// #2592: no picture is drawn larger than it is. A wide one alone in its
+    /// day used to be blown up to the width of the pane.
+    #[test]
+    fn small_pictures_are_not_blown_up() {
+        let sized = |sizes: &[(u32, u32)], day: u32| -> Vec<Photo> {
+            (sizes.iter().enumerate())
+                .map(|(i, &size)| Photo {
+                    path: format!("/{i}"),
+                    ratio: ratio(Some(size)),
+                    size: Some(size),
+                    day: date(day),
+                })
+                .collect()
+        };
+        let banner = sized(&[(420, 104)], 5);
+        for days in [false, true] {
+            let frame = Frame { days, ..FRAME };
+            let rect = rects(&check(&banner, frame))[0];
+            assert_eq!(rect.height, 104.0, "days {days}: {rect:?}");
+            assert_eq!(banner[0].picture((rect.width, rect.height)).1, 104.0);
+
+            // An icon has a place that can be pressed, and is itself in it.
+            let icon = sized(&[(16, 16)], 5);
+            let rect = rects(&check(&icon, frame))[0];
+            assert_eq!(rect.height, LEAST_HEIGHT);
+            assert_eq!(icon[0].picture((rect.width, rect.height)), (16.0, 16.0));
+
+            // Many small ones fill the width in low rows.
+            let icons = sized(&[(64, 64); 100], 5);
+            let rects = rects(&check(&icons, frame));
+            let lines = lines(&rects);
+            for line in &lines[..lines.len() - 1] {
+                let end = right(line.last().unwrap());
+                assert!(end > frame.left + frame.width - 64.0 - GAP, "{end}");
+                assert!(line[0].height <= 64.0 && line[0].height > 50.0);
+            }
+
+            // Beside a large photo a small one is in a place as high.
+            let mixed = sized(&[(3000, 2000), (60, 40)], 5);
+            let layout = check(&mixed, frame);
+            let small = layout.spots.rects()[1];
+            assert_eq!(small.height, 160.0);
+            assert_eq!(mixed[1].picture((small.width, small.height)).1, 40.0);
         }
     }
 

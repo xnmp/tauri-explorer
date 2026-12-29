@@ -12,6 +12,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::*;
 
 use super::{BookmarkDrag, Row, RowDrag, RowLook, Section};
+use crate::domain::address_anchor::drive_letter;
 use crate::domain::sidebar_mode::{initials, SidebarMode};
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -142,6 +143,15 @@ where
         Row { fold: Some(_), .. } if look.mode == SidebarMode::Icons => Some("bookmark-group"),
         _ => None,
     };
+    let letter = drive_badge(row, look.mode).map(|letter| {
+        corner(id, tk)
+            .px(tk.px(2.))
+            .text_size(tk.text_px(8.))
+            .line_height(tk.px(10.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(letter.clone().test_text(letter))
+    });
     let picture = div()
         .relative()
         .flex_none()
@@ -151,20 +161,12 @@ where
         .justify_center()
         .child(picture)
         .children(badge.map(|name| {
-            div()
-                .id(SharedString::from(format!("{id}-badge")))
-                .test_support()
-                .absolute()
-                .right(-tk.px(5.))
-                .bottom(-tk.px(4.))
-                .p(px(1.))
-                .rounded(tk.radius(3.))
-                .bg(tk.c(|t| t.card.over(t.background)))
-                .child(artwork_image(
-                    glyph(name, tk.t.text_secondary),
-                    f32::from(tk.px(9.)),
-                ))
-        }));
+            corner(id, tk).p(px(1.)).child(artwork_image(
+                glyph(name, tk.t.text_secondary),
+                f32::from(tk.px(9.)),
+            ))
+        }))
+        .children(letter);
     let el = el
         .flex()
         .flex_col()
@@ -186,6 +188,29 @@ where
             .line_height(tk.px(12.))
             .child(name.clone().test_text(name)),
     )
+}
+
+/// The badge at the bottom right of row `id`'s icon.
+fn corner(id: &str, tk: &Tokens) -> impl Styled + ParentElement + IntoElement + use<> {
+    div()
+        .id(SharedString::from(format!("{id}-badge")))
+        .test_support()
+        .absolute()
+        .right(-tk.px(5.))
+        .bottom(-tk.px(4.))
+        .rounded(tk.radius(3.))
+        .bg(tk.c(|t| t.card.over(t.background)))
+}
+
+/// The letter of a Windows drive, whose icon is the same as the next one's
+/// (#2597), unless the name under it is that letter.
+fn drive_badge(row: &Row, mode: SidebarMode) -> Option<SharedString> {
+    if !matches!(row.glyph, "drive" | "google-drive") {
+        return None;
+    }
+    let letter = drive_letter(&row.path)?.to_ascii_uppercase();
+    let named = mode == SidebarMode::Names && row.detail.is_none();
+    (!named).then(|| letter.to_string().into())
 }
 
 /// Two initials on the entry's colour, where its icon would not tell it from

@@ -106,10 +106,11 @@ impl Photos {
     /// `row` as the layout takes it, in `folder`'s sort.
     pub fn photo(&self, row: RowRef<'_>, folder: &str) -> Photo {
         let by = self.sort(folder).key;
-        let read = self.read.get(&key(row));
+        let size = self.read.get(&key(row)).and_then(|info| info.size);
         Photo {
             path: row.path_wire(),
-            ratio: photo_rows::ratio(read.and_then(|info| info.size)),
+            ratio: photo_rows::ratio(size),
+            size,
             day: (by_day(by).then(|| self.date(row, by)).flatten()).and_then(photo_rows::day_of),
         }
     }

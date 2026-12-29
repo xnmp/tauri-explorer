@@ -88,11 +88,11 @@ fn trip(root: &Path) {
 fn many(root: &Path) {
     let trip = root.join("trip");
     fs::create_dir_all(&trip).unwrap();
-    let sizes = [(300, 200), (200, 300), (300, 200), (300, 300), (320, 180)];
+    let sizes = [(900, 600), (600, 900), (900, 600), (900, 900), (960, 540)];
     for i in 0..40 {
         let size = match i {
-            7 => (1200, 100),
-            15 => (60, 900),
+            7 => (3600, 300),
+            15 => (180, 2700),
             _ => sizes[i % 5],
         };
         let name = format!("p{i:02}.png");
@@ -943,6 +943,61 @@ fn a_selected_photo_keeps_its_size_and_a_copied_one_has_a_badge(cx: &mut TestApp
         find(cx, &fx, mark).is_none(),
         "no outline over the selection"
     );
+}
+
+/// A strip of text, wide and low, and an icon.
+fn small_pictures(root: &Path) {
+    let trip = root.join("trip");
+    fs::create_dir_all(&trip).unwrap();
+    photo(&trip.join("strip.png"), (400, 104), None, 9);
+    photo(&trip.join("icon.png"), (24, 24), None, 5);
+    photo(&trip.join("wide.png"), (2400, 600), None, 1);
+}
+
+/// #2592: no picture is drawn larger than it is, by the pane's width or the
+/// Icon Size, and a wide one's thumbnail is as large as it is drawn: one of
+/// the usual size was blurred to more than twice that.
+#[gpui_kit::test]
+fn a_picture_is_never_blown_up(cx: &mut TestAppContext) {
+    let fx = fixture(cx, small_pictures);
+    run(cx, &fx, CommandId::ViewImages);
+    let thumb = |cx: &mut TestAppContext, name: &str| {
+        find(cx, &fx, format!("thumb-{}", path(&fx, name))).expect("a thumbnail")
+    };
+    for icon in ["small", "xlarge"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.thumbnail_size = icon.into()));
+        settle(cx, &fx);
+        for sort in [CommandId::SortByName, CommandId::SortByTaken] {
+            run(cx, &fx, sort);
+            wait_for(cx, &fx, "thumbnails", |cx| {
+                (["strip.png", "icon.png", "wide.png"].iter())
+                    .all(|n| find(cx, &fx, format!("thumb-{}", path(&fx, n))).is_some())
+            });
+            let context = format!("{icon}, {sort:?}");
+            for (name, own) in [("strip.png", (400., 104.)), ("icon.png", (24., 24.))] {
+                let (drawn, cell) = (thumb(cx, name), cell(cx, &fx, name));
+                let (w, h) = (f32::from(drawn.size.width), f32::from(drawn.size.height));
+                // Its row may be a little lower, to fill the width.
+                let whole = w > own.0 * 0.9 && h > own.1 * 0.9;
+                let larger = w > own.0 + 1. || h > own.1 + 1.;
+                assert!(whole && !larger, "{context}: {name} {w}x{h}");
+                assert!(cell.contains(&drawn.center()));
+                assert!(near(drawn.center().x.into(), cell.center().x.into(), 1.));
+                assert!(near(drawn.center().y.into(), cell.center().y.into(), 1.));
+            }
+            let wide = f32::from(thumb(cx, "wide.png").size.width);
+            let made = cx.update(|cx| {
+                (ui::thumbnails::loads_started(cx).into_iter())
+                    .filter(|(key, _)| key.path == path(&fx, "wide.png"))
+                    .map(|(key, _)| key.size.generate)
+                    .max()
+            });
+            assert!(
+                made.unwrap() as f32 * 1.25 >= wide,
+                "{context}: {made:?} at {wide}"
+            );
+        }
+    }
 }
 
 /// Rows fill the pane, line up and keep inside it at every width, zoom and

@@ -92,8 +92,16 @@ pub struct GitTabLabel {
 /// `cwd` and `repo_root` are wire paths; a trailing separator does not
 /// make them differ, nor on Windows does a separator style or case
 /// (`directoryKey`: git spells the root with `/`, the pane with `\`).
-pub fn git_tab_label(cwd: &str, repo_root: &str) -> GitTabLabel {
-    let title = |p: &str| crate::domain::wire::display(&crate::domain::paths::tab_title(p));
+/// `drive_name` names the root of a drive that has a name of its own.
+pub fn git_tab_label(
+    cwd: &str,
+    repo_root: &str,
+    drive_name: &dyn Fn(&str) -> Option<String>,
+) -> GitTabLabel {
+    let title = |p: &str| {
+        let name = drive_name(p).unwrap_or_else(|| crate::domain::paths::tab_title(p));
+        crate::domain::wire::display(&name)
+    };
     if crate::domain::paths::directory_key(cwd) == crate::domain::paths::directory_key(repo_root) {
         GitTabLabel {
             repo: None,
@@ -197,23 +205,29 @@ mod tests {
     #[test]
     fn a_folder_inside_a_repository_shows_the_repo_then_the_folder() {
         assert_eq!(
-            git_tab_label("/home/u/proj/src/ui", "/home/u/proj"),
+            git_tab_label("/home/u/proj/src/ui", "/home/u/proj", &|_| None),
             GitTabLabel {
                 repo: Some("proj".into()),
                 name: "ui".into()
             }
         );
         assert_eq!(
-            git_tab_label("/home/u/proj/", "/home/u/proj"),
+            git_tab_label("/home/u/proj/", "/home/u/proj", &|_| None),
             GitTabLabel {
                 repo: None,
                 name: "proj".into()
             },
             "at the root the repo is the name"
         );
-        assert_eq!(git_tab_label("/", "/").repo, None);
+        assert_eq!(git_tab_label("/", "/", &|_| None).repo, None);
         // The root as git spells it still equals the pane's own spelling.
-        assert_eq!(git_tab_label("C:\\Dev\\proj", "c:/Dev/proj").repo, None);
+        assert_eq!(
+            git_tab_label("C:\\Dev\\proj", "c:/Dev/proj", &|_| None).repo,
+            None
+        );
+        let drive_name = |p: &str| (p == "/m/e").then(|| "TOURO".to_string());
+        let on_drive = git_tab_label("/m/e/src", "/m/e", &drive_name);
+        assert_eq!(on_drive.repo.as_deref(), Some("TOURO"), "#2595");
     }
 
     #[test]

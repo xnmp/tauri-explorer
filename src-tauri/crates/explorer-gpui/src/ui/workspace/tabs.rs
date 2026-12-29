@@ -7,6 +7,8 @@
 //! drag's geometry from `domain::tab_reorder`. This file measures the strip,
 //! routes the pointer and paints.
 
+mod panes;
+
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -24,7 +26,7 @@ use super::{Arrival, FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::file_icons::pixel::Picture;
 use crate::domain::file_icons::IconPack;
-use crate::domain::tab_reorder;
+use crate::domain::tab_reorder::{self, PanePlace};
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
 use crate::model::workspace::{Leaving, PaneId};
@@ -674,8 +676,9 @@ impl WorkspaceView {
     /// Where a dragged tab would land if released now, as the tabs show
     /// it: those it passes move aside to its place, as `.tab-list.reordering`
     /// does. Its own strip shows it dimmed and outlined in that place, or
-    /// at home while a tab not yet pulled off is beside the strip; another
-    /// window's strip opens a gap for it, under the pointer on the strip and
+    /// at home while a tab not yet pulled off is beside the strip. A pane on
+    /// another tab's title goes into that tab, which lights; nothing moves
+    /// (#2594). Another window's strip opens a gap for it, under the pointer on the strip and
     /// after the last tab elsewhere over the window, where
     /// `DraggedTab::released` puts it. A floating tab moves nothing over its
     /// own window off the strip, where the release makes a window instead.
@@ -685,31 +688,43 @@ impl WorkspaceView {
             shifts: vec![0.0; count],
             dragged: None,
             arriving: None,
+            joined: None,
         };
         let Some(dragged) = DraggedTab::in_flight(cx) else {
             return rest;
         };
-        let at = window.mouse_position();
-        if !contains(window, at) {
+        let Some(at) = (self.drag_point(window, cx)).filter(|at| contains(window, *at)) else {
             return rest;
-        }
+        };
         let x = self.content_x(at, Tokens::get(cx).scale);
         let active = self.model.active_index();
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
         let here = dragged.source == cx.entity().downgrade();
+        let place = match dragged.carries {
+            Carried::Pane(pane) => self.pane_place(g, at, here.then_some(pane), cx),
+            Carried::Tab(_) => None,
+        };
+        if let Some(PanePlace::In(tab)) = place {
+            return Landing {
+                joined: Some(self.model.tabs()[tab].id),
+                ..rest
+            };
+        }
         if let Some(tab) = self.whole_tab(dragged).filter(|_| here) {
             let Some(from) = self.model.tab_by_id(tab) else {
                 return rest;
             };
-            let to = match x {
-                Some(x) => tab_reorder::target_index(&slots, from, x),
-                None if dragged.floating.get() => return rest,
-                None => from,
+            let to = match (place, x) {
+                // Its own tab leaves a place free.
+                (Some(PanePlace::Before(to)), _) => to - usize::from(to > from),
+                (_, Some(x)) => tab_reorder::target_index(&slots, from, x),
+                _ if dragged.floating.get() => return rest,
+                _ => from,
             };
             return Landing {
                 shifts: tab_reorder::shifts(&slots, from, to, g.layout.gap),
                 dragged: Some(from),
-                arriving: None,
+                ..rest
             };
         }
         // A pane over its own window becomes a tab on the strip alone, and
@@ -717,7 +732,10 @@ impl WorkspaceView {
         if !dragged.floating.get() || (x.is_none() && (here || self.lights_a_pane())) {
             return rest;
         }
-        let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
+        let index = match (place, x) {
+            (Some(PanePlace::Before(index)), _) => index,
+            (_, x) => x.map_or(count, |x| tab_reorder::insertion_index(&slots, x)),
+        };
         // As wide as the others, or as the only one.
         let width = g
             .layout
@@ -730,8 +748,8 @@ impl WorkspaceView {
         };
         Landing {
             shifts: tab_reorder::arrival_shifts(count, index, width + g.layout.gap),
-            dragged: None,
             arriving: Some((left, width, dragged.label.clone())),
+            ..rest
         }
     }
 
@@ -811,8 +829,8 @@ impl WorkspaceView {
         let count = self.model.tabs().len();
         let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
         if dragged.source == cx.entity().downgrade() {
-            match (self.whole_tab(dragged), dragged.carries) {
-                (Some(tab), _) | (None, Carried::Tab(tab)) => {
+            match dragged.carries {
+                Carried::Tab(tab) => {
                     if let Some(from) = self.model.tab_by_id(tab) {
                         let to = tab_reorder::target_index(&slots, from, x);
                         self.model.move_tab(from, to);
@@ -820,53 +838,33 @@ impl WorkspaceView {
                         cx.notify();
                     }
                 }
-                (None, Carried::Pane(pane)) => {
-                    let to = tab_reorder::insertion_index(&slots, x);
-                    self.pane_to_tab(pane, Some(to), window, cx);
-                }
+                Carried::Pane(pane) => match self.strip_takes(at, Some(pane), cx) {
+                    Some(Arrival::Into(tab)) => self.pane_into_tab(pane, tab, window, cx),
+                    Some(Arrival::Tab(Some(to))) => match self.whole_tab(dragged) {
+                        Some(tab) => {
+                            let from = self.model.tab_by_id(tab).unwrap_or(to);
+                            self.model.move_tab(from, to - usize::from(to > from));
+                            self.persist_session(cx);
+                            cx.notify();
+                        }
+                        None => self.pane_to_tab(pane, Some(to), window, cx),
+                    },
+                    _ => {}
+                },
             }
             return true;
         }
         let Some(source) = dragged.source.upgrade() else {
             return false;
         };
-        let at = Some(tab_reorder::insertion_index(&slots, x));
-        dragged.arrive(source, self.client, Arrival::Tab(at), cx);
+        let to = match dragged.carries {
+            Carried::Tab(_) => Some(Arrival::Tab(Some(tab_reorder::insertion_index(&slots, x)))),
+            Carried::Pane(_) => self.strip_takes(at, None, cx),
+        };
+        if let Some(to) = to {
+            dragged.arrive(source, self.client, to, cx);
+        }
         true
-    }
-
-    /// Whether the pane dragged to `at` would get a tab or window of its own.
-    pub(super) fn lands_as_tab(
-        &self,
-        at: Point<Pixels>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> bool {
-        DraggedTab::in_flight(cx).is_some_and(|d| {
-            let here = d.source == cx.weak_entity();
-            !here || !contains(window, at) || self.content_x(at, Tokens::get(cx).scale).is_some()
-        })
-    }
-
-    /// `grip`, which drags `pane`, with the tab it is on a strip or outside
-    /// this window.
-    pub(super) fn carried_by_strips(&self, mut grip: PaneGrip, pane: PaneId, cx: &App) -> PaneGrip {
-        let state = AppState::get(cx);
-        let path = self.panes.get(&pane).map(|p| p.read(cx).state.path());
-        let tab = state.window(self.client).map(|entry| DraggedTab {
-            source: grip.source.clone(),
-            source_window: entry.handle,
-            carries: Carried::Pane(pane),
-            count: self.model.tabs().len(),
-            start_y: Pixels::ZERO,
-            floating: Rc::new(Cell::new(true)),
-            label: TabLabel::Plain {
-                title: grip.name.to_string(),
-                folder: paths::basename(path.unwrap_or_default()).to_string(),
-            },
-        });
-        grip.tab = tab;
-        grip
     }
 
     /// Double-click (`startRename`): a split tab becomes active and its
@@ -1205,10 +1203,11 @@ impl WorkspaceView {
             .filter(|(_, r)| r.is_none())
             .map(|(p, _)| p.clone())
             .collect();
-        let mut plain_titles = paths::disambiguate_titles(&plain).into_iter();
+        let drive_name = |p: &str| crate::ui::drives::name_of_root(p, cx);
+        let mut plain_titles = paths::disambiguate_titles(&plain, &drive_name).into_iter();
         let mut singles = tab_paths.into_iter().zip(roots).map(|(p, root)| {
             let label = match root {
-                Some(root) => TabLabel::Git(titlebar::git_tab_label(&p, &root)),
+                Some(root) => TabLabel::Git(titlebar::git_tab_label(&p, &root, &drive_name)),
                 None => TabLabel::Plain {
                     title: wire::display(&plain_titles.next().unwrap_or_default()),
                     folder: paths::basename(&p).to_string(),
@@ -1386,7 +1385,7 @@ impl WorkspaceView {
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
         let active_text = lt.tab.active_text.map_or(primary, crate::ui::theme::hsla);
-        let file_drop = self.file_drop_tab(window, cx);
+        let taking = (landing.joined).or_else(|| self.file_drop_tab(window, cx));
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
@@ -1552,11 +1551,11 @@ impl WorkspaceView {
                     // strip takes the drop.
                     .on_prepaint({
                         let boxes = self.tabs.drop_boxes.clone();
-                        let lit = file_drop == Some(ids[i]);
+                        let lit = taking == Some(ids[i]);
                         let (id, lift) = (ids[i], if lit { lift } else { px(0.) });
                         move |b, _, _| boxes.borrow_mut().push((id, b + point(px(0.), lift)))
                     })
-                    .when(file_drop == Some(ids[i]), |d| file_drop_target(d, tk))
+                    .when(taking == Some(ids[i]), |d| file_drop_target(d, tk))
                     // A press on a tab must not start a window move, and its
                     // double click must not maximize.
                     .on_mouse_down(
@@ -2176,6 +2175,8 @@ struct Landing {
     shifts: Vec<f32>,
     dragged: Option<usize>,
     arriving: Option<(f32, f32, TabLabel)>,
+    /// The tab a pane goes into.
+    joined: Option<u64>,
 }
 
 /// What of its window is being carried.

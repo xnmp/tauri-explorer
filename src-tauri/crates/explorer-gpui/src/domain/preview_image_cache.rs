@@ -67,6 +67,13 @@ pub const LIMITS: Limits = Limits {
     max_pixels: 48_000_000,
 };
 
+/// What stays while the preview is hidden: two 4K pictures (~64 MB), or the
+/// last one, whatever its size.
+pub const HIDDEN: Limits = Limits {
+    max_entries: 4,
+    max_pixels: 17_000_000,
+};
+
 /// What a [`PreviewImageCache::store`] let go of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dropped {
@@ -243,9 +250,16 @@ impl PreviewImageCache {
         self.0.iter().any(|(_, image)| image.source == source)
     }
 
-    /// Forgets every entry (the preview is hidden). Returns their sources.
+    /// Forgets every entry (the preview is gone). Returns their sources.
     pub fn clear(&mut self) -> Vec<String> {
         sources(self.0.clear())
+    }
+
+    /// Forgets all but the most recent entries, within [`HIDDEN`]: the
+    /// preview is hidden. Returns the sources no remaining entry draws.
+    pub fn keep_hidden(&mut self) -> Vec<String> {
+        let gone = self.0.shrink(HIDDEN.max_entries, HIDDEN.max_pixels);
+        self.unreferenced(gone)
     }
 
     /// The sources of `gone` that no remaining entry draws.
@@ -402,6 +416,25 @@ mod tests {
         );
         assert_eq!(c.clear(), vec!["/s.png".to_string(), "/t.png".to_string()]);
         assert!(c.is_empty());
+    }
+
+    /// #2598: hidden, the last pictures stay, so the large card opens on
+    /// them at once, but not all the preview pane would keep.
+    #[test]
+    fn hidden_only_the_last_pictures_are_kept() {
+        let mut c = PreviewImageCache::default();
+        for name in ["/1", "/2", "/3"] {
+            c.store(name, V1, original(name, 3840, 2160));
+        }
+        assert_eq!(c.keep_hidden(), vec!["/1".to_string()]);
+        assert!(c.keep_hidden().is_empty(), "again changes nothing");
+        assert!(c.lookup("/2", V1, &[Variant::Original]).is_some());
+        c.store("/huge", V1, original("/huge", 8000, 6000));
+        assert_eq!(c.keep_hidden(), Vec::<String>::new());
+        assert!(c.holds("/huge"), "the last one, whatever its size");
+        // Shown again, the pane has its own bounds.
+        c.store("/s", V1, original("/s", 1, 1));
+        assert_eq!(c.len(), 1);
     }
 
     #[test]

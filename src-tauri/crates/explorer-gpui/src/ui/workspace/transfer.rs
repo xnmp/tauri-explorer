@@ -26,6 +26,8 @@ impl std::fmt::Debug for Transfer {
 pub enum Arrival {
     /// A tab at this place in the strip, or after the last.
     Tab(Option<usize>),
+    /// The tab with this id, beside its active pane (#2594).
+    Into(u64),
     /// Panes on this side of those of the tab it shows.
     Beside(Vec<PaneId>, Side),
 }
@@ -145,30 +147,44 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         self.finish_closing(window, cx);
-        if let Arrival::Beside(beside, _) = &to {
-            let shown = self.model.active_tab().panes();
-            if beside.is_empty() || !beside.iter().all(|pane| shown.contains(pane)) {
-                return false;
+        let split = match &to {
+            Arrival::Tab(_) => None,
+            Arrival::Into(tab) => {
+                let Some(tab) = self.model.tab_by_id(*tab) else {
+                    return false;
+                };
+                self.model.activate_tab(tab);
+                Some((
+                    vec![self.model.active_pane()],
+                    self.new_pane_side(window, cx),
+                ))
             }
-        }
+            Arrival::Beside(beside, side) => {
+                let shown = self.model.active_tab().panes();
+                if beside.is_empty() || !beside.iter().all(|pane| shown.contains(pane)) {
+                    return false;
+                }
+                Some((beside.clone(), *side))
+            }
+        };
         self.end_address_edit(window, cx);
         let filter = moving.filter.clone();
         let (root, active, name) = self.materialize(moving, window, cx);
         self.tabs.clear_reveal();
-        match to {
-            Arrival::Tab(at) => {
-                let count = self.model.tabs().len();
-                let at = at.map_or(count, |at| at.min(count));
-                self.model.insert_tab_at(at, root, active);
-                self.model.set_tab_name(self.model.active_index(), name);
-                self.focus_active(window, cx);
-                self.persist_session(cx);
-            }
-            Arrival::Beside(beside, side) => {
-                let was_active = self.model.active_pane();
-                self.model.graft(root, active, &beside, side);
-                self.show_split(&beside, was_active, window, cx);
-            }
+        if let Some((beside, side)) = split {
+            let was_active = self.model.active_pane();
+            self.model.graft(root, active, &beside, side);
+            self.show_split(&beside, was_active, window, cx);
+        } else {
+            let count = self.model.tabs().len();
+            let at = match to {
+                Arrival::Tab(Some(at)) => at.min(count),
+                _ => count,
+            };
+            self.model.insert_tab_at(at, root, active);
+            self.model.set_tab_name(self.model.active_index(), name);
+            self.focus_active(window, cx);
+            self.persist_session(cx);
         }
         self.refilter(filter, window, cx);
         cx.notify();

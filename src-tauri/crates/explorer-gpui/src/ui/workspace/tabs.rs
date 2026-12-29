@@ -150,8 +150,8 @@ struct RevealKey {
 
 /// The strip's geometry this frame (CSS pixels, before zoom).
 #[derive(Debug, Clone, Copy)]
-struct Geometry {
-    layout: StripLayout,
+pub(super) struct Geometry {
+    pub(super) layout: StripLayout,
     search: bool,
     /// The tab viewport's widest: the strip's room after the buttons.
     room: f32,
@@ -159,7 +159,7 @@ struct Geometry {
     trail: f32,
     arrows: bool,
     /// Padding before the first tab.
-    lead: f32,
+    pub(super) lead: f32,
 }
 
 impl Geometry {
@@ -196,7 +196,7 @@ impl Geometry {
 /// A tab's label: inside a repository, its root and the folder; otherwise
 /// the (disambiguated) folder name.
 #[derive(Clone)]
-enum TabLabel {
+pub(super) enum TabLabel {
     Git(titlebar::GitTabLabel),
     Plain {
         title: String,
@@ -263,7 +263,7 @@ impl WorkspaceView {
         seam_in(t, zoom, device, bar, active, view)
     }
 
-    fn strip_geometry(&self, scale: f32) -> Geometry {
+    pub(super) fn strip_geometry(&self, scale: f32) -> Geometry {
         let count = self.model.tabs().len();
         let reserve = if self.tabs.narrow.get() {
             DRAG_RESERVE_NARROW
@@ -458,7 +458,7 @@ impl WorkspaceView {
 
     /// Where `at` falls along the strip's content (CSS pixels); `None` off
     /// the tab area (`tabAreaAtPoint`).
-    fn content_x(&self, at: Point<Pixels>, scale: f32) -> Option<f32> {
+    pub(super) fn content_x(&self, at: Point<Pixels>, scale: f32) -> Option<f32> {
         if !self.tabs.area.get().contains(&at) {
             return None;
         }
@@ -671,70 +671,6 @@ impl WorkspaceView {
         window.refresh();
     }
 
-    /// Where a dragged tab would land if released now, as the tabs show
-    /// it: those it passes move aside to its place, as `.tab-list.reordering`
-    /// does. Its own strip shows it dimmed and outlined in that place, or
-    /// at home while a tab not yet pulled off is beside the strip; another
-    /// window's strip opens a gap for it, under the pointer on the strip and
-    /// after the last tab elsewhere over the window, where
-    /// `DraggedTab::released` puts it. A floating tab moves nothing over its
-    /// own window off the strip, where the release makes a window instead.
-    fn tab_landing(&self, g: &Geometry, window: &Window, cx: &Context<Self>) -> Landing {
-        let count = self.model.tabs().len();
-        let rest = Landing {
-            shifts: vec![0.0; count],
-            dragged: None,
-            arriving: None,
-        };
-        let Some(dragged) = DraggedTab::in_flight(cx) else {
-            return rest;
-        };
-        let at = window.mouse_position();
-        if !contains(window, at) {
-            return rest;
-        }
-        let x = self.content_x(at, Tokens::get(cx).scale);
-        let active = self.model.active_index();
-        let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
-        let here = dragged.source == cx.entity().downgrade();
-        if let Some(tab) = self.whole_tab(dragged).filter(|_| here) {
-            let Some(from) = self.model.tab_by_id(tab) else {
-                return rest;
-            };
-            let to = match x {
-                Some(x) => tab_reorder::target_index(&slots, from, x),
-                None if dragged.floating.get() => return rest,
-                None => from,
-            };
-            return Landing {
-                shifts: tab_reorder::shifts(&slots, from, to, g.layout.gap),
-                dragged: Some(from),
-                arriving: None,
-            };
-        }
-        // A pane over its own window becomes a tab on the strip alone, and
-        // over another's panes it goes beside the one that is lit.
-        if !dragged.floating.get() || (x.is_none() && (here || self.lights_a_pane())) {
-            return rest;
-        }
-        let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
-        // As wide as the others, or as the only one.
-        let width = g
-            .layout
-            .width_of(usize::from(active == 0 && count > 1), active);
-        let left = match slots.get(index) {
-            Some(slot) => slot.left,
-            None => slots
-                .last()
-                .map_or(g.lead, |s| s.left + s.width + g.layout.gap),
-        };
-        Landing {
-            shifts: tab_reorder::arrival_shifts(count, index, width + g.layout.gap),
-            dragged: None,
-            arriving: Some((left, width, dragged.label.clone())),
-        }
-    }
-
     /// The stand-in for a tab arriving from another window: dimmed and
     /// outlined in the gap the strip opens for it, as its own strip shows
     /// it (`.tab.dragging`).
@@ -790,49 +726,6 @@ impl WorkspaceView {
             .with_priority(2)
             .into_any_element(),
         )
-    }
-
-    /// A dragged tab released at `at` over this window's strip goes there:
-    /// to its place among its own tabs, or into this window from another.
-    /// Released beside its strip without having been pulled off, it stays
-    /// home. `false` elsewhere, where `DraggedTab::released` decides.
-    fn drop_tab(
-        &mut self,
-        dragged: &DraggedTab,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let scale = Tokens::get(cx).scale;
-        let Some(x) = self.content_x(at, scale) else {
-            return !dragged.floating.get() && contains(window, at);
-        };
-        let g = self.strip_geometry(scale);
-        let count = self.model.tabs().len();
-        let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
-        if dragged.source == cx.entity().downgrade() {
-            match (self.whole_tab(dragged), dragged.carries) {
-                (Some(tab), _) | (None, Carried::Tab(tab)) => {
-                    if let Some(from) = self.model.tab_by_id(tab) {
-                        let to = tab_reorder::target_index(&slots, from, x);
-                        self.model.move_tab(from, to);
-                        self.persist_session(cx);
-                        cx.notify();
-                    }
-                }
-                (None, Carried::Pane(pane)) => {
-                    let to = tab_reorder::insertion_index(&slots, x);
-                    self.pane_to_tab(pane, Some(to), window, cx);
-                }
-            }
-            return true;
-        }
-        let Some(source) = dragged.source.upgrade() else {
-            return false;
-        };
-        let at = Some(tab_reorder::insertion_index(&slots, x));
-        dragged.arrive(source, self.client, Arrival::Tab(at), cx);
-        true
     }
 
     /// Whether the pane dragged to `at` would get a tab or window of its own.
@@ -1386,7 +1279,7 @@ impl WorkspaceView {
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
         let active_text = lt.tab.active_text.map_or(primary, crate::ui::theme::hsla);
-        let file_drop = self.file_drop_tab(window, cx);
+        let file_drop = landing.joins.or_else(|| self.file_drop_tab(window, cx));
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
@@ -2164,18 +2057,8 @@ impl WorkspaceView {
 }
 
 /// Whether `at` (window pixels) lies inside `window`.
-fn contains(window: &Window, at: Point<Pixels>) -> bool {
+pub(super) fn contains(window: &Window, at: Point<Pixels>) -> bool {
     Bounds::new(Point::default(), window.viewport_size()).contains(&at)
-}
-
-/// How the strip shows where a dragged tab would land
-/// (`WorkspaceView::tab_landing`): each tab's shift, the tab standing in
-/// its place on its own strip, and the stand-in's place (left edge and
-/// width, design pixels) and face for a tab arriving from another window.
-struct Landing {
-    shifts: Vec<f32>,
-    dragged: Option<usize>,
-    arriving: Option<(f32, f32, TabLabel)>,
 }
 
 /// What of its window is being carried.
@@ -2201,14 +2084,14 @@ pub struct DraggedTab {
     start_y: Pixels,
     /// Pulled off its strip (Chrome's tear-off): a release over its own
     /// window makes a window of it instead of leaving it home.
-    floating: Rc<Cell<bool>>,
+    pub(super) floating: Rc<Cell<bool>>,
     /// What its stand-in on another window's strip shows.
-    label: TabLabel,
+    pub(super) label: TabLabel,
 }
 
 impl DraggedTab {
     /// The tab in flight, or the pane that lands as one.
-    fn in_flight(cx: &App) -> Option<&Self> {
+    pub(super) fn in_flight(cx: &App) -> Option<&Self> {
         cx.active_drag_value::<Self>()
             .or_else(|| cx.active_drag_value::<PaneGrip>()?.tab.as_ref())
     }
@@ -2296,7 +2179,7 @@ impl DraggedTab {
             .flatten();
         // Where the pointer stayed with this window, the one under it shows
         // where the pane goes ([`WorkspaceView::carry_over_others`]).
-        let lit = past_edge.and_then(|_| WorkspaceView::lit_elsewhere(cx));
+        let lit = past_edge.and_then(|_| WorkspaceView::lit_elsewhere(&self, cx));
         self.in_source_window(cx, move |from, window, cx| {
             if let Some((target, to)) = lit {
                 let _ = crate::ui::transfer(source, from, target, to, window, cx);

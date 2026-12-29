@@ -2098,6 +2098,270 @@ fn a_pane_dropped_on_the_tab_strip_becomes_a_tab_there(cx: &mut TestAppContext) 
     assert_eq!(panes(cx, &fx), [left]);
 }
 
+// ── A pane into another tab, by its title (#2594) ─────────────────────────
+
+/// The boxes of the tabs of `window`.
+fn tab_boxes(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Bounds<Pixels>> {
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        (0..9usize)
+            .map_while(|i| w.try_find(("tab", i)).map(|t| t.bounds()))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// What the strip of `window` shows, whose tabs are at `rest` while nothing is
+/// dragged: the tab that is lit, which lifts it by a pixel, and whether a gap
+/// is open.
+fn strip_shows(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    rest: &[Bounds<Pixels>],
+) -> (Option<usize>, bool) {
+    let now = tab_boxes(cx, window);
+    let lit = (now.iter().zip(rest)).position(|(now, rest)| rest.top() - now.top() == px(1.));
+    let gap = cx
+        .update_window(window, |_, w, _| w.try_find("tab-landing").is_some())
+        .unwrap();
+    let slid = now.iter().zip(rest).any(|(a, b)| a.left() != b.left());
+    assert!(!slid || gap, "no tab slides away from the pointer");
+    (lit, gap)
+}
+
+/// Tabs on work/proj (two panes, the right one on docs/inner with things to
+/// lose) and work/other. The panes, and where the right one is gripped.
+fn split_and_other(cx: &mut TestAppContext) -> (Fixture, PaneId, PaneId, PaneId) {
+    let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    open_tab(cx, &fx, "work/other");
+    let other = active(cx, &fx);
+    show_tab(cx, &fx, 0);
+    let pane = active(cx, &fx);
+    assert_eq!(pane, right);
+    fill_pane(cx, &fx, right);
+    (fx, left, right, other)
+}
+
+/// On the middle of another tab's title a pane joins that tab, beside its
+/// active pane and with all it had, and the tab it left closes up.
+#[gpui_kit::test]
+fn a_pane_let_go_on_a_tabs_title_joins_that_tab(cx: &mut TestAppContext) {
+    let (fx, left, right, other) = split_and_other(cx);
+    let rest = tab_boxes(cx, fx.handle);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
+    hold(cx, &fx, grip, rest[1].center());
+    let shown = strip_shows(cx, fx.handle, &rest);
+    assert_eq!(shown, (Some(1), false), "the tab lights, and no gap opens");
+    assert_eq!(panes(cx, &fx), [left, right], "not before the release");
+
+    release(cx, &fx, rest[1].center());
+    assert_eq!(active_tab(cx, &fx), 1);
+    assert_eq!(panes(cx, &fx), [other, right], "beside its active pane");
+    assert_eq!(active(cx, &fx), right, "focused");
+    assert_filled(cx, &fx, &fx.ws, "joined");
+    assert_eq!(
+        strip_shows(cx, fx.handle, &rest).0,
+        None,
+        "the light is out"
+    );
+    show_tab(cx, &fx, 0);
+    assert_eq!(panes(cx, &fx), [left]);
+}
+
+/// The last pane of a tab takes its tab along, onto a tab that is split
+/// already.
+#[gpui_kit::test]
+fn a_tabs_only_pane_joins_a_split_tab(cx: &mut TestAppContext) {
+    let (fx, left, right, other) = split_and_other(cx);
+    show_tab(cx, &fx, 1);
+    let rest = tab_boxes(cx, fx.handle);
+    let bar = find(cx, &fx, "breadcrumbs").expect("its bar");
+    let grip = point(bar.right() - px(16.), bar.center().y);
+    hold(cx, &fx, grip, rest[0].center());
+    assert_eq!(strip_shows(cx, fx.handle, &rest), (Some(0), false));
+    release(cx, &fx, rest[0].center());
+    assert_eq!(tab_count(cx, &fx), 1, "its own tab closed");
+    let mut joined = panes(cx, &fx);
+    assert_eq!(active(cx, &fx), other);
+    joined.sort();
+    let mut all = [left, right, other];
+    all.sort();
+    assert_eq!(joined, all);
+}
+
+/// What is shown is what the release does, at both sides of a tab's edge, on
+/// its own tab's title and on the empty strip.
+#[gpui_kit::test]
+fn the_strip_shows_what_letting_a_pane_go_does(cx: &mut TestAppContext) {
+    // How far from the right tab's left end, which tab it joins, or where a
+    // tab of its own then is.
+    let cases = [
+        ("inside its end", 16., Some(1), None),
+        ("at its end", 12., None, Some(1)),
+        ("past the tab before", -12., None, Some(1)),
+        ("on its own title", -60., None, Some(1)),
+    ];
+    for (case, from_edge, joins, becomes) in cases {
+        let (fx, left, right, other) = split_and_other(cx);
+        let rest = tab_boxes(cx, fx.handle);
+        let at = point(rest[1].left() + px(from_edge), rest[1].center().y);
+        let grip = grip_at(cx, &fx, right, Grip::Bar);
+        hold(cx, &fx, grip, at);
+        let landing = find(cx, &fx, "tab-landing");
+        match joins {
+            Some(tab) => {
+                assert_eq!(
+                    strip_shows(cx, fx.handle, &rest),
+                    (Some(tab), false),
+                    "{case}"
+                );
+            }
+            None => {
+                assert!(landing.is_some(), "{case}: a gap");
+                let now = tab_boxes(cx, fx.handle);
+                assert!(
+                    now.iter().zip(&rest).all(|(a, b)| a.top() == b.top()),
+                    "{case}: none lit"
+                );
+            }
+        }
+        release(cx, &fx, at);
+        match becomes {
+            None => assert_eq!(panes(cx, &fx), [other, right], "{case}"),
+            Some(tab) => {
+                assert_eq!(tab_count(cx, &fx), 3, "{case}: a tab of its own");
+                assert_eq!(panes(cx, &fx), [right], "{case}");
+                assert_eq!(active_tab(cx, &fx), tab, "{case}: where the gap was");
+            }
+        }
+        assert_filled(cx, &fx, &fx.ws, case);
+        let all = fx.ws.read_with(cx, |ws, _| ws.workspace().all_panes());
+        assert!(all.contains(&left), "{case}");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+        drop(fx);
+        cx.run_until_parked();
+    }
+}
+
+/// Past the last tab it is one of its own there; Escape changes nothing.
+#[gpui_kit::test]
+fn a_pane_on_the_empty_strip_or_given_up(cx: &mut TestAppContext) {
+    let (fx, left, right, _) = split_and_other(cx);
+    let rest = tab_boxes(cx, fx.handle);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
+    hold(cx, &fx, grip, rest[1].center());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!(strip_shows(cx, fx.handle, &rest), (None, false));
+    release(cx, &fx, rest[1].center());
+    assert_eq!((active_tab(cx, &fx), tab_count(cx, &fx)), (0, 2));
+    assert_eq!(panes(cx, &fx), [left, right]);
+    assert_filled(cx, &fx, &fx.ws, "given up");
+
+    let empty = point(rest[1].right() + px(40.), rest[1].center().y);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
+    hold(cx, &fx, grip, empty);
+    assert!(find(cx, &fx, "tab-landing").is_some());
+    release(cx, &fx, empty);
+    assert_eq!((active_tab(cx, &fx), tab_count(cx, &fx)), (2, 3));
+    assert_eq!(panes(cx, &fx), [right]);
+    assert_filled(cx, &fx, &fx.ws, "its own tab");
+}
+
+/// A whole tab dragged over the others still only changes places.
+#[gpui_kit::test]
+fn a_tab_over_a_tab_is_still_reordered(cx: &mut TestAppContext) {
+    let (fx, left, right, other) = split_and_other(cx);
+    let to = tab_boxes(cx, fx.handle)[1].center();
+    hold_tab(cx, &fx, 0, to);
+    release(cx, &fx, to);
+    assert_eq!((active_tab(cx, &fx), tab_count(cx, &fx)), (1, 2));
+    assert_eq!(panes(cx, &fx), [left, right]);
+    show_tab(cx, &fx, 0);
+    assert_eq!(panes(cx, &fx), [other]);
+}
+
+/// Another window's strip takes a pane the same way, where that window hears
+/// the pointer itself (Wayland) and where this one keeps it.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_pane_joins_a_tab_of_another_window_by_its_title(cx: &mut TestAppContext) {
+    for carried in [true, false] {
+        let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+        fill_pane(cx, &fx, right);
+        cx.set_start_external_drag_result(fx.handle, carried);
+        let (other, ws) = window_beside(cx, &fx);
+        let second = ws.read_with(cx, |ws, _| ws.workspace().active_pane());
+        cx.dispatch_action(other, Run::keys(CommandId::NewTab));
+        common::settle(cx, other, 3);
+        let rest = tab_boxes(cx, other);
+        let title = rest[0].center();
+        let end = point(rest[0].right() - px(4.), title.y);
+        let grip = grip_at(cx, &fx, right, Grip::Bar);
+        let drop = |cx: &mut TestAppContext, event| {
+            let event = PlatformInput::FileDrop(event);
+            cx.update_window(other, |_, w, cx| w.dispatch_event(event, cx))
+                .unwrap();
+            common::settle(cx, other, 3);
+        };
+        let away = point(px(1400.), px(0.));
+        if carried {
+            hold(cx, &fx, grip, point(px(600.), px(900.)));
+            let paths = gpui_kit::ExternalPaths(Default::default());
+            drop(
+                cx,
+                FileDropEvent::Entered {
+                    position: end,
+                    paths,
+                },
+            );
+            drop(cx, FileDropEvent::Pending { position: end });
+        } else {
+            hold(cx, &fx, grip, end + away);
+            common::settle(cx, other, 3);
+        }
+        let gap = cx
+            .update_window(other, |_, w, _| w.try_find("tab-landing").is_some())
+            .unwrap();
+        assert!(gap, "carried {carried}: between its tabs");
+        if carried {
+            drop(cx, FileDropEvent::Pending { position: title });
+        } else {
+            moved(cx, &fx, title + away, true);
+            common::settle(cx, other, 3);
+        }
+        let shown = strip_shows(cx, other, &rest);
+        assert_eq!(shown, (Some(0), false), "carried {carried}");
+        if carried {
+            drop(cx, FileDropEvent::Submit { position: title });
+            send(cx, &fx, PlatformInput::FileDrop(FileDropEvent::Ended));
+        } else {
+            release(cx, &fx, title + away);
+        }
+        cx.run_until_parked();
+        common::settle(cx, other, 3);
+        let (tabs, at, now, focused) = ws.read_with(cx, |ws, _| {
+            let model = ws.workspace();
+            let now = model.active_tab().panes();
+            (
+                model.tabs().len(),
+                model.active_index(),
+                now,
+                model.active_pane(),
+            )
+        });
+        assert_eq!((tabs, at, now.len()), (2, 0, 2), "carried {carried}");
+        assert_eq!((now[0], now[1]), (second, focused), "carried {carried}");
+        assert_filled(cx, &fx, &ws, "in the other window's tab");
+        assert_eq!(panes(cx, &fx), [left], "carried {carried}: it left");
+        for h in [fx.handle, other] {
+            let _ = cx.update_window(h, |_, w, _| w.remove_window());
+        }
+        cx.run_until_parked();
+    }
+}
+
 /// #2536: a pane let go outside its window becomes one.
 #[gpui_kit::test]
 fn a_pane_dropped_outside_its_window_becomes_a_window(cx: &mut TestAppContext) {

@@ -73,6 +73,7 @@ mod history_menu;
 mod home;
 mod notices;
 mod pane_drop;
+mod strip_drop;
 mod tabs;
 mod terminal_dock;
 pub mod transfer;

@@ -71,6 +71,19 @@ pub fn insertion_index(slots: &[TabSlot], x: f32) -> usize {
         .unwrap_or(slots.len())
 }
 
+/// The tab whose title is at `x`, for a pane that would join it (#2594). Its
+/// ends belong to the places beside it: the tabs nearly touch, so nothing
+/// between them could be hit otherwise.
+pub fn title_at(slots: &[TabSlot], x: f32) -> Option<usize> {
+    slots.iter().position(|slot| {
+        let end = TITLE_ENDS.min(slot.width / 4.0);
+        x >= slot.left + end && x < slot.left + slot.width - end
+    })
+}
+
+/// How far a tab's ends reach in.
+const TITLE_ENDS: f32 = 14.0;
+
 /// `reorderShifts`: each tab's horizontal displacement while the tab at
 /// `from` is shown at `to`. The tabs it passed close up by its width plus
 /// `gap`; it moves into the room they leave.
@@ -120,6 +133,19 @@ mod tests {
 
     use super::*;
     use crate::domain::tab_strip::{layout, TAB_GAP};
+
+    #[test]
+    fn a_title_leaves_its_ends_to_the_places_beside_it() {
+        let slot = |left, width| TabSlot { left, width };
+        let slots = [slot(0., 100.), slot(101., 100.), slot(202., 32.)];
+        let at = |x| title_at(&slots, x);
+        assert_eq!((at(-5.), at(13.), at(14.)), (None, None, Some(0)));
+        assert_eq!((at(85.9), at(86.), at(100.5)), (Some(0), None, None));
+        assert_eq!((at(114.9), at(115.)), (None, Some(1)));
+        // A tab that shows its icon alone keeps its middle half.
+        assert_eq!((at(209.), at(210.), at(226.)), (None, Some(2), None));
+        assert_eq!(at(400.), None);
+    }
 
     #[test]
     fn an_arriving_tab_lands_by_the_middles_it_passed() {

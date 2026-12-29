@@ -282,7 +282,7 @@ impl WorkspaceView {
     }
 
     /// Where the drag in flight is in this window, if it is.
-    fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Option<Point<Pixels>> {
+    pub(super) fn drag_point(&self, window: &Window, cx: &Context<Self>) -> Option<Point<Pixels>> {
         let foreign = (cx.active_drag_value::<PaneGrip>())
             .is_some_and(|grip| grip.source != cx.weak_entity());
         // Where its own pointer was last says nothing of that drag.
@@ -340,14 +340,17 @@ impl WorkspaceView {
     }
 
     /// The window lit for the pane another window has just let go, and the
-    /// place in it.
-    pub(super) fn lit_elsewhere(cx: &mut App) -> Option<(u64, Arrival)> {
+    /// place in it: on its strip or beside a pane.
+    pub(super) fn lit_elsewhere(dragged: &DraggedTab, cx: &mut App) -> Option<(u64, Arrival)> {
         let windows = explorer_windows(cx);
         windows.into_iter().find_map(|(client, handle)| {
             let ws = crate::ui::workspace_of(handle, cx)?;
             ws.update(cx, |ws, cx| {
-                ws.pane_drop.arriving.take()?;
+                let at = ws.pane_drop.arriving.take()?;
                 cx.notify();
+                if let Some(to) = ws.arrives_on_strip(dragged, at, cx) {
+                    return Some((client, to));
+                }
                 match ws.pane_drop.lit.take()?.lands {
                     Lands::Beside(side, beside) => {
                         Some((client, Arrival::Beside(beside.panes, side)))
@@ -570,7 +573,7 @@ impl WorkspaceView {
 
     /// Moves the tab `id`, all its live panes in their layout, beside panes
     /// of the active tab.
-    fn merge_tab(
+    pub(super) fn merge_tab(
         &mut self,
         id: u64,
         beside: &[PaneId],

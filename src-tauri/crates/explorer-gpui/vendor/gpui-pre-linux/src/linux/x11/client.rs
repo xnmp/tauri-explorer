@@ -232,6 +232,8 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
+    /// explorer-gpui patch (#2602): the key that is down, and when it went down. Its later presses are repeats.
+    held_key: Option<(xproto::Keycode, xproto::Timestamp)>,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
@@ -561,6 +563,7 @@ impl X11Connection {
                 compose_state,
                 pre_edit_text: None,
                 pre_key_char_down: None,
+                held_key: None,
                 composing: false,
 
                 cursor_handle,
@@ -783,6 +786,16 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                // Told apart here: an input method may keep an event to itself.
+                match &event {
+                    Event::KeyPress(e) if state.held_key.is_none_or(|(key, _)| key != e.detail) => {
+                        state.held_key = Some((e.detail, e.time));
+                    }
+                    Event::KeyRelease(e) => {
+                        state.held_key.take_if(|(key, _)| *key == e.detail);
+                    }
+                    _ => {}
+                }
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1130,6 +1143,7 @@ impl X11Client {
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
+                state.held_key = None;
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
                 }
@@ -1207,6 +1221,8 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
+                let is_held = (state.held_key)
+                    .is_some_and(|(key, since)| key == event.detail && since != event.time);
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
                 let keystroke = {
@@ -1260,7 +1276,7 @@ impl X11Client {
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }));
             }

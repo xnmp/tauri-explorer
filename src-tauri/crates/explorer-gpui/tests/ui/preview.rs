@@ -2804,31 +2804,168 @@ fn the_fullscreen_text_scrollbar_thumb_drags_the_text_and_tracks_zoom(cx: &mut T
     );
 }
 
-/// #2520: large or fullscreen, a picture stays open under clicks, on it and
+/// #2520: a picture in the large card stays open under clicks, on it and
 /// around it, double ones too; the close button still closes it.
 #[gpui_kit::test]
-fn clicks_do_not_close_a_large_picture(cx: &mut TestAppContext) {
+fn clicks_do_not_close_the_large_card(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     landscape(cx, &fx);
-    for large in [false, true] {
-        match large {
-            true => keys(cx, &fx, "ctrl-enter"),
-            false => with_window(cx, &fx, |w, cx| w.click("preview-image", cx)),
-        }
+    keys(cx, &fx, "ctrl-enter");
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_modal()), "opens");
+    let area = bounds(cx, &fx, "preview-pane");
+    let picture = bounds(cx, &fx, "preview-image");
+    let beside = area.origin + point(px(4.), px(4.));
+    assert!(!picture.contains(&beside), "{picture:?} in {area:?}");
+    for at in [picture.center(), picture.center(), beside] {
+        press_at(cx, &fx, at);
+        click_at(cx, &fx, at, 2);
         settle(cx, &fx);
-        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: opens");
+        assert!(preview(cx, &fx, |p| p.is_modal()), "{at:?}");
+    }
+    with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "closes");
+}
+
+/// #2593: the preview pane's full screen goes back to the pane at a click, on
+/// the picture or beside it; not at a drag's release, nor while zoomed, nor
+/// at the second click of the double one that opened it.
+#[gpui_kit::test]
+fn a_click_in_full_screen_goes_back_to_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    let full = |cx: &mut TestAppContext| preview(cx, &fx, |p| p.is_fullscreen());
+    let docked = bounds(cx, &fx, "preview-image").center();
+    for beside in [false, true] {
+        click_at(cx, &fx, docked, 1);
+        click_at(cx, &fx, docked, 2);
+        settle(cx, &fx);
+        assert!(full(cx), "a double click ends in full screen");
+
         let area = bounds(cx, &fx, "preview-pane");
         let picture = bounds(cx, &fx, "preview-image");
-        let beside = area.origin + point(px(4.), px(4.));
-        assert!(!picture.contains(&beside), "{picture:?} in {area:?}");
-        for at in [picture.center(), picture.center(), beside] {
-            press_at(cx, &fx, at);
-            assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: {at:?}");
-        }
-        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+        let at = match beside {
+            true => area.origin + point(px(4.), px(4.)),
+            false => picture.center(),
+        };
+        assert_eq!(picture.contains(&at), !beside);
+
+        let drag = |cx: &mut TestAppContext| {
+            let to = at + point(px(30.), px(10.));
+            input(cx, &fx, mouse_move(at, None));
+            input(cx, &fx, mouse_down(at));
+            input(cx, &fx, mouse_move(to, Some(gpui_kit::MouseButton::Left)));
+            input(cx, &fx, mouse_up(to));
+            settle(cx, &fx);
+        };
+        drag(cx);
+        assert!(full(cx), "beside {beside}: a drag at fit");
+        keys(cx, &fx, "=");
+        click_at(cx, &fx, at, 1);
+        drag(cx);
+        assert!(full(cx), "beside {beside}: zoomed");
+        keys(cx, &fx, "0");
+        assert!(full(cx));
+
+        click_at(cx, &fx, at, 1);
         settle(cx, &fx);
-        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{large}: closes");
+        assert!(!full(cx), "beside {beside}: goes back");
+        assert!(preview(cx, &fx, |p| p.subject().is_some()), "to the pane");
     }
+}
+
+/// #2593: in the preview pane's full screen the close shortcut closes the
+/// pane or tab, as with the preview docked.
+#[gpui_kit::test]
+fn the_close_shortcut_in_full_screen_closes_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    run(cx, &fx, CommandId::SplitRight);
+    let panes = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len())
+    };
+    assert_eq!(panes(cx), 2);
+    select(cx, &fx, "la");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen() && !p.is_modal()));
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(panes(cx), 1);
+}
+
+/// #2602: the shortcut that opens the large card closes it, whatever keys it
+/// is on, but the repeats of holding it down do not.
+#[gpui_kit::test]
+fn the_large_card_closes_with_the_shortcut_that_opened_it(cx: &mut TestAppContext) {
+    for docked in [false, true] {
+        let fx = fixture(cx);
+        if docked {
+            show_preview(cx, &fx);
+        }
+        for shortcut in ["ctrl-enter", "ctrl-shift-y"] {
+            if shortcut != "ctrl-enter" {
+                cx.update(|cx| {
+                    let mut keys = explorer_gpui::domain::keybindings::Overrides::new();
+                    keys.insert("view.openLargePreview".into(), Some("Ctrl+Shift+Y".into()));
+                    AppState::set_keybindings(cx, keys);
+                });
+            }
+            for name in ["pic1", "notes"] {
+                select(cx, &fx, name);
+                keys(cx, &fx, shortcut);
+                assert!(preview(cx, &fx, |p| p.is_modal()), "{name}: opens");
+                let held = gpui_kit::KeyDownEvent {
+                    keystroke: gpui_kit::Keystroke::parse(shortcut).unwrap(),
+                    is_held: true,
+                    prefer_character_input: false,
+                };
+                with_window(cx, &fx, |w, cx| {
+                    w.dispatch_event(held.to_platform_input(), cx);
+                });
+                assert!(preview(cx, &fx, |p| p.is_modal()), "{name}: a repeat");
+                keys(cx, &fx, shortcut);
+                assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{name}: closes");
+            }
+        }
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// #2598: a picture shown in the large card before opens at once, in the
+/// first frame and without another decode, the preview pane shown or not.
+/// Closing the window lets go of it.
+#[gpui_kit::test]
+fn the_large_card_opens_again_at_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let original = landscape(cx, &fx);
+    let decoded = cx.update(|cx| AppState::get(cx).decoded.clone());
+    let started = || decoded.lock().unwrap().started();
+    for docked in [false, true] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = docked));
+        settle(cx, &fx);
+        keys(cx, &fx, "ctrl-enter");
+        settle(cx, &fx);
+        assert_eq!(decoded.lock().unwrap().pixels(&original), Some(2000 * 1500));
+        keys(cx, &fx, "escape");
+        settle(cx, &fx);
+        let before = started();
+        cx.simulate_keystrokes(fx.handle, "ctrl-enter");
+        with_window(cx, &fx, |w, _| {
+            assert!(w.try_find("preview-card").is_some(), "docked {docked}");
+            let waits = w.try_find("preview-card-wait").is_some();
+            assert!(!waits, "docked {docked}: the picture is there");
+        });
+        assert_eq!(started(), before, "docked {docked}: no decode");
+        keys(cx, &fx, "escape");
+    }
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(fx);
+    cx.update(|_| {}); // released as the app flushes its effects
+    assert_eq!(decoded.lock().unwrap().pixels(&original), None);
 }
 
 /// #2520: the close shortcut closes the large preview, whatever keys it is
@@ -3551,11 +3688,12 @@ fn loading_seen(log: &std::cell::RefCell<Vec<PreviewContent>>) -> bool {
 
 /// `preview-image-cache.ts` (#1014): going back to an image shows it at
 /// once, with no loading state, from the decoded copy kept for it. Hiding
-/// the preview lets every kept copy go, and an edited file is read again.
+/// the preview keeps the last few for the large card (#2598), and an edited
+/// file is read again.
 #[gpui_kit::test]
-fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppContext) {
+fn a_revisited_image_shows_at_once_until_it_changes(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let (pic1, pic2) = (fx.root.join("pic1.png"), fx.root.join("pic2.png"));
+    let pic2 = fx.root.join("pic2.png");
     show_preview(cx, &fx);
     let log = record_states(cx, &fx);
     select(cx, &fx, "pic2");
@@ -3589,11 +3727,9 @@ fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppConte
     );
     assert!(labelled(cx, &fx, "Pixels: 4 \u{d7} 5"));
 
-    // Hiding the preview drops every decoded copy.
     keys(cx, &fx, "space");
     assert!(!shown(cx, &fx, "preview-pane"));
-    assert!(!image_cached(cx, &pic2), "hidden: nothing kept decoded");
-    assert!(!image_cached(cx, &pic1));
+    assert!(image_cached(cx, &pic2), "hidden: the last ones are kept");
 
     // An edit on disk shows the new pixels: a new version never hits, and
     // the old decoded copy is dropped, so the file is read again.
@@ -3910,22 +4046,40 @@ fn leaving_fullscreen_mid_load_still_fetches_the_docks_rendition(cx: &mut TestAp
 }
 
 /// A picture the preview lets go of leaves GPUI's atlas, not only its
-/// asset cache: hidden (not drawn itself), the workspace's draw drops it.
+/// asset cache: hidden (not drawn itself), the workspace's draw drops all
+/// but the last few.
 #[gpui_kit::test]
 fn a_hidden_previews_picture_leaves_the_atlas(cx: &mut TestAppContext) {
     use explorer_gpui::ui::preview::picture::PreviewPicture;
     let fx = fixture(cx);
-    let pic = s(&fx.root.join("pic2.png"));
+    for i in 0..5 {
+        image::RgbaImage::new(4, 4)
+            .save(fx.root.join(format!("q{i}.png")))
+            .unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
     show_preview(cx, &fx);
-    select(cx, &fx, "pic2");
-    let image = cx
-        .update(|cx| cx.fetch_asset::<PreviewPicture>(&pic))
-        .expect("loaded")
-        .expect("decoded");
-    assert!(with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)));
+    let images: Vec<_> = (0..5)
+        .map(|i| {
+            select(cx, &fx, &format!("q{i}"));
+            let path = s(&fx.root.join(format!("q{i}.png")));
+            cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&path))
+                .expect("loaded")
+                .expect("decoded")
+        })
+        .collect();
+    let kept = |cx: &mut TestAppContext| -> Vec<bool> {
+        with_window(cx, &fx, |w, _| {
+            (images.iter().map(|i| w.has_image_atlas_entry(i))).collect()
+        })
+    };
+    assert_eq!(kept(cx), [true; 5]);
     keys(cx, &fx, "space");
     settle(cx, &fx);
-    assert!(!with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)));
+    // Typing a name passes q0 each time, so q1 is the one seen longest ago.
+    assert_eq!(kept(cx), [true, false, true, true, true]);
 }
 
 /// A slow next image keeps the previous one in place for 150ms, then shows

@@ -21,22 +21,21 @@
 //!   as a careful editor does). The frontend already knows what it last wrote
 //!   and whether a write is in flight, so it decides; here we just report.
 
+mod settle;
+
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Trailing debounce window. An editor's save can produce several events
-/// (truncate, write, rename, chmod); one reload per settled file is enough.
-const DEBOUNCE: Duration = Duration::from_millis(200);
-/// Poll interval for the debounce flush thread.
-const FLUSH_INTERVAL: Duration = Duration::from_millis(80);
 /// Symlink targets can be retargeted by a dotfile manager while the app runs.
-/// Re-resolve them periodically so their new targets are picked up.
-const WATCH_PLAN_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+/// A change to an entry of the config directory resolves them again at once;
+/// this is the backstop, for a link further along the way to a target, which
+/// is in a folder nothing watches (#2605).
+const WATCH_PLAN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The settings blob the frontend reloads into its settings store.
 const SETTINGS_FILE: &str = "settings.json";
@@ -267,33 +266,56 @@ impl PhaseRecorder {
     }
 }
 
-/// A stop request the refresh worker observes between plan refreshes.
+/// What the refresh worker is asked to do between plan refreshes.
 #[derive(Default)]
-struct StopSignal {
-    stopped: Mutex<bool>,
+struct WorkerSignal {
+    asked: Mutex<Asked>,
     wake: Condvar,
 }
 
-impl StopSignal {
-    fn request(&self) {
-        if let Ok(mut stopped) = self.stopped.lock() {
-            *stopped = true;
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    #[default]
+    Nothing,
+    /// The links may lead elsewhere now.
+    Refresh,
+    Stop,
+}
+
+impl WorkerSignal {
+    fn stop(&self) {
+        self.ask(Asked::Stop);
+    }
+
+    fn refresh(&self) {
+        self.ask(Asked::Refresh);
+    }
+
+    fn ask(&self, what: Asked) {
+        if let Ok(mut asked) = self.asked.lock() {
+            // Nothing takes a stop back.
+            if *asked != Asked::Stop {
+                *asked = what;
+            }
         }
         self.wake.notify_all();
     }
 
-    /// Wait up to `timeout`; returns whether a stop was requested. A request
-    /// made before the wait began is observed immediately, not after a full
-    /// refresh interval.
+    /// Wait up to `timeout`, or until asked for something; returns whether that
+    /// is to stop. A request made before the wait began is observed
+    /// immediately, not after a full refresh interval.
     fn wait(&self, timeout: Duration) -> bool {
-        let Ok(stopped) = self.stopped.lock() else {
+        let Ok(asked) = self.asked.lock() else {
             return true;
         };
-        match self
-            .wake
-            .wait_timeout_while(stopped, timeout, |stopped| !*stopped)
-        {
-            Ok((stopped, _)) => *stopped,
+        let nothing = |asked: &mut Asked| *asked == Asked::Nothing;
+        match self.wake.wait_timeout_while(asked, timeout, nothing) {
+            Ok((mut asked, _)) => {
+                if *asked == Asked::Refresh {
+                    *asked = Asked::Nothing;
+                }
+                *asked == Asked::Stop
+            }
             Err(_) => true,
         }
     }
@@ -328,7 +350,7 @@ impl Display for ShutdownError {
 /// reports a worker that does not exit in time, naming the phase it is stuck
 /// in, and dropping the harness waits at most `DROP_SHUTDOWN_TIMEOUT` (10 s).
 pub struct ConfigWatchHarness {
-    stop: Arc<StopSignal>,
+    signal: Arc<WorkerSignal>,
     phase: Arc<PhaseRecorder>,
     worker: Option<JoinHandle<()>>,
 }
@@ -341,7 +363,7 @@ impl ConfigWatchHarness {
     }
 
     fn stop_within(&mut self, timeout: Duration) -> Result<(), ShutdownError> {
-        self.stop.request();
+        self.signal.stop();
         let Some(worker) = self.worker.take() else {
             return Ok(());
         };
@@ -409,6 +431,8 @@ where
     let plan = Arc::new(Mutex::new(initial_plan));
     let callback_plan = Arc::clone(&plan);
     let callback_config_dir = config_dir.clone();
+    let signal = Arc::new(WorkerSignal::default());
+    let callback_signal = Arc::clone(&signal);
     let mut watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
         let event = match result {
             Ok(event) => event,
@@ -423,6 +447,10 @@ where
         if matches!(event.kind, EventKind::Access(_)) {
             return;
         }
+        let own_entry = |path: &PathBuf| path.parent() == Some(callback_config_dir.as_path());
+        if event.paths.iter().any(own_entry) {
+            callback_signal.refresh();
+        }
         for (name, source) in map_event_paths(&callback_plan, &event.paths) {
             on_change(name, source);
         }
@@ -433,33 +461,32 @@ where
     }
     let registrations = Registrations::new(watcher, external_roots.into_iter().collect());
 
-    let stop = Arc::new(StopSignal::default());
     let phase = Arc::new(PhaseRecorder::default());
     let worker = {
-        let stop = Arc::clone(&stop);
+        let signal = Arc::clone(&signal);
         let phase = Arc::clone(&phase);
         std::thread::Builder::new()
             .name("config-watch-refresh".into())
-            .spawn(move || run_refresh_worker(&config_dir, &plan, registrations, &stop, &phase))
+            .spawn(move || run_refresh_worker(&config_dir, &plan, registrations, &signal, &phase))
             .map_err(notify::Error::io)?
     };
     Ok(ConfigWatchHarness {
-        stop,
+        signal,
         phase,
         worker: Some(worker),
     })
 }
 
-/// Periodically re-resolve symlink targets until stopped, then drop the
+/// Re-resolve symlink targets when asked to, and now and then, until stopped, then drop the
 /// watcher on this thread so a blocked stop is attributed to the worker.
 fn run_refresh_worker(
     config_dir: &Path,
     plan: &Mutex<WatchPlan>,
     mut registrations: Registrations<RecommendedWatcher>,
-    stop: &StopSignal,
+    signal: &WorkerSignal,
     phase: &PhaseRecorder,
 ) {
-    while !stop.wait(WATCH_PLAN_REFRESH_INTERVAL) {
+    while !signal.wait(WATCH_PLAN_REFRESH_INTERVAL) {
         phase.enter(WorkerPhase::ResolvingPlan);
         let replacement = config_watch_plan(config_dir);
         reconcile_watch_plan(replacement, plan, &mut registrations, phase);
@@ -472,13 +499,6 @@ fn run_refresh_worker(
 
 /// Keep the watcher alive for the process lifetime; dropping it stops it.
 static CONFIG_WATCHER: OnceLock<ConfigWatchHarness> = OnceLock::new();
-
-/// Config-relative names with a pending change, keyed by their latest event.
-static PENDING: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
-
-fn pending() -> &'static Mutex<HashMap<String, Instant>> {
-    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
-}
 
 /// Map a changed absolute path to the config-relative name the frontend acts
 /// on, or `None` when the change is not one of those.
@@ -544,10 +564,9 @@ where
     // config dir is still not covered — see #604.)
     let config_dir = std::fs::canonicalize(&config_dir).unwrap_or(config_dir);
 
-    let watcher = match watch_config_changes(config_dir.clone(), |name| {
-        if let Ok(mut map) = pending().lock() {
-            map.insert(name, Instant::now());
-        }
+    let (changed, changes) = mpsc::channel();
+    let watcher = match watch_config_changes(config_dir.clone(), move |name| {
+        let _ = changed.send(name);
     }) {
         Ok(watcher) => watcher,
         Err(error) => {
@@ -560,39 +579,8 @@ where
         return;
     }
 
-    spawn_flush_thread(on_settled);
+    std::thread::spawn(move || settle::settle_changes(&changes, on_settled));
     log::info!("Config autoreload watching {}", config_dir.display());
-}
-
-/// Report a file once it has been quiet for the debounce window, so one
-/// editor save yields one reload.
-fn spawn_flush_thread<E>(on_settled: E)
-where
-    E: Fn(&str) + Send + 'static,
-{
-    std::thread::spawn(move || loop {
-        std::thread::sleep(FLUSH_INTERVAL);
-
-        let ready: Vec<String> = {
-            let Ok(mut map) = pending().lock() else {
-                continue;
-            };
-            let now = Instant::now();
-            let ready: Vec<String> = map
-                .iter()
-                .filter(|(_, last)| now.duration_since(**last) >= DEBOUNCE)
-                .map(|(name, _)| name.clone())
-                .collect();
-            for name in &ready {
-                map.remove(name);
-            }
-            ready
-        };
-
-        for filename in ready {
-            on_settled(&filename);
-        }
-    });
 }
 
 /// Move the watcher to `replacement`'s external roots and publish it as the
@@ -813,13 +801,14 @@ mod cleanup_return_tests;
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use super::THEMES_DIR;
     use super::{
-        map_event_paths, pending, reconcile_watch_plan, settings_path, watched_config_name,
-        ConfigWatchHarness, PhaseRecorder, Registrations, ShutdownError, StopSignal, WatchPlan,
-        WatchRegistration, WorkerPhase, BOOKMARKS_FILE, FOLDER_VIEWS_FILE, SETTINGS_FILE,
+        map_event_paths, reconcile_watch_plan, settings_path, watched_config_name,
+        ConfigWatchHarness, PhaseRecorder, Registrations, ShutdownError, WatchPlan,
+        WatchRegistration, WorkerPhase, WorkerSignal, BOOKMARKS_FILE, FOLDER_VIEWS_FILE,
+        SETTINGS_FILE,
     };
+    #[cfg(unix)]
+    use super::{watch_config_changes, THEMES_DIR, WATCH_PLAN_REFRESH_INTERVAL};
     use notify::{RecommendedWatcher, RecursiveMode, Watcher};
     use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
@@ -1237,7 +1226,7 @@ mod tests {
             std::thread::yield_now();
         }
         let harness = ConfigWatchHarness {
-            stop: Arc::new(StopSignal::default()),
+            signal: Arc::new(WorkerSignal::default()),
             phase: Arc::clone(&phase),
             worker: Some(worker),
         };
@@ -1258,12 +1247,15 @@ mod tests {
 
     #[test]
     fn a_stop_requested_before_the_worker_waits_is_observed_immediately() {
-        let stop = StopSignal::default();
-        stop.request();
+        let signal = WorkerSignal::default();
+        signal.refresh();
         let started = Instant::now();
-        assert!(stop.wait(Duration::from_secs(30)));
+        assert!(!signal.wait(Duration::from_secs(30)), "links to resolve");
+        signal.stop();
+        signal.refresh();
+        assert!(signal.wait(Duration::from_secs(30)));
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(!StopSignal::default().wait(Duration::from_millis(1)));
+        assert!(!WorkerSignal::default().wait(Duration::from_millis(1)));
     }
 
     #[test]
@@ -1336,7 +1328,6 @@ mod tests {
     fn real_filesystem_events_queue_both_live_reload_blobs() {
         let temp = tempfile::tempdir().expect("temporary config directory");
         let root = temp.path().to_path_buf();
-        pending().lock().expect("pending lock").clear();
         let (sent, received) = mpsc::channel();
         let callback_root = root.clone();
         let mut watcher: RecommendedWatcher =
@@ -1344,10 +1335,6 @@ mod tests {
                 if let Ok(event) = event {
                     for path in event.paths {
                         if let Some(filename) = watched_config_name(&callback_root, &path) {
-                            pending()
-                                .lock()
-                                .expect("pending lock")
-                                .insert(filename.clone(), Instant::now());
                             let _ = sent.send(filename);
                         }
                     }
@@ -1372,9 +1359,47 @@ mod tests {
         }
         observed.sort();
         assert_eq!(observed, [BOOKMARKS_FILE, FOLDER_VIEWS_FILE]);
-        let queued = pending().lock().expect("pending lock");
-        assert!(queued.contains_key(BOOKMARKS_FILE));
-        assert!(queued.contains_key(FOLDER_VIEWS_FILE));
+    }
+
+    /// #2605: a replaced link is followed when it is replaced, not at the next
+    /// look at them all, which is far off.
+    #[cfg(unix)]
+    #[test]
+    fn a_retargeted_link_is_followed_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let config = root.join("config");
+        for folder in ["config", "old", "new"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        for folder in ["old", "new"] {
+            std::fs::write(root.join(folder).join("mine.json"), "{}").unwrap();
+        }
+        let link = config.join(SETTINGS_FILE);
+        std::os::unix::fs::symlink(root.join("old/mine.json"), &link).unwrap();
+        let (changed, changes) = mpsc::channel();
+        let watcher = watch_config_changes(config.clone(), move |name| {
+            let _ = changed.send(name);
+        })
+        .unwrap();
+        let staged = config.join("staged");
+        std::os::unix::fs::symlink(root.join("new/mine.json"), &staged).unwrap();
+        std::fs::rename(&staged, &link).unwrap();
+        assert_eq!(
+            changes.recv_timeout(Duration::from_secs(5)).unwrap(),
+            SETTINGS_FILE
+        );
+        // Until the new target is watched, an edit of it goes unheard.
+        let started = Instant::now();
+        loop {
+            while changes.try_recv().is_ok() {}
+            std::fs::write(root.join("new/mine.json"), "{ }").unwrap();
+            if changes.recv_timeout(Duration::from_millis(100)).is_ok() {
+                break;
+            }
+            assert!(started.elapsed() < WATCH_PLAN_REFRESH_INTERVAL / 3);
+        }
+        watcher.shutdown(Duration::from_secs(5)).unwrap();
     }
 
     #[cfg(unix)]

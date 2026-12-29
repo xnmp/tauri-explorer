@@ -1412,7 +1412,7 @@ fn a_narrow_sidebar_tells_its_entries_apart(cx: &mut TestAppContext) {
 
 /// #2461: a narrow sidebar's icon is named beside it as soon as the pointer is
 /// on it, unless its own card is open; a removable drive shows the drive icon,
-/// never initials.
+/// with its letter on Windows (#2597), never initials.
 #[gpui_kit::test]
 fn a_narrow_sidebar_names_an_icon_at_once_beside_it(cx: &mut TestAppContext) {
     let fx = fixture(cx, 240., 130.);
@@ -1459,7 +1459,10 @@ fn a_narrow_sidebar_names_an_icon_at_once_beside_it(cx: &mut TestAppContext) {
             ),
         ] {
             if mode == CommandId::SidebarIcons {
-                assert_eq!(texts(cx, id), [""; 0], "an icon, no initials");
+                let letter = explorer_gpui::domain::address_anchor::drive_letter(note);
+                let letter: Vec<_> = letter.map(|l| l.to_string()).into_iter().collect();
+                assert_eq!(letter.len(), usize::from(cfg!(windows) && note == stick));
+                assert_eq!(texts(cx, id), letter, "an icon, no initials");
             }
             // No clock is advanced: it does not wait.
             hover(cx, id);

@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
 use explorer_gpui::ui::workspace::WorkspaceView;
 use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
@@ -600,4 +602,117 @@ fn a_drive_row_shows_a_spinner_while_it_mounts(cx: &mut TestAppContext) {
         "the progress notice is gone: {toasts:?}"
     );
     assert!(toasts.iter().any(|(k, _)| *k == ToastKind::Error));
+}
+
+fn removable(name: &str, path: &str, detail: Option<&str>) -> Drive {
+    Drive {
+        name: name.into(),
+        path: Some(path.into()),
+        kind: DriveKind::Removable,
+        provider: None,
+        device_id: None,
+        detail: detail.map(Into::into),
+    }
+}
+
+/// #2595: a tab, a split tab's panes, a pane's title and the window on the
+/// root of a removable drive have the drive's name, as the sidebar does, and
+/// follow it. A folder on the drive has its own.
+#[gpui_kit::test]
+fn a_tab_on_a_drives_root_has_the_drives_name(cx: &mut TestAppContext) {
+    let fx = fixture(cx, (1200., 800.), Vec::new());
+    let usb = explorer_gpui::domain::wire::to_wire(&fx.usb_mount);
+    let names = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, cx| ws.tab_pane_names(cx));
+    let go = |cx: &mut TestAppContext, path: &str| {
+        let path = path.to_string();
+        cx.update_window(fx.handle, |_, w, cx| {
+            fx.ws.update(cx, |ws, cx| ws.navigate_active(&path, cx));
+            w.render_frame(cx);
+        })
+        .unwrap();
+        settle(cx, &fx);
+    };
+    let plug = |cx: &mut TestAppContext, name: &str| {
+        let drives = vec![removable(name, &usb, None)];
+        cx.update(|cx| explorer_gpui::ui::drives::listed_now(drives, cx));
+        settle(cx, &fx);
+    };
+    // What the title row, 38px high, reads.
+    let tab_says = |cx: &mut TestAppContext, name: &str| {
+        cx.update_window(fx.handle, |_, w, _| {
+            (gpui_kit::base::test_support::texts(w).iter())
+                .any(|t| t.text() == name && t.bounds().bottom() < px(40.))
+        })
+        .unwrap()
+    };
+    go(cx, &usb);
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::NewTab));
+    settle(cx, &fx);
+    assert!(tab_says(cx, "mnt-usb"), "no drive there");
+    plug(cx, "TOURO");
+    assert!(tab_says(cx, "TOURO") && !tab_says(cx, "mnt-usb"));
+    plug(cx, "Backup");
+    assert!(tab_says(cx, "Backup"), "it follows the drive");
+
+    go(cx, &usb);
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
+    settle(cx, &fx);
+    // The new pane is on the home screen.
+    assert_eq!(names(cx)[0], "Backup");
+    go(cx, &usb);
+    assert_eq!(names(cx), ["Backup", "Backup"]);
+    plug(cx, "Photos");
+    assert_eq!(names(cx), ["Photos", "Photos"]);
+    let title = gpui_kit::VisualTestContext::from_window(fx.handle, cx).window_title();
+    let title = title.unwrap();
+    assert!(
+        title.starts_with("Photos"),
+        "{title}: the window's follows too"
+    );
+    let home = explorer_gpui::domain::wire::to_wire(&fx.root.join("home"));
+    go(cx, &home);
+    assert_eq!(names(cx), ["Photos", "home"]);
+}
+
+/// #2597: in the narrow sidebar a Windows drive's icon has its letter, which
+/// tells it from the next one; one under its own name does not repeat it, and
+/// a drive without a letter has none.
+#[gpui_kit::test]
+fn a_narrow_sidebar_shows_drive_letters(cx: &mut TestAppContext) {
+    let usb = |name: &str| format!("/run/media/me/{name}");
+    let drives = vec![
+        removable("TOURO", "E:\\", Some("E:")),
+        removable("F:", "f:\\", None),
+        removable("Stick", &usb("Stick"), None),
+    ];
+    let fx = fixture(cx, (1200., 800.), drives);
+    let badges = |cx: &mut TestAppContext| -> Vec<Option<String>> {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let texts = gpui_kit::base::test_support::texts(w);
+            (0..3)
+                .map(|i| {
+                    let row = format!("side-Removable Drives-{i}");
+                    let badge = w.try_find(SharedString::from(format!("{row}-badge")))?;
+                    let at = badge.bounds();
+                    let icon = w.find(SharedString::from(row)).bounds();
+                    assert!(icon.contains(&at.origin) && icon.contains(&at.bottom_right()));
+                    let inside = texts.iter().find(|t| at.contains(&t.bounds().center()));
+                    Some(inside.expect("a letter").text().to_string())
+                })
+                .collect()
+        })
+        .unwrap()
+    };
+    let show = |cx: &mut TestAppContext, id: CommandId| {
+        cx.dispatch_action(fx.handle, Run::keys(id));
+        settle(cx, &fx);
+    };
+    let letter = |l: &str| Some(l.to_string());
+    show(cx, CommandId::SidebarIcons);
+    assert_eq!(badges(cx), [letter("E"), letter("F"), None]);
+    show(cx, CommandId::SidebarNames);
+    assert_eq!(badges(cx), [letter("E"), None, None]);
+    show(cx, CommandId::SidebarFull);
+    assert_eq!(badges(cx), [None, None, None]);
 }

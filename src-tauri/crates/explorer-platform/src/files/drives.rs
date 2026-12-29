@@ -3,14 +3,16 @@
 //! Linux: discovers UDisks volumes and mount-table block devices, plus GVFS and rclone
 //! cloud mounts.
 //! macOS: scans `/Volumes/`, skipping the root-mapped system volume.
-//! Windows: iterates drive letters that exist; volume label + provider + type
-//! are read via PowerShell `Win32_LogicalDisk` (no winapi dependency, and unlike
-//! `Get-Volume` it includes Google Drive File Stream), and Google Drive / WSL
-//! mounts are surfaced as their own `Cloud` kind so the sidebar can group them.
+//! Windows: the drive letters, with what `windows_drives` reads of each, and
+//! Google Drive / WSL mounts surfaced as their own `Cloud` kind so the sidebar
+//! can group them.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
+
+#[cfg(target_os = "windows")]
+use super::windows_drives::{self, Volume};
 
 /// One real filesystem mount reported by Linux's mount table.
 ///
@@ -513,57 +515,60 @@ fn enumerate_drives() -> Vec<Drive> {
 
 #[cfg(target_os = "windows")]
 fn enumerate_drives() -> Vec<Drive> {
-    let info = windows_volume_info();
-    let mut drives = Vec::new();
+    let volumes = windows_drives::volumes().into_iter();
+    let distributions = windows_drives::wsl_distributions().into_iter();
+    volumes
+        .map(|(letter, volume)| windows_drive(letter, volume))
+        .chain(distributions.map(wsl_drive))
+        .collect()
+}
 
-    for c in b'A'..=b'Z' {
-        let letter = c as char;
-        let path = format!("{}:\\", letter);
-        if !std::path::Path::new(&path).exists() {
-            continue;
-        }
+#[cfg(target_os = "windows")]
+fn windows_drive(letter: char, volume: Volume) -> Drive {
+    let path = Some(format!("{letter}:\\"));
+    let letter_label = format!("{letter}:");
+    let volume_label = (!volume.label.is_empty()).then(|| volume.label.clone());
 
-        let letter_label = format!("{}:", letter);
-        let vol = info.get(&letter).cloned().unwrap_or_default();
-        let volume_label = (!vol.label.is_empty()).then(|| vol.label.clone());
-
-        // Google Drive (File Stream) mounts as a virtual/network drive. Detect it
-        // by its volume label OR its provider name (it may have no label but a
-        // Google provider). Surface it in the Cloud section with the Google icon.
-        if is_google_drive_label(&vol.label) || is_google_drive_label(&vol.provider) {
-            drives.push(Drive {
-                name: volume_label
-                    .clone()
-                    .unwrap_or_else(|| "Google Drive".into()),
-                path: Some(path),
-                kind: DriveKind::Cloud,
-                detail: Some(letter_label),
-                provider: Some(CloudProvider::GoogleDrive),
-                device_id: None,
-            });
-            continue;
-        }
-
-        let kind = classify_windows_drive(vol.drive_type, &vol.bus_type, letter);
-
-        // Prefer the volume label, keep the letter as the dimmed detail.
-        let (name, detail) = match volume_label {
-            Some(label) => (label, Some(letter_label)),
-            None => (letter_label, None),
-        };
-
-        drives.push(Drive {
-            name,
-            path: Some(path),
-            kind,
-            detail,
-            provider: None,
+    // Google Drive (File Stream) mounts as a virtual/network drive. Detect it
+    // by its volume label OR its provider name (it may have no label but a
+    // Google provider). Surface it in the Cloud section with the Google icon.
+    if is_google_drive_label(&volume.label) || is_google_drive_label(&volume.provider) {
+        return Drive {
+            name: volume_label.unwrap_or_else(|| "Google Drive".into()),
+            path,
+            kind: DriveKind::Cloud,
+            detail: Some(letter_label),
+            provider: Some(CloudProvider::GoogleDrive),
             device_id: None,
-        });
+        };
     }
 
-    drives.extend(windows_wsl_drives());
-    drives
+    // Prefer the volume label, keep the letter as the dimmed detail.
+    let (name, detail) = match volume_label {
+        Some(label) => (label, Some(letter_label)),
+        None => (letter_label, None),
+    };
+    Drive {
+        name,
+        path,
+        kind: classify_windows_drive(volume.drive_type, volume.usb, letter),
+        detail,
+        provider: None,
+        device_id: None,
+    }
+}
+
+/// A WSL distribution's home directory, at its `\\wsl$\<distro>` UNC path.
+#[cfg(target_os = "windows")]
+fn wsl_drive(distribution: String) -> Drive {
+    Drive {
+        path: Some(format!("\\\\wsl$\\{distribution}\\home")),
+        name: distribution,
+        kind: DriveKind::Cloud,
+        detail: Some("WSL".into()),
+        provider: Some(CloudProvider::Wsl),
+        device_id: None,
+    }
 }
 
 /// Detect a Google Drive volume by its label.
@@ -572,15 +577,8 @@ fn is_google_drive_label(label: &str) -> bool {
     label.to_lowercase().contains("google drive")
 }
 
-/// External USB hard drives report `DriveType == 3` (fixed) even though they are
-/// ejectable removable media — only flash/SD media report `DriveType == 2`.
-/// The backing disk's bus type is what distinguishes them.
-#[cfg(target_os = "windows")]
-fn is_usb_bus(bus_type: &str) -> bool {
-    bus_type.eq_ignore_ascii_case("USB")
-}
-
-/// Map a Win32 `DriveType` (plus the backing disk's bus type) to a `DriveKind`.
+/// Map a Win32 `DriveType` (plus whether the backing disk is on USB) to a
+/// `DriveKind`.
 ///
 /// USB hard drives enumerate as `DriveType == 3` (local disk), identical to the
 /// internal system disk, so classifying by `DriveType` alone files an external
@@ -588,154 +586,15 @@ fn is_usb_bus(bus_type: &str) -> bool {
 /// Removable. Falls back to C:=fixed / everything-else=unknown when the type is
 /// unavailable.
 #[cfg(target_os = "windows")]
-fn classify_windows_drive(drive_type: u32, bus_type: &str, letter: char) -> DriveKind {
+fn classify_windows_drive(drive_type: u32, usb: bool, letter: char) -> DriveKind {
     match drive_type {
-        2 => DriveKind::Removable,
-        3 if is_usb_bus(bus_type) => DriveKind::Removable,
-        3 => DriveKind::Fixed,
-        4 => DriveKind::Network,
+        windows_drives::REMOVABLE => DriveKind::Removable,
+        windows_drives::FIXED if usb => DriveKind::Removable,
+        windows_drives::FIXED => DriveKind::Fixed,
+        windows_drives::REMOTE => DriveKind::Network,
         _ if letter == 'C' => DriveKind::Fixed,
         _ => DriveKind::Unknown,
     }
-}
-
-/// Per-drive volume metadata read from `Win32_LogicalDisk`.
-#[cfg(target_os = "windows")]
-#[derive(Default, Clone)]
-struct WindowsVolInfo {
-    /// Volume label (e.g. "Google Drive", "USB Backup"). May be empty.
-    label: String,
-    /// Network/redirector provider name. Google Drive File Stream surfaces here
-    /// (e.g. a Google path) when it mounts as a network/virtual drive.
-    provider: String,
-    /// Win32 DriveType: 2=removable, 3=local disk, 4=network, 6=RAM.
-    drive_type: u32,
-    /// Physical bus the backing disk sits on ("USB", "SATA", "NVMe", …). Empty
-    /// when unknown or for virtual/network volumes with no backing partition.
-    /// Used to promote USB hard drives (which report `DriveType == 3`) to
-    /// Removable.
-    bus_type: String,
-}
-
-/// Read drive-letter → volume metadata via PowerShell `Win32_LogicalDisk`.
-///
-/// We use `Win32_LogicalDisk` (not `Get-Volume`) deliberately: Google Drive
-/// File Stream and other virtual/network drives are **absent from
-/// `Get-Volume`** but present here, complete with `VolumeName`/`ProviderName`.
-/// That's what previously left Google Drive showing as a bare "G:". No winapi
-/// dependency — PowerShell ships with every supported Windows; failures yield an
-/// empty map and we fall back to drive letters.
-#[cfg(target_os = "windows")]
-fn windows_volume_info() -> std::collections::HashMap<char, WindowsVolInfo> {
-    use crate::process_ext::NoConsole;
-    use std::collections::HashMap;
-    use std::process::Command;
-
-    let mut map = HashMap::new();
-
-    // Build a drive-letter → bus-type map from the Storage cmdlets (Get-Partition
-    // / Get-Disk) so external USB hard drives — which report DriveType 3 (fixed)
-    // — can be told apart from internal disks. Virtual/network volumes have no
-    // backing partition and simply get an empty bus type. `|` separator avoids
-    // the comma-in-label ambiguity of CSV.
-    let script = "$bus = @{}; \
-         Get-Partition | Where-Object DriveLetter | ForEach-Object { \
-             try { $bus[\"$($_.DriveLetter):\"] = (Get-Disk -Number $_.DiskNumber).BusType } catch {} }; \
-         Get-CimInstance Win32_LogicalDisk | ForEach-Object { \
-             \"$($_.DeviceID)|$($_.VolumeName)|$($_.ProviderName)|$($_.DriveType)|$($bus[$_.DeviceID])\" }";
-
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .no_console()
-        .output();
-
-    let Ok(output) = output else {
-        return map;
-    };
-    if !output.status.success() {
-        return map;
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        // Lines look like: "G:|Google Drive||3|USB" (bus type may be empty).
-        let fields: Vec<&str> = line.trim().split('|').collect();
-        if fields.len() < 4 {
-            continue;
-        }
-        let Some(letter) = fields[0].chars().next() else {
-            continue;
-        };
-        map.insert(
-            letter.to_ascii_uppercase(),
-            WindowsVolInfo {
-                label: fields[1].trim().to_string(),
-                provider: fields[2].trim().to_string(),
-                drive_type: fields[3].trim().parse().unwrap_or(0),
-                bus_type: fields
-                    .get(4)
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_default(),
-            },
-        );
-    }
-
-    map
-}
-
-/// Enumerate installed WSL distros and expose each one's home directory via its
-/// `\\wsl$\<distro>` UNC path as a `Cloud` drive. Uses `wsl -l -q`; on hosts
-/// without WSL this returns empty.
-#[cfg(target_os = "windows")]
-fn windows_wsl_drives() -> Vec<Drive> {
-    use crate::process_ext::NoConsole;
-    use std::process::Command;
-
-    let mut drives = Vec::new();
-
-    let output = Command::new("wsl").args(["-l", "-q"]).no_console().output();
-    let Ok(output) = output else {
-        return drives;
-    };
-    if !output.status.success() {
-        return drives;
-    }
-
-    // `wsl -l -q` emits UTF-16LE. Decode lossily into UTF-8.
-    let bytes = output.stdout;
-    let text: String = if bytes.len() >= 2 && bytes.len() % 2 == 0 {
-        let utf16: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .copied()
-            .map(u16::from_le_bytes)
-            .collect();
-        String::from_utf16_lossy(&utf16)
-    } else {
-        String::from_utf8_lossy(&bytes).to_string()
-    };
-
-    for raw in text.lines() {
-        // Strip BOM / NUL / whitespace that the UTF-16 decode can leave behind.
-        let distro = raw
-            .trim()
-            .trim_matches(|c: char| c == '\u{feff}' || c == '\0');
-        if distro.is_empty() {
-            continue;
-        }
-        let path = format!("\\\\wsl$\\{}\\home", distro);
-        drives.push(Drive {
-            name: distro.to_string(),
-            path: Some(path),
-            kind: DriveKind::Cloud,
-            detail: Some("WSL".into()),
-            provider: Some(CloudProvider::Wsl),
-            device_id: None,
-        });
-    }
-
-    drives
 }
 
 #[cfg(all(test, target_os = "windows"))]
@@ -746,7 +605,7 @@ mod tests {
     fn usb_hard_drive_reporting_fixed_is_removable() {
         // External USB HDD (e.g. TOURO): DriveType 3 but on the USB bus.
         assert!(matches!(
-            classify_windows_drive(3, "USB", 'E'),
+            classify_windows_drive(3, true, 'E'),
             DriveKind::Removable
         ));
     }
@@ -754,11 +613,11 @@ mod tests {
     #[test]
     fn internal_disk_stays_fixed() {
         assert!(matches!(
-            classify_windows_drive(3, "SATA", 'D'),
+            classify_windows_drive(3, false, 'D'),
             DriveKind::Fixed
         ));
         assert!(matches!(
-            classify_windows_drive(3, "NVMe", 'C'),
+            classify_windows_drive(3, false, 'C'),
             DriveKind::Fixed
         ));
     }
@@ -766,7 +625,7 @@ mod tests {
     #[test]
     fn flash_media_is_removable_regardless_of_bus() {
         assert!(matches!(
-            classify_windows_drive(2, "", 'F'),
+            classify_windows_drive(2, false, 'F'),
             DriveKind::Removable
         ));
     }
@@ -774,26 +633,46 @@ mod tests {
     #[test]
     fn network_and_unknown_are_unaffected_by_bus() {
         assert!(matches!(
-            classify_windows_drive(4, "USB", 'Z'),
+            classify_windows_drive(4, true, 'Z'),
             DriveKind::Network
         ));
         // No bus info, non-C letter, unknown type → Unknown.
         assert!(matches!(
-            classify_windows_drive(0, "", 'X'),
+            classify_windows_drive(0, false, 'X'),
             DriveKind::Unknown
         ));
         // No bus info on C: still falls back to Fixed.
         assert!(matches!(
-            classify_windows_drive(0, "", 'C'),
+            classify_windows_drive(0, false, 'C'),
             DriveKind::Fixed
         ));
     }
 
+    /// #2604: Google Drive shows by its label, and one without a label by
+    /// what it is connected to, never as a bare letter.
     #[test]
-    fn bus_type_match_is_case_insensitive() {
-        assert!(is_usb_bus("usb"));
-        assert!(is_usb_bus("USB"));
-        assert!(!is_usb_bus("SATA"));
+    fn google_drive_is_told_by_its_label_or_provider() {
+        let drive = |label: &str, provider: &str| {
+            let volume = Volume {
+                label: label.into(),
+                provider: provider.into(),
+                drive_type: 4,
+                usb: false,
+            };
+            windows_drive('G', volume)
+        };
+        for google in [drive("Google Drive", ""), drive("", "\\\\Google Drive\\me")] {
+            assert_eq!(google.name, "Google Drive");
+            assert_eq!(google.kind, DriveKind::Cloud);
+            assert_eq!(google.detail.as_deref(), Some("G:"));
+            assert_eq!(google.path.as_deref(), Some("G:\\"));
+        }
+        let share = drive("Team", "\\\\server\\team");
+        assert_eq!(
+            (share.name.as_str(), share.kind),
+            ("Team", DriveKind::Network)
+        );
+        assert_eq!(drive("", "").name, "G:");
     }
 }
 
@@ -1025,17 +904,28 @@ mod linux_tests {
 #[path = "../../test_support/linux_drives_mounts.rs"]
 mod linux_drives_mounts_tests;
 
-/// Whether drive changes are pushed as `drives-changed` events right now. The
-/// frontend polls `list_drives` only as a slow backstop while this is true.
-/// Only Linux has a push source (the UDisks2 subscription); elsewhere, and on
-/// Linux without a system bus or UDisks, discovery relies on polling.
+/// Whether drive changes are pushed right now: the shells read the list again
+/// only as a slow backstop while this is true. Linux pushes them from its
+/// UDisks2 subscription, Windows once [`watch_changes`] was called. Elsewhere,
+/// and on Linux without a system bus or UDisks, discovery relies on polling.
 pub fn updates_live() -> bool {
     #[cfg(target_os = "linux")]
     {
         super::linux_volumes::updates_live()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_drives::updates_live()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     false
+}
+
+/// Runs `changed` whenever a drive comes or goes, for as long as the process
+/// runs. Once per process.
+#[cfg(target_os = "windows")]
+pub fn watch_changes(changed: impl Fn() + Send + Sync + 'static) {
+    windows_drives::watch(changed);
 }
 
 /// Mount one discovered, unmounted volume by its UDisks object identity

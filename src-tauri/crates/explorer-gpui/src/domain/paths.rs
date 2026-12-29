@@ -376,11 +376,16 @@ pub fn tab_title(path: &str) -> String {
 
 /// VS Code-style disambiguation (`disambiguateTabTitles`): colliding
 /// basenames gain the shortest parent tail that tells them apart,
-/// "name · parent/seg". Identical paths share the bare name.
-pub fn disambiguate_titles(paths: &[String]) -> Vec<String> {
+/// "name · parent/seg". Identical paths share the bare name. `drive_name`
+/// names the root of a drive that has a name of its own.
+pub fn disambiguate_titles(
+    paths: &[String],
+    drive_name: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let title = |p: &str| drive_name(p).unwrap_or_else(|| tab_title(p));
     let mut groups: HashMap<String, BTreeSet<&str>> = HashMap::new();
     for p in paths {
-        groups.entry(tab_title(p)).or_default().insert(p.as_str());
+        groups.entry(title(p)).or_default().insert(p.as_str());
     }
     let mut labels: HashMap<&str, String> = HashMap::new();
     for (base, distinct) in &groups {
@@ -402,34 +407,35 @@ pub fn disambiguate_titles(paths: &[String]) -> Vec<String> {
         }
         for (path, s) in distinct.iter().zip(&segs) {
             let parents = &s[s.len().saturating_sub(k)..s.len().saturating_sub(1)];
-            let label = if parents.is_empty() {
+            let within = match drive_name(path) {
+                // Two drives may well have one name.
+                Some(_) => tab_title(path),
+                None => parents.join("/"),
+            };
+            let label = if within.is_empty() || within == *base {
                 base.clone()
             } else {
-                format!("{base} · {}", parents.join("/"))
+                format!("{base} · {within}")
             };
             labels.insert(path, label);
         }
     }
     paths
         .iter()
-        .map(|p| {
-            labels
-                .get(p.as_str())
-                .cloned()
-                .unwrap_or_else(|| tab_title(p))
-        })
+        .map(|p| labels.get(p.as_str()).cloned().unwrap_or_else(|| title(p)))
         .collect()
 }
 
-/// OS window title: "{folder} - Tauri Explorer", "~" at home.
-pub fn window_title(path: &str, home: Option<&str>) -> String {
+/// OS window title: "{folder} - Tauri Explorer", "~" at home; `drive_name`
+/// is the name of the drive whose root `path` is.
+pub fn window_title(path: &str, home: Option<&str>, drive_name: Option<String>) -> String {
     if path.is_empty() {
         return APP_WINDOW_TITLE.into();
     }
     let folder = if home.is_some_and(|h| h.trim_end_matches('/') == path.trim_end_matches('/')) {
         "~".to_string()
     } else {
-        tab_title(path)
+        drive_name.unwrap_or_else(|| tab_title(path))
     };
     format!("{folder} - {APP_WINDOW_TITLE}")
 }
@@ -780,25 +786,44 @@ mod tests {
             "/a/x/src".into(),
         ];
         assert_eq!(
-            disambiguate_titles(&paths),
+            disambiguate_titles(&paths, &|_| None),
             ["src · x", "src · y", "docs", "src · x"]
         );
         let deep = vec!["/p/same/src".to_string(), "/q/same/src".into()];
-        assert_eq!(disambiguate_titles(&deep), ["src · p/same", "src · q/same"]);
-        assert_eq!(disambiguate_titles(&["/".to_string()]), ["/"]);
+        let unnamed = |paths: &[String]| disambiguate_titles(paths, &|_| None);
+        assert_eq!(unnamed(&deep), ["src · p/same", "src · q/same"]);
+        assert_eq!(unnamed(&["/".to_string()]), ["/"]);
+    }
+
+    /// #2595: a drive's root has the drive's name, told from a folder or
+    /// another drive of that name by where it is.
+    #[test]
+    fn a_drive_root_is_titled_by_the_drives_name() {
+        let drive_name = |p: &str| matches!(p, "/m/e" | "/m/f").then(|| "TOURO".to_string());
+        let titles = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            disambiguate_titles(&paths, &drive_name)
+        };
+        assert_eq!(titles(&["/m/e", "/m/e/x"]), ["TOURO", "x"]);
+        assert_eq!(titles(&["/m/e", "/m/f"]), ["TOURO · e", "TOURO · f"]);
+        assert_eq!(titles(&["/m/e", "/x/TOURO"]), ["TOURO · e", "TOURO · x"]);
     }
 
     #[test]
     fn window_titles() {
         assert_eq!(
-            window_title("/home/u", Some("/home/u")),
+            window_title("/home/u", Some("/home/u"), None),
             "~ - Tauri Explorer"
         );
         assert_eq!(
-            window_title("/home/u/x", Some("/home/u")),
+            window_title("/home/u/x", Some("/home/u"), None),
             "x - Tauri Explorer"
         );
-        assert_eq!(window_title("", None), "Tauri Explorer");
+        assert_eq!(window_title("", None, None), "Tauri Explorer");
+        assert_eq!(
+            window_title("/m/e", None, Some("TOURO".into())),
+            "TOURO - Tauri Explorer"
+        );
     }
 
     #[test]

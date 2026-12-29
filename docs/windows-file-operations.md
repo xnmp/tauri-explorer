@@ -13,7 +13,7 @@ description of the bin's record files; none of Arke's source was opened for it.
 | --- | --- | --- | --- |
 | Recycle | `windows_recycle.rs`, else `windows_restore.rs` (`IFileOperation`) | By rename: one listing of the tree and one rename. By the Shell: several calls for each entry | **Fixed here** |
 | Restore | `windows_restore.rs` (`IFileOperation::MoveItem`) | One Shell operation per item | Worth little: the Shell puts a large folder back quickly, and it also asks about names in use |
-| Purge, empty the bin | `purge_exact`, one Shell operation per item | Several Shell calls for each entry inside | **Worth replacing**: 11 to 14 times the time of our own removal |
+| Purge, empty the bin | `windows_purge.rs`, else `windows_restore.rs` (`IFileOperation`) | By ourselves: as "delete for good". By the Shell: several calls for each entry inside | **Replaced** (#2599): it took 11 to 14 times the time of our own removal |
 | Delete for good | `windows_removal.rs`: `NtCreateFile` relative to the open folder and POSIX deletion, on up to 8 threads where the drive does not seek | One listing per folder, one open and removal per entry | Already native |
 | Copy | `windows_copy.rs` (`CopyFileExW`) per file, on several threads on solid-state storage; `copy_session/` | One open, copy and close per file, which any way of copying needs. `CopyFileExW` clones on ReFS and keeps streams and attributes | Already native; nothing to gain without losing metadata |
 | Move, rename | `MoveFileExW` with no flags (`publication.rs`), copy and delete across volumes | One call for a whole tree on one volume | Already native |
@@ -35,6 +35,13 @@ tree. Repeat with `cargo test -p explorer-platform --lib recycle_speed --
 | Restore the folder | 600-790 ms | |
 | Purge the folder from the bin | 7,730-7,980 ms | 587-693 ms, as "delete for good" outside the bin |
 | Purge the 200 files | 1,840-1,880 ms | |
+
+Purging by ourselves came later (#2599), measured on a slower runner of the same kind:
+
+| | Shell | Ours |
+| --- | --- | --- |
+| Purge the folder from the bin | 5,180-5,220 ms | 900-1,000 ms, as "delete for good" beside it (960-1,120 ms) |
+| Purge the 200 files | 1,650-1,680 ms | 190-200 ms |
 
 ## Why the reported delete failed
 
@@ -87,7 +94,22 @@ therefore still happen to such a folder: #2606.
 that everything stands on, a separate PowerShell process finds the item in the
 Shell's own Recycle Bin folder and brings it back with the menu's Restore.
 
-## Left for later
+## Purging by ourselves: what it demands
 
-Purging from the bin with our own removal: #2599. Nothing else measured here is
-slow enough to be worth leaving the Shell for.
+`windows_purge.rs` (#2599) removes an item with the removal that "delete for
+good" uses, then its record, then tells the Shell. In that order an interrupted
+purge leaves the item listed, since the Shell lists a record as long as its item
+exists; it can be purged again, or brought back with what is left of it.
+
+It takes only an item that is certainly one: named `$R…`, at the top of this
+user's own bin on a fixed NTFS drive, not a link or a cloud placeholder, with an
+`$I…` file of the same name that holds a version 2 record. The Shell purges
+everything else as before. Links in a folder are removed, never followed.
+
+A file in use inside ends the purge with an error that says so. The Shell is not
+asked then: it would stop at the same file.
+
+`test_support/windows_purge.rs` asks the Shell in a separate process what it
+still lists.
+
+Nothing else measured here is slow enough to be worth leaving the Shell for.

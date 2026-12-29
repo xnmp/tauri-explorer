@@ -1397,17 +1397,27 @@ impl WorkspaceView {
                 }
             }
         }
-        let path = pane.read(cx).state.path().to_string();
+        self.title_window(window, cx);
+    }
+
+    /// Names the window after what its active pane shows.
+    pub(super) fn title_window(&self, window: &mut Window, cx: &App) {
         if self.at_home(cx) {
             window.set_window_title(match self.home_alone(cx) {
                 true => home::TITLE,
                 false => home::PANE_TITLE,
             });
         } else if self.file_picker.is_none() {
-            window.set_window_title(&wire::display(&paths::window_title(
-                &path,
-                Some(&AppState::get(cx).home),
-            )));
+            let pane = self.active_pane();
+            let path = pane.read(cx).state.path();
+            window.set_window_title(&match crate::model::trash::is_location(path) {
+                true => "Recycle Bin".to_string(),
+                false => wire::display(&paths::window_title(
+                    path,
+                    Some(&AppState::get(cx).home),
+                    drives::name_of_root(path, cx),
+                )),
+            });
         }
     }
 
@@ -1449,18 +1459,10 @@ impl WorkspaceView {
             PaneEvent::BackHome => self.back_home(id, window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
-            PaneEvent::Navigated(path) => {
+            PaneEvent::Navigated(_) => {
                 self.picker_intent();
-                let in_bin = crate::model::trash::is_location(path);
                 if self.model.active_pane() == id {
-                    let title = if in_bin {
-                        "Recycle Bin".to_string()
-                    } else {
-                        wire::display(&paths::window_title(path, Some(&AppState::get(cx).home)))
-                    };
-                    if self.file_picker.is_none() {
-                        window.set_window_title(&title);
-                    }
+                    self.title_window(window, cx);
                     self.close_filter(cx);
                 }
                 self.persist_session(cx);
@@ -1886,8 +1888,10 @@ impl WorkspaceView {
                 self.new_tab_at(&path, window, cx);
             }
             CloseTab => self.close_tab_at(self.model.active_index(), window, cx),
-            // The large preview is in front of what the others close.
-            CloseSurface if self.preview.read(cx).is_fullscreen() => {
+            // The large card is in front of what the others close (#2520).
+            // The full-screen preview is the pane's own, and leaves the
+            // shortcut what it does there (#2593).
+            CloseSurface if self.preview.read(cx).is_modal() => {
                 (self.preview).update(cx, |p, cx| p.set_fullscreen(false, window, cx));
             }
             CloseSurface | ClosePane => {
@@ -3202,7 +3206,8 @@ impl WorkspaceView {
             None => String::new(),
         };
         let paths: Vec<String> = panes.iter().map(path).collect();
-        let names = crate::domain::paths::disambiguate_titles(&paths);
+        let names =
+            crate::domain::paths::disambiguate_titles(&paths, &|p| drives::name_of_root(p, cx));
         names.iter().map(|name| wire::display(name)).collect()
     }
 

@@ -96,10 +96,14 @@ pub mod video_info;
 pub mod watch_observation;
 #[cfg(windows)]
 pub mod windows_copy;
+#[cfg(target_os = "windows")]
+mod windows_drives;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]
 pub mod windows_paths;
+#[cfg(windows)]
+mod windows_purge;
 #[cfg(windows)]
 pub mod windows_recycle;
 #[cfg(windows)]

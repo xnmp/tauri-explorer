@@ -96,7 +96,7 @@ impl std::fmt::Display for Declined {
 
 /// One batch's deletions, on its own Shell thread.
 pub struct Recycler {
-    apartment: StaApartment,
+    pub(super) apartment: StaApartment,
     /// By drive letter. Errors are kept too: a batch asks once.
     bins: HashMap<u8, Result<Bin, Declined>>,
 }
@@ -168,7 +168,7 @@ impl Recycler {
     }
 }
 
-fn drive_letter(path: &Path) -> Option<u8> {
+pub(super) fn drive_letter(path: &Path) -> Option<u8> {
     match path.components().next()? {
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
@@ -180,53 +180,74 @@ fn drive_letter(path: &Path) -> Option<u8> {
     }
 }
 
+/// The root of drive `letter`, `X:\`, and the identity of its volume, if it is
+/// a fixed NTFS one.
+fn ntfs_volume(letter: u8) -> Result<(String, String), Declined> {
+    let root = format!("{}:\\", letter as char);
+    let root_z = wide(&root);
+    let root_name = PCWSTR(root_z.as_ptr());
+    // SAFETY: the name is NUL-terminated and outlives each call here, and
+    // each buffer is passed with its length.
+    if unsafe { GetDriveTypeW(root_name) } != DRIVE_FIXED {
+        return Err("not a fixed local drive".into());
+    }
+    let mut file_system = [0u16; 32];
+    unsafe { GetVolumeInformationW(root_name, None, None, None, None, Some(&mut file_system)) }
+        .map_err(|error| format!("its volume is unknown: {error}"))?;
+    if until_nul(&file_system) != wide_name("NTFS") {
+        return Err("not NTFS".into());
+    }
+    // A `subst` drive has no volume of its own and fails here.
+    let mut volume = [0u16; 64];
+    unsafe { GetVolumeNameForVolumeMountPointW(root_name, &mut volume) }
+        .map_err(|error| format!("not a volume: {error}"))?;
+    let volume = String::from_utf16_lossy(until_nul(&volume));
+    let id = volume
+        .strip_prefix(r"\\?\Volume")
+        .map(|id| id.trim_end_matches('\\'))
+        .ok_or("its volume has no identity")?;
+    Ok((root, id.to_string()))
+}
+
+/// This user's bin on the volume at `root`, open, and where it is.
+fn own_folder(root: &str) -> Result<(Directory, PathBuf), Declined> {
+    let sid = super::native_directory::user_sid()
+        .map_err(|error| format!("the user is unknown: {error}"))?;
+    let expected = PathBuf::from(root).join("$Recycle.Bin").join(sid);
+    let folder = Directory::open_folder(&expected)
+        .map_err(|error| format!("no Recycle Bin there yet: {error}"))?;
+    // As the disk spells it, and not somewhere a link leads.
+    let path = folder.final_path().map_err(|error| error.to_string())?;
+    if !same_path(&path, &expected) {
+        return Err("its Recycle Bin is a link".into());
+    }
+    Ok((folder, path))
+}
+
+/// Where this user's bin on drive `letter` is, whatever its settings.
+pub(super) fn own_bin(letter: u8) -> Result<PathBuf, Declined> {
+    let (root, _) = ntfs_volume(letter)?;
+    own_folder(&root).map(|(_, path)| path)
+}
+
 impl Bin {
     /// The bin of drive `letter`, if the Shell has made one there and would
     /// put items in it.
     fn of_drive(letter: u8) -> Result<Self, Declined> {
-        let root = format!("{}:\\", letter as char);
-        let root_z = wide(&root);
-        let root_name = PCWSTR(root_z.as_ptr());
-        // SAFETY: the name is NUL-terminated and outlives each call here, and
-        // each buffer is passed with its length.
-        if unsafe { GetDriveTypeW(root_name) } != DRIVE_FIXED {
-            return Err("not a fixed local drive".into());
-        }
-        let mut file_system = [0u16; 32];
-        unsafe { GetVolumeInformationW(root_name, None, None, None, None, Some(&mut file_system)) }
-            .map_err(|error| format!("its volume is unknown: {error}"))?;
-        if until_nul(&file_system) != wide_name("NTFS") {
-            return Err("not NTFS".into());
-        }
-        // A `subst` drive has no volume of its own and fails here.
-        let mut volume = [0u16; 64];
-        unsafe { GetVolumeNameForVolumeMountPointW(root_name, &mut volume) }
-            .map_err(|error| format!("not a volume: {error}"))?;
-        let volume = String::from_utf16_lossy(until_nul(&volume));
-        let id = volume
-            .strip_prefix(r"\\?\Volume")
-            .map(|id| id.trim_end_matches('\\'))
-            .ok_or("its volume has no identity")?;
-        let capacity = registry::capacity(id)?;
+        let (root, volume) = ntfs_volume(letter)?;
+        let capacity = registry::capacity(&volume)?;
         if asks_first() {
             return Err("the user is to be asked first".into());
         }
-
-        let sid = super::native_directory::user_sid()
-            .map_err(|error| format!("the user is unknown: {error}"))?;
-        let expected = PathBuf::from(&root).join("$Recycle.Bin").join(sid);
-        let folder = Directory::open_folder(&expected)
-            .map_err(|error| format!("no Recycle Bin there yet: {error}"))?;
-        // As the disk spells it, and not somewhere a link leads.
-        let path = folder.final_path().map_err(|error| error.to_string())?;
-        if !same_path(&path, &expected) {
-            return Err("its Recycle Bin is a link".into());
-        }
-
+        let (folder, path) = own_folder(&root)?;
+        let root_z = wide(&root);
+        let root_name = PCWSTR(root_z.as_ptr());
         let mut info = SHQUERYRBINFO {
             cbSize: size_of::<SHQUERYRBINFO>() as u32,
             ..Default::default()
         };
+        // SAFETY: the name is NUL-terminated and outlives the call, as does
+        // the structure, which tells its size.
         unsafe { SHQueryRecycleBinW(root_name, &mut info) }
             .map_err(|error| format!("its Recycle Bin's size is unknown: {error}"))?;
         let used = info.i64Size;
@@ -511,7 +532,7 @@ fn units(name: &OsStr) -> usize {
 }
 
 /// Links, cloud placeholders and whatever else a driver answers for.
-fn refuse_special(attributes: u32) -> Result<(), Declined> {
+pub(super) fn refuse_special(attributes: u32) -> Result<(), Declined> {
     let special = FILE_ATTRIBUTE_REPARSE_POINT.0
         | FILE_ATTRIBUTE_OFFLINE.0
         | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
@@ -524,7 +545,7 @@ fn refuse_special(attributes: u32) -> Result<(), Declined> {
 
 /// Windows shows a program cloud placeholders as plain files unless the
 /// thread asks to see them.
-struct Exposed {
+pub(super) struct Exposed {
     set: SetCompatibility,
     before: i8,
 }
@@ -533,7 +554,7 @@ type SetCompatibility = unsafe extern "system" fn(i8) -> i8;
 const PHCM_EXPOSE_PLACEHOLDERS: i8 = 2;
 
 impl Exposed {
-    fn placeholders() -> Result<Self, Declined> {
+    pub(super) fn placeholders() -> Result<Self, Declined> {
         let unknown = "this Windows does not tell cloud files apart";
         // SAFETY: ntdll is part of every process; the function has the type
         // that ntifs.h documents and changes only the calling thread.
@@ -621,7 +642,7 @@ mod registry {
 }
 
 /// Opens `path` itself, not what a link there leads to.
-fn open_itself(path: &Path) -> io::Result<File> {
+pub(super) fn open_itself(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES.0)
         .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
@@ -648,7 +669,7 @@ fn plain(path: &Path) -> OsString {
     OsString::from_wide(&name)
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     WindowsPathKey::new(left)
         .compare(&WindowsPathKey::new(right))
         .is_ok_and(|ordering| ordering.is_eq())
@@ -679,7 +700,7 @@ fn random_id() -> io::Result<String> {
         .collect())
 }
 
-fn notify(event: SHCNE_ID, path: &Path) {
+pub(super) fn notify(event: SHCNE_ID, path: &Path) {
     let name = shell_filesystem_name(path);
     // SAFETY: the name is NUL-terminated; the Shell copies it.
     unsafe { SHChangeNotify(event, SHCNF_PATHW, Some(name.as_ptr().cast()), None) };
@@ -699,4 +720,4 @@ fn until_nul(units: &[u16]) -> &[u16] {
 
 #[cfg(test)]
 #[path = "../../test_support/windows_recycle.rs"]
-mod tests;
+pub(super) mod tests;

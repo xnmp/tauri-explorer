@@ -1,9 +1,10 @@
 //! Keeps `AppState::drives` current from the platform (`files::drives`,
 //! #2024): the mount table and UDisks on Linux (L:546), `/Volumes` on macOS,
-//! drive letters on Windows. On Linux the platform pushes changes (UDisks,
-//! the mount-table watch, GVfs; `linux_volumes::init_monitor`), so the poll
-//! is a 30 s backstop; elsewhere it polls every 1.5 s, as the WebView's
-//! drive store does (`drives.svelte.ts`, A:052).
+//! drive letters on Windows. On Linux and Windows the platform pushes changes
+//! (UDisks, the mount-table watch, GVfs; `linux_volumes::init_monitor`; device
+//! messages, `watch_changes`), so the poll is a 30 s backstop; elsewhere it
+//! polls every 1.5 s, as the WebView's drive store does
+//! (`drives.svelte.ts`, A:052).
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Window};
 
 use crate::domain::address_anchor::Mount;
+use crate::domain::paths::directory_key;
 use crate::model::platform;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::NavigateTo;
@@ -22,18 +24,33 @@ const UNPUSHED_POLL: Duration = Duration::from_millis(1500);
 /// The mounted volumes the address bar marks: Google Drive, and what the
 /// sidebar lists under Removable Drives.
 pub fn address_mounts(cx: &App) -> Vec<Mount> {
-    let marked = |d: &Drive| {
-        let google_drive = d.provider == Some(CloudProvider::GoogleDrive);
-        let removable = matches!(d.kind, DriveKind::Removable | DriveKind::Unknown);
-        (google_drive || removable).then(|| {
-            Some(Mount {
-                path: d.path.clone()?,
-                google_drive,
-                detail: d.detail.clone(),
-            })
-        })?
+    let mount = |d: &Drive| {
+        Some(Mount {
+            path: d.path.clone()?,
+            google_drive: is_google_drive(d),
+            detail: d.detail.clone(),
+        })
     };
-    AppState::get(cx).drives.iter().filter_map(marked).collect()
+    let drives = AppState::get(cx).drives.iter();
+    drives.filter(|d| marked(d)).filter_map(mount).collect()
+}
+
+fn is_google_drive(drive: &Drive) -> bool {
+    drive.provider == Some(CloudProvider::GoogleDrive)
+}
+
+fn marked(drive: &Drive) -> bool {
+    is_google_drive(drive) || matches!(drive.kind, DriveKind::Removable | DriveKind::Unknown)
+}
+
+/// The name of the drive whose root `path` is, for the drives the address
+/// bar marks: what the sidebar calls it (#2595).
+pub fn name_of_root(path: &str, cx: &App) -> Option<String> {
+    let key = directory_key(path);
+    let drives = AppState::get(cx).drives.iter();
+    (drives.filter(|d| marked(d)))
+        .find(|d| d.path.as_deref().is_some_and(|p| directory_key(p) == key))
+        .map(|d| d.name.clone())
 }
 
 /// Starts the drive monitor for this process (the app calls it once).
@@ -52,7 +69,11 @@ pub fn start(cx: &mut App) {
             platform::spawn_detached,
         );
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    explorer_platform::files::drives::watch_changes(move || {
+        let _ = changed.unbounded_send(());
+    });
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     drop(changed);
 }
 
@@ -85,12 +106,7 @@ where
         let _open = &open;
         let listed = list().await;
         cx.update(|cx| match listed {
-            Ok(drives) => {
-                if AppState::get(cx).drives != drives {
-                    cx.global_mut::<AppState>().drives = drives;
-                    cx.refresh_windows();
-                }
-            }
+            Ok(drives) => listed_now(drives, cx),
             Err(e) => eprintln!("explorer-gpui: drive list failed: {e}"),
         });
         let timer = cx.background_executor().timer(poll()).fuse();
@@ -102,6 +118,24 @@ where
     })
     .detach();
     changed
+}
+
+/// Shows `drives` everywhere, the titles of the windows included (#2595).
+pub fn listed_now(drives: Vec<Drive>, cx: &mut App) {
+    if AppState::get(cx).drives == drives {
+        return;
+    }
+    cx.global_mut::<AppState>().drives = drives;
+    cx.refresh_windows();
+    let windows: Vec<_> = (AppState::get(cx).windows.iter())
+        .map(|w| (w.id, w.handle))
+        .collect();
+    for (id, handle) in windows {
+        let Some(shown) = AppState::get(cx).workspace(id).and_then(|w| w.upgrade()) else {
+            continue;
+        };
+        let _ = handle.update(cx, |_, window, cx| shown.read(cx).title_window(window, cx));
+    }
 }
 
 /// Mounts a discovered volume, then opens it in the active pane. While it

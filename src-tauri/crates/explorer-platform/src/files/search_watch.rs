@@ -67,8 +67,8 @@ pub fn native_watcher(callback: Callback) -> notify::Result<Box<dyn Watcher + Se
 }
 
 /// A recursive observation whose notices invalidate `cache`. `wake` runs when
-/// a fault needs recovery; [`SearchObservation`]'s worker already polls for
-/// due recovery itself, so a shell without other maintenance passes a no-op.
+/// a fault needs recovery; [`SearchObservation`]'s worker already hears of it
+/// and recovers by itself, so a shell without other maintenance passes a no-op.
 pub fn recursive_observation<C: CacheInvalidation>(
     factory: Factory,
     cache: C,

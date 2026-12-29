@@ -94,9 +94,15 @@ impl<K: Hash + Eq, V> WeightedLru<K, V> {
     }
 
     fn past_bounds(&mut self) -> Vec<V> {
+        self.shrink(self.max_entries, self.max_weight)
+    }
+
+    /// Evicts down to `max_entries` and `max_weight` this once, the newest
+    /// entry excepted; returns the values evicted.
+    pub fn shrink(&mut self, max_entries: usize, max_weight: u64) -> Vec<V> {
         let mut evicted = Vec::new();
-        while self.entries.len() > self.max_entries
-            || (self.entries.len() > 1 && self.weight() > self.max_weight)
+        while self.entries.len() > max_entries
+            || (self.entries.len() > 1 && self.weight() > max_weight)
         {
             evicted.extend(self.entries.shift_remove_index(0).map(|(_, (v, _))| v));
         }

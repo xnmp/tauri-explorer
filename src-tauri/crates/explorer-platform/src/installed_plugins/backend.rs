@@ -746,6 +746,138 @@ struct Inputs {
     normal: mpsc::SyncSender<Vec<u8>>,
     control: mpsc::SyncSender<Vec<u8>>,
     callback: mpsc::SyncSender<Vec<u8>>,
+    /// Sent to after each frame. One waiting says as much as several.
+    wake: mpsc::SyncSender<()>,
+}
+
+/// The other ends of [`Inputs`], which the writer thread has.
+struct Frames {
+    normal: mpsc::Receiver<Vec<u8>>,
+    control: mpsc::Receiver<Vec<u8>>,
+    callback: mpsc::Receiver<Vec<u8>>,
+    wake: mpsc::Receiver<()>,
+}
+
+impl Inputs {
+    fn new() -> (Self, Frames) {
+        let (normal, normal_frames) = mpsc::sync_channel(16);
+        let (control, control_frames) = mpsc::sync_channel(16);
+        let (callback, callback_frames) = mpsc::sync_channel(32);
+        let (wake, woken) = mpsc::sync_channel(1);
+        let inputs = Self {
+            normal,
+            control,
+            callback,
+            wake,
+        };
+        let frames = Frames {
+            normal: normal_frames,
+            control: control_frames,
+            callback: callback_frames,
+            wake: woken,
+        };
+        (inputs, frames)
+    }
+}
+
+impl Frames {
+    /// Writes the frames to `input` as they come, callbacks and controls
+    /// first, asleep in between (#2605), until the [`Inputs`] are dropped or
+    /// `alive` says no.
+    fn write_to(self, mut input: impl Write, alive: impl Fn() -> bool) -> std::io::Result<()> {
+        while alive() {
+            let frame = (self.callback.try_recv())
+                .or_else(|_| self.control.try_recv())
+                .or_else(|_| self.normal.try_recv());
+            let Ok(frame) = frame else {
+                match self.wake.recv() {
+                    Ok(()) => continue,
+                    Err(_) => break,
+                }
+            };
+            input.write_all(&frame)?;
+            input.write_all(b"\n")?;
+            input.flush()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// What was written, one line a frame.
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Written {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+
+        fn wait_for(&self, text: &str) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while self.text() != text {
+                assert!(Instant::now() < deadline, "{:?}", self.text());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn send(lane: &mpsc::SyncSender<Vec<u8>>, inputs: &Inputs, frame: &str) {
+        lane.try_send(frame.into()).unwrap();
+        let _ = inputs.wake.try_send(());
+    }
+
+    /// #2605: the writer sleeps until there is a frame, writes callbacks and
+    /// controls first, and ends with its broker's inputs.
+    #[test]
+    fn the_writer_sleeps_between_frames() {
+        let (inputs, frames) = Inputs::new();
+        send(&inputs.normal, &inputs, "call");
+        send(&inputs.control, &inputs, "cancel");
+        send(&inputs.callback, &inputs, "reply");
+        let (written, rounds) = (Written::default(), Arc::new(AtomicUsize::new(0)));
+        let (output, counted) = (written.clone(), rounds.clone());
+        let writer = std::thread::spawn(move || {
+            frames.write_to(output, || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                true
+            })
+        });
+        written.wait_for("reply\ncancel\ncall\n");
+        std::thread::sleep(Duration::from_millis(50));
+        let before = rounds.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(rounds.load(Ordering::SeqCst), before, "asleep");
+
+        send(&inputs.normal, &inputs, "next");
+        written.wait_for("reply\ncancel\ncall\nnext\n");
+        drop(inputs);
+        writer.join().unwrap().unwrap();
+    }
+
+    /// A broker that died writes nothing more.
+    #[test]
+    fn a_dead_broker_writes_nothing() {
+        let (inputs, frames) = Inputs::new();
+        send(&inputs.normal, &inputs, "late");
+        let written = Written::default();
+        frames.write_to(written.clone(), || false).unwrap();
+        assert_eq!(written.text(), "");
+    }
 }
 
 #[cfg(test)]
@@ -1317,6 +1449,7 @@ impl Broker {
                 mpsc::TrySendError::Disconnected(_) => "Plugin writer disconnected",
             })
         })?;
+        let _ = input.wake.try_send(());
         Ok(())
     }
     pub(super) fn notify_request(&self, method: &str, params: Value) -> Result<(), AppError> {
@@ -2640,24 +2773,18 @@ fn start_broker(
         return Err(error("Plugin host is shutting down"));
     }
     let mut process = OwnedTree::spawn(&mut command)?;
-    let (Some(mut input), Some(stdout), Some(mut stderr)) = process.take_pipes() else {
+    let (Some(input), Some(stdout), Some(mut stderr)) = process.take_pipes() else {
         process.reap();
         return Err(error("Plugin process pipes are unavailable"));
     };
-    let (writer, frames) = mpsc::sync_channel::<Vec<u8>>(16);
-    let (controls, control_frames) = mpsc::sync_channel::<Vec<u8>>(16);
-    let (callbacks, callback_frames) = mpsc::sync_channel::<Vec<u8>>(32);
+    let (inputs, frames) = Inputs::new();
     let broker = Arc::new(Broker {
         package_id: id.to_owned(),
         installed: installed.clone(),
         validation_only,
         app,
         process: Mutex::new(process),
-        input: Mutex::new(Some(Inputs {
-            normal: writer,
-            control: controls,
-            callback: callbacks,
-        })),
+        input: Mutex::new(Some(inputs)),
         life: Life::new(),
         retired: AtomicBool::new(false),
         activation: Mutex::new(()),
@@ -2730,33 +2857,15 @@ fn start_broker(
     .map_err(|_| error("Plugin stderr worker could not be started"))?;
     broker.retain_io_worker(worker);
     let writer_owner = Arc::downgrade(&broker);
-    let worker = spawn_worker("plugin-writer", move || loop {
-        if !writer_owner
-            .upgrade()
-            .is_some_and(|owner| owner.life.is_alive())
-        {
-            break;
-        }
-        let frame = match callback_frames
-            .try_recv()
-            .or_else(|_| control_frames.try_recv())
-        {
-            Ok(frame) => frame,
-            Err(_) => match frames.recv_timeout(Duration::from_millis(10)) {
-                Ok(frame) => frame,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            },
+    let worker = spawn_worker("plugin-writer", move || {
+        let alive = || {
+            let owner = writer_owner.upgrade();
+            owner.is_some_and(|owner| owner.life.is_alive())
         };
-        if let Err(cause) = input
-            .write_all(&frame)
-            .and_then(|()| input.write_all(b"\n"))
-            .and_then(|()| input.flush())
-        {
+        if let Err(cause) = frames.write_to(input, alive) {
             if let Some(owner) = writer_owner.upgrade() {
                 owner.fail(&format!("Plugin writer disconnected: {cause}"));
             }
-            break;
         }
     })
     .map_err(|_| error("Plugin writer worker could not be started"))?;

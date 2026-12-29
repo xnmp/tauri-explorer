@@ -45,6 +45,8 @@ impl Desired {
 enum Command {
     Ensure(PathBuf, Demand, Arc<AtomicBool>, mpsc::Sender<bool>),
     Remove(PathBuf),
+    /// The native watcher failed: look at what is due.
+    Wake,
     #[cfg(any(test, feature = "test-support"))]
     Barrier(mpsc::Sender<()>),
     #[cfg(any(test, feature = "test-support"))]
@@ -105,18 +107,22 @@ impl SearchObservation {
         let (commands, receive) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::default()));
         let published = state.clone();
-        std::thread::spawn(move || {
+        let wake = commands.clone();
+        observation.wake_with(move || {
+            let _ = wake.send(Command::Wake);
+        });
+        let worker = std::thread::Builder::new().name("search-watch".into());
+        let work = move || {
             let mut installed = HashMap::new();
             loop {
-                // Callback faults are atomic. Polling their deadlines keeps
-                // recovery independent of the direct observer's flush thread.
+                // Asleep until there is something to do (#2605): a command, a
+                // fault, which sends one, or a recovery that is due.
                 let now = Instant::now();
-                let timeout = observation
-                    .next_work_at(now)
-                    .map(|at| at.saturating_duration_since(now))
-                    .unwrap_or(Duration::from_millis(100))
-                    .min(Duration::from_millis(100));
-                let command = match receive.recv_timeout(timeout) {
+                let command = match observation.next_work_at(now) {
+                    Some(at) => receive.recv_timeout(at.saturating_duration_since(now)),
+                    None => receive.recv().map_err(Into::into),
+                };
+                let command = match command {
                     Ok(command) => Some(command),
                     Err(mpsc::RecvTimeoutError::Timeout) => None,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -184,7 +190,7 @@ impl SearchObservation {
                         let _ = send.send(());
                         continue;
                     }
-                    None => {}
+                    Some(Command::Wake) | None => {}
                 }
                 // Cancellation or final pane release can happen inside a slow
                 // add. Reclaim that demand before publishing or retrying it.
@@ -217,7 +223,8 @@ impl SearchObservation {
                     state.coverage = Some(observation.coverage());
                 }
             }
-        });
+        };
+        worker.spawn(work).expect("a thread");
         Self { commands, state }
     }
 

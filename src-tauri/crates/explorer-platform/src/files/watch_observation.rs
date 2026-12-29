@@ -2,7 +2,10 @@
 //! separately (the app's `files/directory_watches.rs`); callbacks never lock
 //! that registry or the filesystem service. Moved from the app with the
 //! recursive search-cache coverage that uses it (#2046).
+mod spelling;
+
 use notify::{Event, EventKind, RecursiveMode, Watcher};
+use spelling::{spelled, spelling, Spelled};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -272,89 +275,6 @@ impl Coverage {
     }
 }
 
-/// Where a requested spelling is registered (PLAT-2). inotify keeps one
-/// watch per inode in an instance, and `notify` reports it under the spelling
-/// added last, so two spellings of one directory (a symlink and its target, or
-/// a root and another root's parent through a symlink) shared one watch that
-/// only one spelling heard and either's removal ended.
-#[derive(Clone)]
-struct Spelling {
-    /// The directory's native path. Linux uses the canonical path, resolved
-    /// again at every rebuild; a bind mount is a second canonical path and
-    /// still aliases.
-    key: PathBuf,
-    /// The spelling's name in its native parent, whose watch reports the
-    /// spelling removed or renamed (a symlink root's own link).
-    entry: PathBuf,
-}
-
-/// Windows and macOS keep the spelling: Windows canonicalises to verbatim
-/// `\\?\` paths that `notify` would report under, and inotify is Linux's.
-fn spelling(path: &Path) -> Spelling {
-    #[cfg(target_os = "linux")]
-    {
-        let entry = match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => parent
-                .canonicalize()
-                .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
-            _ => path.to_path_buf(),
-        };
-        let key = path.canonicalize().unwrap_or_else(|_| entry.clone());
-        Spelling { key, entry }
-    }
-    #[cfg(not(target_os = "linux"))]
-    Spelling {
-        key: path.to_path_buf(),
-        entry: path.to_path_buf(),
-    }
-}
-
-/// Each requested spelling's registration, shared with the callbacks.
-type Spelled = Arc<RwLock<HashMap<PathBuf, Spelling>>>;
-
-/// Names every requested spelling in a notice about native keys: exactly for
-/// roots, and by prefix for the paths a recursive observation reports.
-fn spelled(mode: Mode, spelled: Spelled, notify: Notify) -> Notify {
-    Arc::new(move |notice| {
-        let spell = |paths: &[PathBuf], prefix: bool| -> HashSet<PathBuf> {
-            let spelled = spelled.read().unwrap();
-            let mut spellings = HashSet::new();
-            for (spelling, Spelling { key, .. }) in spelled.iter() {
-                for path in paths {
-                    match path.strip_prefix(key) {
-                        Ok(rest) if rest.as_os_str().is_empty() => {
-                            spellings.insert(spelling.clone());
-                        }
-                        Ok(rest) if prefix => {
-                            spellings.insert(spelling.join(rest));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            spellings
-        };
-        let roots = |roots: Vec<PathBuf>| spell(&roots, false).into_iter().collect();
-        match notice {
-            Notice::Changed { path, names } => {
-                for path in spell(&[path], mode == Mode::Recursive) {
-                    notify(Notice::Changed { path, names });
-                }
-            }
-            Notice::Lost(lost) => notify(Notice::Lost(roots(lost))),
-            Notice::Invalidated(invalid) => notify(Notice::Invalidated(roots(invalid))),
-            Notice::Restored {
-                roots: restored,
-                refresh,
-            } => notify(Notice::Restored {
-                roots: roots(restored),
-                refresh,
-            }),
-            Notice::Wake => notify(Notice::Wake),
-        }
-    })
-}
-
 /// Native registration keyed by [`Spelling::key`]: `desired`, `physical`,
 /// `covered`, `missing` and the source's roots hold keys, and every notice
 /// names the requested spellings.
@@ -411,6 +331,20 @@ impl Observation {
         self.registration_admission = Box::new(admit);
     }
 
+    /// Runs `wake`, on any thread, whenever [`Self::next_work_at`] may have come
+    /// nearer without a call from the owner. For an observation nothing was
+    /// added to yet.
+    pub fn wake_with(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let notify = self.notify.clone();
+        self.notify = Arc::new(move |notice| {
+            let wakes = matches!(notice, Notice::Wake);
+            notify(notice);
+            if wakes {
+                wake();
+            }
+        });
+    }
+
     pub fn healthy(&self, path: &Path) -> bool {
         let key = self.key(path);
         key.is_some_and(|key| self.healthy_key(&key))
@@ -462,7 +396,7 @@ impl Observation {
         let key = self.key(spelling);
         let new = key.is_none();
         let key = key.unwrap_or_else(|| {
-            let spelled = self::spelling(spelling);
+            let spelled = self::spelling::spelling(spelling);
             let key = spelled.key.clone();
             self.spelled
                 .write()

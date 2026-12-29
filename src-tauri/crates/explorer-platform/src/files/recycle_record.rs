@@ -42,13 +42,14 @@ impl Record {
         Some(out)
     }
 
-    /// Reads one back, to compare with the Shell's own.
-    #[cfg(test)]
+    /// Reads one back.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let number = |at: usize| Some(i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
-        let units = i32::from_le_bytes(bytes.get(24..28)?.try_into().ok()?) as usize;
+        let units = i32::from_le_bytes(bytes.get(24..28)?.try_into().ok()?);
+        let units = usize::try_from(units).ok()?;
         let mut path: Vec<u16> = bytes
-            .get(28..28 + units * 2)?
+            .get(28..)?
+            .get(..units.checked_mul(2)?)?
             .as_chunks()
             .0
             .iter()
@@ -96,5 +97,11 @@ mod tests {
         assert_eq!(record(0, &[]).encode(), None);
         assert_eq!(record(0, &[67, 0, 58]).encode(), None);
         assert_eq!(record(u64::MAX, &[67]).encode(), None);
+        // Read from disk, a length may be anything.
+        let mut bytes = record(0, &[67]).encode().unwrap();
+        for units in [-1, i32::MIN, 0, 3, i32::MAX] {
+            bytes[24..28].copy_from_slice(&units.to_le_bytes());
+            assert_eq!(Record::decode(&bytes), None, "{units}");
+        }
     }
 }

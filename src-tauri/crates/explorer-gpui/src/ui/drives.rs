@@ -1,9 +1,10 @@
 //! Keeps `AppState::drives` current from the platform (`files::drives`,
 //! #2024): the mount table and UDisks on Linux (L:546), `/Volumes` on macOS,
-//! drive letters on Windows. On Linux the platform pushes changes (UDisks,
-//! the mount-table watch, GVfs; `linux_volumes::init_monitor`), so the poll
-//! is a 30 s backstop; elsewhere it polls every 1.5 s, as the WebView's
-//! drive store does (`drives.svelte.ts`, A:052).
+//! drive letters on Windows. On Linux and Windows the platform pushes changes
+//! (UDisks, the mount-table watch, GVfs; `linux_volumes::init_monitor`; device
+//! messages, `watch_changes`), so the poll is a 30 s backstop; elsewhere it
+//! polls every 1.5 s, as the WebView's drive store does
+//! (`drives.svelte.ts`, A:052).
 
 use std::time::Duration;
 
@@ -68,7 +69,11 @@ pub fn start(cx: &mut App) {
             platform::spawn_detached,
         );
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    explorer_platform::files::drives::watch_changes(move || {
+        let _ = changed.unbounded_send(());
+    });
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     drop(changed);
 }
 

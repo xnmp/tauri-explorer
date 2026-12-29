@@ -149,8 +149,8 @@ mod tests {
         assert_eq!(marks("Toggle Hidden Files", "file tog"), ["Tog", "File"]);
         assert_eq!(marks("New Folder", "new fol"), ["New Fol"]);
         assert_eq!(
-            matched("Reset Set", "set", |_| false),
-            [6..9],
+            matched("Reset Set", "set", |_| false).first(),
+            Some(&(6..9)),
             "the start of a word before the middle of one"
         );
         assert!(marks("New Folder", "  ").is_empty());

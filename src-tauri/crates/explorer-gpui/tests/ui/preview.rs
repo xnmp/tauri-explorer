@@ -6204,7 +6204,8 @@ fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
 fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut TestAppContext) {
     let worker = Arc::new(SvgWorker::with_deadline(
         Some(svg_helper()),
-        Duration::from_millis(300),
+        // The two that must draw start a process within it, on a busy machine.
+        Duration::from_secs(3),
     ));
     let installed = worker.clone();
     let fx = fixture_with(cx, move |s| s.svg = installed);

@@ -3,6 +3,8 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
+mod moved;
+
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -415,23 +417,6 @@ impl PaneState {
             projection: 0,
             counted: Cell::new(None),
         }
-    }
-
-    /// A pane opened from `source`: same location and view options.
-    pub fn split_from(source: &PaneState) -> Self {
-        let mut pane = Self::split_at(source, source.path());
-        pane.labels = source.labels.clone();
-        if let Some(listing) = &source.listing {
-            pane.view = source.view;
-            pane.pane_view = source.pane_view;
-            let view = ListingView {
-                filter: String::new(),
-                ..source.listing_view()
-            };
-            pane.install(view.prepare(Arc::clone(listing.arena())));
-            pane.select_first_unless_chosen();
-        }
-        pane
     }
 
     /// A pane at `path` with `source`'s view options.

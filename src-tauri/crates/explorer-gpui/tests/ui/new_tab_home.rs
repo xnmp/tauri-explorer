@@ -10,11 +10,11 @@ use explorer_gpui::domain::layout::{BEVEL_ID, DEFAULT_ID, FLOATING_ISLANDS_ID, T
 use explorer_gpui::domain::settings::Settings;
 use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::watch::ManualWatcher;
-use explorer_gpui::model::workspace::PaneId;
+use explorer_gpui::model::workspace::{Leaving, PaneId};
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
-use explorer_gpui::ui::workspace::{NavigateTo, TabAction, WorkspaceView};
+use explorer_gpui::ui::workspace::{Arrival, NavigateTo, TabAction, WorkspaceView};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, ClipboardItem, Entity, Modifiers,
@@ -499,9 +499,9 @@ fn a_saved_home_screen_comes_back_as_one(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-t");
     cx.update_window(fx.handle, |_, w, cx| {
         fx.ws.update(cx, |ws, cx| {
-            let (saved, peeks) = ws.capture_tab(1, cx).unwrap();
-            assert!(saved.is_home());
-            ws.adopt_tab(saved, peeks, None, w, cx);
+            let moving = ws.capture_leaving(Leaving::Tab(1), cx).unwrap();
+            assert!(moving.tab.is_home());
+            assert!(ws.adopt(moving, Arrival::Tab(None), w, cx));
         })
     })
     .unwrap();

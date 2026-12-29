@@ -300,14 +300,29 @@ impl Workspace {
             return false;
         };
         let moved = self.tabs[from].clone();
-        let tab = &mut self.tabs[self.active];
-        if beside.is_empty() || !tab.root.wrap(beside, moved.root, side, 0.5) {
+        if !self.graft(moved.root, moved.active, beside, side) {
             return false;
         }
-        tab.active = moved.active;
+        let tab = &mut self.tabs[self.active];
         tab.name = tab.name.take().or(moved.name);
         self.close_tab(from);
         true
+    }
+
+    /// Puts the layout `root` on `side` of the panes `beside` of the active
+    /// tab, and focuses its pane `active`. False when they are not in it.
+    pub fn graft(&mut self, root: Node, active: PaneId, beside: &[PaneId], side: Side) -> bool {
+        let tab = &mut self.tabs[self.active];
+        if beside.is_empty() || !tab.root.wrap(beside, root, side, 0.5) {
+            return false;
+        }
+        tab.active = active;
+        true
+    }
+
+    /// Whether the tab of `pane` shows it alone.
+    pub fn is_alone(&self, pane: PaneId) -> bool {
+        (self.tab_of(pane)).is_some_and(|tab| self.tabs[tab].panes().len() == 1)
     }
 
     /// Moves `pane` of the active tab to `side` of its panes `beside`, and

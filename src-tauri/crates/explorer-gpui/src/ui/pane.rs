@@ -67,6 +67,7 @@ mod folder_tile;
 mod git;
 mod inline_panel;
 mod list;
+mod luggage;
 mod marquee;
 mod miller;
 mod peek;
@@ -77,6 +78,7 @@ mod thumbnail;
 mod tile_anchor;
 mod tiles;
 mod virtual_folder;
+pub(crate) use luggage::Luggage;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;

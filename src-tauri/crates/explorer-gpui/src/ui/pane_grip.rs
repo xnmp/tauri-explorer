@@ -60,7 +60,9 @@ impl PaneGrip {
         let tab = self.tab.clone();
         let el = el.on_drag(self, |grip, pointer, window, cx| {
             let ghost = grip.picked_up(pointer, window);
-            cx.new(|_| ghost)
+            let ghost = cx.new(|_| ghost);
+            let window = window.window_handle();
+            cx.new(|_| OwnWindow { ghost, window })
         });
         let Some(tab) = tab else {
             return el;
@@ -108,5 +110,18 @@ impl PaneGrip {
             Moves::Pane(_) => DragGhost::folder(&self.name, pointer),
             Moves::Preview => DragGhost::new(1, &self.name, None, pointer),
         }
+    }
+}
+
+/// The ghost in the window the drag began in. Another one that draws a frame
+/// would put it where its own pointer was last.
+struct OwnWindow {
+    ghost: Entity<DragGhost>,
+    window: AnyWindowHandle,
+}
+
+impl Render for OwnWindow {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().children((window.window_handle() == self.window).then(|| self.ghost.clone()))
     }
 }

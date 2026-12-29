@@ -65,6 +65,17 @@ pub struct FolderListings {
 }
 
 impl FolderListings {
+    /// These listings for another pane, which reads them anew: what is being
+    /// read for this one does not land there.
+    pub fn moved(&self) -> Self {
+        let mut moved = self.clone();
+        for listing in moved.listings.values_mut() {
+            listing.reading = None;
+            listing.stale = true;
+        }
+        moved
+    }
+
     fn slot(&mut self, path: &str) -> &mut Listing {
         self.clock += 1;
         let clock = self.clock;

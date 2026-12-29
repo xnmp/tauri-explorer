@@ -2526,7 +2526,7 @@ fn fill_pane(cx: &mut TestAppContext, fx: &Fixture, id: PaneId) {
     let two = common::wire(&fx.root.join("docs/inner/two.txt"));
     let filter = typed(cx);
     if !filter.is_empty() {
-        cx.simulate_keystrokes(fx.handle, "ctrl-f");
+        run(cx, fx, CommandId::FilterCurrentDir);
         cx.simulate_input(fx.handle, filter);
     }
     settle(cx, fx);

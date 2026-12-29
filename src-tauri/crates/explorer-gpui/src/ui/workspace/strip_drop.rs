@@ -5,6 +5,7 @@
 use super::tabs::{contains, Carried, DraggedTab, Geometry, TabLabel};
 use super::*;
 use crate::domain::tab_reorder::{self, TabSlot};
+use crate::domain::tab_strip::EDGE_FADE;
 
 /// How the strip shows where a dragged tab would land
 /// (`WorkspaceView::tab_landing`): each tab's shift, the tab standing in
@@ -40,19 +41,42 @@ fn strip_arrival(joins: Option<u64>, slots: &[TabSlot], x: f32) -> Arrival {
 }
 
 impl WorkspaceView {
-    /// The tab (by id) the pane carried by `dragged` joins at `x`: the one
-    /// whose title is there, unless the pane is in it already.
+    /// Whether a release at `at` is the tab strip's to take.
+    pub(super) fn on_strip(&self, at: Point<Pixels>, cx: &App) -> bool {
+        self.shows_tab_strip(cx) && self.content_x(at, Tokens::get(cx).scale).is_some()
+    }
+
+    /// [`Self::content_x`] for what `dragged` carries: right of the tabs in
+    /// view a pane is after the last one, not at those scrolled out of view.
+    fn dragged_x(&self, dragged: &DraggedTab, at: Point<Pixels>, scale: f32) -> Option<f32> {
+        let x = self.content_x(at, scale)?;
+        let past = at.x >= self.tabs.scroll.bounds().right();
+        match dragged.carries {
+            Carried::Pane(_) if past => Some(f32::INFINITY),
+            _ => Some(x),
+        }
+    }
+
+    /// The tab (by id) the pane carried by `dragged` joins at `at`, which is
+    /// `x` along the strip: the one whose title is seen there, unless the pane
+    /// is in it already.
     fn joined_tab(
         &self,
         dragged: &DraggedTab,
-        slots: &[TabSlot],
-        x: f32,
+        (g, slots): (&Geometry, &[TabSlot]),
+        (at, x): (Point<Pixels>, f32),
         here: bool,
+        scale: f32,
     ) -> Option<u64> {
         let Carried::Pane(pane) = dragged.carries else {
             return None;
         };
-        let at = tab_reorder::title_at(slots, x)?;
+        // The scroll buttons and the fades beside them cover the ends.
+        let (view, scrolled) = (self.tabs.scroll.bounds(), self.strip_scroll(scale));
+        let covered = |more: bool| px(if more { EDGE_FADE * scale } else { 0. });
+        let seen = at.x >= view.left() + covered(scrolled > 0.5)
+            && at.x < view.right() - covered(scrolled < g.max_scroll() - 0.5);
+        let at = tab_reorder::title_at(slots, x).filter(|_| seen)?;
         let own = here.then(|| self.model.tab_of(pane)).flatten();
         (own != Some(at)).then(|| self.model.tabs().get(at).map(|tab| tab.id))?
     }
@@ -63,7 +87,12 @@ impl WorkspaceView {
         self.finish_closing(window, cx);
         self.end_address_edit(window, cx);
         // One of several gets a tab of its own first, which then merges.
-        self.model.pane_to_tab(pane, self.model.tabs().len());
+        if !self.model.pane_to_tab(pane, self.model.tabs().len()) {
+            // Its tab's name, from when it was split, does not come along.
+            if let Some(own) = self.model.tab_of(pane) {
+                self.model.set_tab_name(own, None);
+            }
+        }
         let from = self.model.tab_of(pane).map(|tab| self.model.tabs()[tab].id);
         let (Some(from), Some(to)) = (from, self.model.tab_by_id(into)) else {
             return;
@@ -83,11 +112,11 @@ impl WorkspaceView {
         cx: &App,
     ) -> Option<Arrival> {
         let scale = Tokens::get(cx).scale;
-        let x = self.content_x(at, scale)?;
+        let x = (self.dragged_x(dragged, at, scale)).filter(|_| self.shows_tab_strip(cx))?;
         let g = self.strip_geometry(scale);
         let (count, active) = (self.model.tabs().len(), self.model.active_index());
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
-        let joins = self.joined_tab(dragged, &slots, x, false);
+        let joins = self.joined_tab(dragged, (&g, &slots), (at, x), false, scale);
         Some(strip_arrival(joins, &slots, x))
     }
 
@@ -114,11 +143,14 @@ impl WorkspaceView {
         let Some(at) = at.filter(|at| contains(window, *at)) else {
             return rest;
         };
-        let x = self.content_x(at, Tokens::get(cx).scale);
+        let scale = Tokens::get(cx).scale;
+        let x = self.dragged_x(dragged, at, scale);
         let active = self.model.active_index();
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
         let here = dragged.source == cx.entity().downgrade();
-        if let Some(joins) = x.and_then(|x| self.joined_tab(dragged, &slots, x, here)) {
+        if let Some(joins) =
+            x.and_then(|x| self.joined_tab(dragged, (g, &slots), (at, x), here, scale))
+        {
             return Landing {
                 joins: Some(joins),
                 ..rest
@@ -174,14 +206,14 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         let scale = Tokens::get(cx).scale;
-        let Some(x) = self.content_x(at, scale) else {
+        let Some(x) = self.dragged_x(dragged, at, scale) else {
             return !dragged.floating.get() && contains(window, at);
         };
         let g = self.strip_geometry(scale);
         let count = self.model.tabs().len();
         let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
         let here = dragged.source == cx.entity().downgrade();
-        let joins = self.joined_tab(dragged, &slots, x, here);
+        let joins = self.joined_tab(dragged, (&g, &slots), (at, x), here, scale);
         if here {
             if let (Some(into), Carried::Pane(pane)) = (joins, dragged.carries) {
                 self.join_tab(pane, into, window, cx);

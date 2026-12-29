@@ -2184,6 +2184,11 @@ fn a_tabs_only_pane_joins_a_split_tab(cx: &mut TestAppContext) {
     let mut joined = panes(cx, &fx);
     assert_eq!(active(cx, &fx), other);
     joined.sort();
+    let saved = cx.read(|cx| {
+        let session = &AppState::get(cx).store.session;
+        session.iter().map(|w| w.tabs.len()).collect::<Vec<_>>()
+    });
+    assert_eq!(saved, [1], "the session has it");
     let mut all = [left, right, other];
     all.sort();
     assert_eq!(joined, all);
@@ -2267,6 +2272,52 @@ fn a_pane_on_the_empty_strip_or_given_up(cx: &mut TestAppContext) {
     assert_eq!((active_tab(cx, &fx), tab_count(cx, &fx)), (2, 3));
     assert_eq!(panes(cx, &fx), [right]);
     assert_filled(cx, &fx, &fx.ws, "its own tab");
+}
+
+/// Low on a title, within reach of the panes under it, the tab alone lights.
+#[gpui_kit::test]
+fn a_title_and_a_pane_never_light_together(cx: &mut TestAppContext) {
+    let (fx, _, right, _) = split_and_other(cx);
+    let rest = tab_boxes(cx, fx.handle);
+    let area = pane_column(cx, &fx);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
+    let low = point(rest[1].center().x, rest[1].bottom() - px(2.));
+    assert!(
+        area.left() < low.x && area.top() - low.y < px(12.),
+        "in reach"
+    );
+    hold(cx, &fx, grip, low);
+    assert_eq!(strip_shows(cx, fx.handle, &rest), (Some(1), false));
+    assert_eq!(lit(cx, &fx), None);
+}
+
+/// On a strip with more tabs than fit, a pane joins only a title that is seen:
+/// right of the tabs it is one of its own, after them all.
+#[gpui_kit::test]
+fn a_pane_joins_no_tab_that_is_scrolled_away(cx: &mut TestAppContext) {
+    let (fx, _, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    for _ in 0..40 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    // Around to the first tab.
+    cx.simulate_keystrokes(fx.handle, "ctrl-tab");
+    settle(cx, &fx);
+    let count = tab_count(cx, &fx);
+    let grip = grip_at(cx, &fx, right, Grip::Bar);
+    let beside = find(cx, &fx, "new-tab").unwrap().center();
+    // Wherever the tabs under it are, over a few of their widths.
+    for step in 0..6 {
+        let at = point(beside.x + px(8. * step as f32), beside.y);
+        hold(cx, &fx, grip, at);
+        assert_eq!(lit(cx, &fx), None);
+        cx.simulate_keystrokes(fx.handle, "escape");
+        release(cx, &fx, at);
+    }
+    hold(cx, &fx, grip, beside);
+    release(cx, &fx, beside);
+    assert_eq!(tab_count(cx, &fx), count + 1, "a tab of its own");
+    assert_eq!(active_tab(cx, &fx), count, "after the last");
+    assert_eq!(panes(cx, &fx), [right]);
 }
 
 /// A whole tab dragged over the others still only changes places.

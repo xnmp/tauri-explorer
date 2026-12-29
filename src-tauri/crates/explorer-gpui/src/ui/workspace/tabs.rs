@@ -79,7 +79,7 @@ pub(super) struct TabStrip {
     area: Rc<Cell<Bounds<Pixels>>>,
     /// The search button's bounds as last painted (the popover's anchor).
     search_button: Rc<Cell<Bounds<Pixels>>>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// The reveal inputs last acted on: a change (activation, count,
     /// layout, room) reveals the active tab; manual scrolling stays put.
     revealed: Cell<Option<RevealKey>>,
@@ -179,7 +179,7 @@ impl Geometry {
         }
     }
 
-    fn max_scroll(&self) -> f32 {
+    pub(super) fn max_scroll(&self) -> f32 {
         (self.content() - self.view()).max(0.)
     }
 
@@ -320,7 +320,7 @@ impl WorkspaceView {
     }
 
     /// How far the strip is scrolled (CSS pixels).
-    fn strip_scroll(&self, scale: f32) -> f32 {
+    pub(super) fn strip_scroll(&self, scale: f32) -> f32 {
         -f32::from(self.tabs.scroll.offset().x) / scale
     }
 

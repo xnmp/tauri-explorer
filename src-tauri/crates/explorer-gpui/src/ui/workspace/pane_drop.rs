@@ -205,6 +205,11 @@ impl WorkspaceView {
             }
         }
         let (dragged, middle) = self.opens_in_pane(cx)?;
+        // Just above the panes the strip takes what they would reach for.
+        let pane = matches!(dragged, Dragged::Pane(_) | Dragged::Arriving(_));
+        if pane && self.on_strip(at, cx) {
+            return None;
+        }
         let reach = match dragged {
             Dragged::Pane(_) | Dragged::Arriving(_) => REACH * tk.scale,
             Dragged::Folder(_) | Dragged::Tab(_) => 0.,

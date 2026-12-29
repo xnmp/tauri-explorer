@@ -25,9 +25,8 @@ to the Windows Recycle Bin at once.
   you use most come first, then the rest by category (#2567).
 - Quick Open shows each result on one line. Its own keys, `Alt+D` and `Ctrl+Delete`, are
   listed in the shortcuts cheatsheet (#2567).
-- Windows: deleting a folder on a local NTFS drive no longer takes longer the more files
-  it holds. In our tests, a folder of 17,000 files took under 0.2 seconds instead of
-  1.5. Explorer's Recycle Bin lists and restores it as usual. Network, removable
+- Windows: deleting a large folder on a local NTFS drive is many times faster. In our
+  tests, a folder of 17,000 files took about 0.1 seconds instead of 1.5. Explorer's Recycle Bin lists and restores it as usual. Network, removable
   and cloud folders, and anything in use, are still deleted by Windows itself (#2578).
 
 ### Fixed

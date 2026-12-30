@@ -5217,6 +5217,8 @@ impl Render for WorkspaceView {
         let miller_island = hoisted.map(|columns| {
             let island = div()
                 .id("miller-island")
+                // Beside the pane, its file commands work from here too.
+                .key_context(actions::PANE)
                 .test_support()
                 .flex()
                 .flex_none()

@@ -341,7 +341,10 @@ impl WorkspaceView {
             .filter(|c| state.place_of(c).is_some_and(|p| p.is_dir))
             .map(str::to_string);
         match folder {
-            Some(folder) => self.navigate_active(&folder, cx),
+            Some(folder) => {
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| p.browse_to(&folder, cx));
+            }
             None => self.picker_confirm(window, cx),
         }
     }

@@ -546,6 +546,8 @@ impl PaneState {
         history.go_to(0);
         let mut pane = Self::split_at(self, history.current());
         pane.history = history;
+        pane.miller_tree = self.miller_tree;
+        pane.miller_open = self.miller_open.clone();
         pane
     }
 

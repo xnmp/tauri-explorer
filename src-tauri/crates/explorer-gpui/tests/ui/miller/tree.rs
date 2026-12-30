@@ -505,3 +505,48 @@ fn with_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppContext) {
     let menu = find(cx, &fx, "popup-menu").expect("its menu");
     assert!(!texts_in(cx, &fx, menu).contains(&"Open as Root".into()));
 }
+
+/// The file commands act on the folder the keys moved to, in the pane and in
+/// the left island, and on the pane's folder after a click.
+#[gpui_kit::test]
+fn file_keys_work_from_the_tree(cx: &mut TestAppContext) {
+    for layout in ["default", "floating-islands"] {
+        let fx = fixture_with(cx, |s| s.layout_theme = layout.into());
+        run(cx, &fx, CommandId::MillerLayers1);
+        let island = find(cx, &fx, "miller-island").is_some();
+        assert_eq!(island, layout == "floating-islands");
+        click(cx, &fx, "a/b/empty");
+        key(cx, &fx, "up ctrl-x");
+        click(cx, &fx, "a/b/empty");
+        key(cx, &fx, "down up down ctrl-x");
+        let cut = |cx: &mut TestAppContext, folder: &str| {
+            let folder = s(&fx.root.join(folder));
+            cx.read(|cx| AppState::get(cx).clipboard.is_cut(&folder))
+        };
+        assert!(cut(cx, "a/b/empty") && !cut(cx, "a/b/c"), "{layout}");
+        key(cx, &fx, "up ctrl-x");
+        assert!(cut(cx, "a/b/c"), "{layout}");
+        // Pasted into the folder a click went to.
+        click(cx, &fx, "a/b/empty");
+        key(cx, &fx, "ctrl-v");
+        assert!(fx.root.join("a/b/empty/c").is_dir(), "{layout}");
+    }
+}
+
+/// With Auto-Enter on, a folder with one subfolder still closes under a
+/// second click.
+#[gpui_kit::test]
+fn a_click_stops_at_the_folder_clicked(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| s.auto_enter_single_subdir = true);
+    run(cx, &fx, CommandId::MillerLayers1);
+    fs::create_dir(fx.root.join("a/b/c/lone")).unwrap();
+    click(cx, &fx, "a/b/empty");
+    click(cx, &fx, "a/b/c");
+    assert_eq!(at(cx, &fx), place("a/b", "a/b/c"));
+    assert_eq!(tree(cx, &fx), ["B", "c", ".lone", "empty"]);
+    click(cx, &fx, "a/b/c");
+    assert_eq!(tree(cx, &fx), ["B", "c", "empty"]);
+    let home = pane_state(cx, &fx, |st| st.back_at_home().miller_open.clone());
+    let here = pane_state(cx, &fx, |st| st.miller_open.clone());
+    assert_eq!(home, here, "kept while the home screen shows");
+}

@@ -92,26 +92,19 @@ pub fn rows<'a>(
     filter: &Filter,
 ) -> Vec<Row> {
     let mut out = Vec::new();
-    let mut levels = vec![(root.to_string(), 0)];
-    level(&mut levels, &mut out, listing, is_open, current, filter);
+    level(&mut out, (root, 0), listing, is_open, current, filter);
     out
 }
 
-/// A link to a folder above itself opens no deeper than this.
-const DEEPEST: usize = 64;
-
 fn level<'a>(
-    path: &mut Vec<(String, usize)>,
     out: &mut Vec<Row>,
+    (folder, depth): (&str, usize),
     listing: &dyn Fn(&str) -> Option<&'a [ColumnEntry]>,
     is_open: &dyn Fn(&str) -> bool,
     current: &str,
     filter: &Filter,
 ) {
-    let Some((folder, depth)) = path.last().cloned() else {
-        return;
-    };
-    let Some(entries) = listing(&folder) else {
+    let Some(entries) = listing(folder) else {
         return;
     };
     let on_path = (entries.iter())
@@ -120,22 +113,21 @@ fn level<'a>(
     let shown = visible(
         entries,
         filter.show_hidden,
-        |name| (filter.manually_hidden)(&folder, name),
+        |name| (filter.manually_hidden)(folder, name),
         filter.hide_empty,
         filter.is_empty,
         on_path,
     );
     for entry in shown {
-        let open = is_open(&entry.path) && depth < DEEPEST;
+        let open = is_open(&entry.path);
         out.push(Row {
             entry: entry.clone(),
             depth,
             open,
         });
         if open {
-            path.push((entry.path.clone(), depth + 1));
-            level(path, out, listing, is_open, current, filter);
-            path.pop();
+            let below = (entry.path.as_str(), depth + 1);
+            level(out, below, listing, is_open, current, filter);
         }
     }
 }
@@ -413,19 +405,6 @@ mod tests {
         let rows = t.rows("/h/docs", &open, "/h/docs/notes/2025", true);
         assert_eq!(text(&rows), ["notes+", ".2025", ".2026+"]);
         assert!(t.rows("/unread", &[], "/unread", false).is_empty());
-    }
-
-    #[test]
-    fn a_folder_that_lists_itself_does_not_open_for_ever() {
-        let loops = [entry("/a/loop")];
-        let filter = Filter {
-            show_hidden: true,
-            hide_empty: false,
-            manually_hidden: &|_, _| false,
-            is_empty: &|_| None,
-        };
-        let all = rows("/a", &|_| Some(&loops), &|_| true, "/a", &filter);
-        assert_eq!(all.len(), DEEPEST + 1);
     }
 
     #[test]

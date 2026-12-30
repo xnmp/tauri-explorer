@@ -26,7 +26,7 @@ use super::tabs::DraggedTab;
 use super::{Arrival, WorkspaceView};
 use crate::domain::layout::Stroke;
 use crate::domain::marquee::Rect;
-use crate::domain::pane_drop::{self, Beside, Glow, Middle};
+use crate::domain::pane_drop::{self, Beside, Edge, Glow, Middle};
 use crate::domain::pane_reveal::Reveal;
 use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
@@ -165,7 +165,10 @@ impl WorkspaceView {
         }
         if let Some(d) = cx.active_drag_value::<EntryDrag>() {
             let folder = d.lone_folder().filter(|_| d.client == self.client)?;
-            return Some((Dragged::Folder(wire::to_wire(folder)), Middle::Keeps));
+            return Some((
+                Dragged::Folder(wire::to_wire(folder)),
+                Middle::Keeps(Edge::FOLDER),
+            ));
         }
         if let Some(d) = cx.active_drag_value::<PaneGrip>() {
             return match d.moves {
@@ -180,7 +183,7 @@ impl WorkspaceView {
             .active_drag_value::<DraggedTab>()?
             .pulled_off(&cx.weak_entity())
             .filter(|&tab| tab != self.model.active_tab().id)?;
-        Some((Dragged::Tab(tab), Middle::Keeps))
+        Some((Dragged::Tab(tab), Middle::Keeps(Edge::TAB)))
     }
 
     /// Where a release at `at` opens a new pane, if it does.

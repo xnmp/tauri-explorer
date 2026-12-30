@@ -119,14 +119,15 @@ impl PaneView {
     }
 
     /// A click, Enter or Space on a row: goes into its folder and opens it,
-    /// or opens or closes the folder the pane is in.
+    /// or opens or closes the folder the pane is in. Not past a lone
+    /// subfolder (Auto-Enter): it could then never be closed again.
     pub(super) fn press_miller_row(&mut self, path: &str, cx: &mut Context<Self>) {
         self.miller.tree.cursor = Some(path.to_string());
         if path == self.state.path() {
             return self.toggle_miller_row(path, cx);
         }
         self.state.miller_open.open(path);
-        self.navigate_as(path, Move::Browse, cx);
+        self.commit_navigation(path, Move::Browse, cx);
     }
 
     fn toggle_miller_row(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -137,7 +138,7 @@ impl PaneView {
 
     /// Goes to `path` from the file list, or by "Open" on a Miller folder's
     /// menu, as a click on it does: the root's own row is in an outer column.
-    pub(super) fn browse_to(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn browse_to(&mut self, path: &str, cx: &mut Context<Self>) {
         let how = match self.state.miller_root() {
             Some(root) if root == path => Move::Jump,
             _ => Move::Browse,
@@ -183,8 +184,12 @@ impl PaneView {
         match miller_tree::key(&tree.rows, at, key) {
             Act::Nothing => {}
             Act::To(at) => {
-                tree.cursor = Some(tree.rows[at].entry.path.clone());
+                let path = tree.rows[at].entry.path.clone();
                 tree.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+                // Delete, Rename, Copy and the rest act on it, as on a row
+                // right-clicked.
+                self.state.select_context_folder(&path);
+                tree.cursor = Some(path);
                 cx.notify();
             }
             Act::Toggle(at) => {

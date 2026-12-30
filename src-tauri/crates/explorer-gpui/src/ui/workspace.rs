@@ -22,6 +22,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
+use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::option_picker::PickerOption;
 use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
@@ -50,6 +51,7 @@ use crate::ui::image_editor::ImageEditorView;
 use crate::ui::jobs_panel::JobsView;
 use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
+use crate::ui::menus::{Dispatch, MenuCommand, MenuHost, MenuStyle};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, Luggage, PaneEvent, PaneView};
 use crate::ui::pane_grip::{Moves, PaneGrip};
@@ -185,6 +187,11 @@ impl OpenOverlay {
         }
     }
 }
+
+/// Copies a folder's path (a pane title's menu).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+struct CopyFolderPath(String);
 
 /// Navigate the active pane (sidebar rows, breadcrumbs).
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -341,6 +348,8 @@ pub struct WorkspaceView {
     history_menu: Option<history_menu::HistoryMenu>,
     /// The breadcrumb caret picker.
     caret: caret_picker::CaretPicker,
+    /// The menu of a pane's title.
+    title_menu: Entity<MenuHost>,
     /// The window's content size when its bounds observer last ran: the
     /// menus close when it changes, not on every bounds notification.
     viewport: Size<Pixels>,
@@ -576,6 +585,7 @@ impl WorkspaceView {
             toasts: Default::default(),
             history_menu: None,
             caret: caret_picker::CaretPicker::new(cx),
+            title_menu: cx.new(|_| MenuHost::default()),
             viewport: window.viewport_size(),
             frame: crate::ui::window_frame(
                 window,
@@ -1457,6 +1467,7 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::BackHome => self.back_home(id, window, cx),
+            PaneEvent::Preview => self.open_large_preview(window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(_) => {
@@ -3176,6 +3187,29 @@ impl WorkspaceView {
         lt.frame.is_none() && self.titles_pane(id, cx) && !self.shows_address_bar(id, cx)
     }
 
+    /// The menu of pane `id`'s title, which becomes the active pane. A home
+    /// screen has no folder to copy.
+    pub(super) fn open_title_menu(
+        &mut self,
+        id: PaneId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_pane(id, window, cx);
+        if self.pane_at_home(id, cx) {
+            return;
+        }
+        let path = self.panes[&id].read(cx).state.path().to_string();
+        let copy = MenuCommand::Dispatch(Dispatch::new(CopyFolderPath(path)));
+        let entries = vec![MenuEntry::Item(
+            MenuItem::new("Copy path", copy).icon("menu-copy-path"),
+        )];
+        self.title_menu.update(cx, |host, cx| {
+            host.show(entries, MenuStyle::Context, at, false, window, cx)
+        });
+    }
+
     /// The title raised on pane `id`'s edge, where the layout has them so.
     fn pane_title(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> Option<PaneTitle> {
         let shown = lt.title_raise > 0. && self.titles_itself(id, lt, cx);
@@ -4144,7 +4178,7 @@ impl WorkspaceView {
                 tk.c(|t| t.text_primary),
             );
             // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
-            // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
+            // 12px pills with Premium Theme Effects, 0px
             // Terminal); the current folder semibold in the accent.
             // A crumb's, the anchor's or a caret's Tab stop: each is a
             // `<button>` (`NavigationBar.svelte`), keyed by its pane.
@@ -4234,7 +4268,7 @@ impl WorkspaceView {
             let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
             // `.breadcrumbs-container`: a 30px pill (24px Compact / Terminal,
-            // 5px radius Soft Cards, 0px Terminal).
+            // 0px radius Terminal).
             let pill_hover = tk.c(|t| t.address_bar_hover);
             let stroke_hover = tk.c(|t| t.address_bar_stroke_hover);
             let bar_bg = ab
@@ -5498,6 +5532,11 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
                 this.open_with(a.0.clone(), w, cx)
             }))
+            .on_action(cx.listener(|this, a: &CopyFolderPath, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(wire::display(&a.0)));
+                let kind = crate::domain::toast::ToastKind::Clipboard { cut: false };
+                this.show_toast(kind, "Copied path".into(), cx);
+            }))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.sidebar_card.close();
                 this.navigate_active(&a.0, cx);
@@ -5552,7 +5591,7 @@ impl Render for WorkspaceView {
                     .absolute()
                     .inset_0()
                     .occlude();
-                let overlay = if p.read(cx).is_modal() {
+                let overlay = if p.read(cx).is_card() {
                     preview::large_card(overlay, p, &tk, window, cx)
                 } else {
                     overlay.child(p).into_any_element()
@@ -5581,6 +5620,7 @@ impl Render for WorkspaceView {
             .children(toasts.map(|t| deferred(t).with_priority(4)))
             .children(history_menu)
             .child(self.caret.host())
+            .child(self.title_menu.clone())
             .child(self.pane_drop_layer(cx))
     }
 }

@@ -110,6 +110,9 @@ pub fn preview_icon_pack(pack: IconPack, window: &mut Window, cx: &mut App) -> R
     held
 }
 
+/// The least contrast a folder keeps with the bar it is selected on.
+const FOLDER_SHOWS: f64 = 1.5;
+
 impl Tokens {
     pub fn get(cx: &App) -> Tokens {
         Tokens {
@@ -181,10 +184,19 @@ impl Tokens {
     /// selected row, `RowSelection::fg`): text and accents take the ink, and
     /// what knocks out to the background shows the accent.
     pub fn on_accent(mut self, ink: Rgba) -> Tokens {
+        let accent = self.t.accent;
         if self.t.icons.file_tint.is_some() {
             self.tint_icons(ink);
         }
-        let accent = self.t.accent;
+        // A folder of the bar's own colour would not show on it (#2637).
+        if self.t.folder.contrast(accent) < FOLDER_SHOWS {
+            self.t.folder = ink;
+            self.t.icons.link_arrow = Some(accent);
+        }
+        if self.t.git_badge.contrast(accent) < FOLDER_SHOWS {
+            self.t.git_badge = ink;
+            self.t.git_badge_glyph = accent;
+        }
         self.t.background = accent;
         self.t.text_on_accent = accent;
         self.t.accent = ink;
@@ -439,6 +451,32 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::{IconPack, Tokens, FOLDER_SHOWS};
+    use crate::domain::theme::{Rgba, DARK};
+
+    /// #2637: in a theme whose folders are the accent's colour, a selected
+    /// one takes the bar's ink; in any other it keeps its own colour.
+    #[test]
+    fn a_selected_folder_shows_on_a_bar_of_its_own_colour() {
+        let ink = Rgba::hex(0x000000);
+        let mut tk = Tokens {
+            t: DARK,
+            scale: 1.,
+            icon_pack: IconPack::Material,
+            bevel: None,
+        };
+        tk.t.accent = Rgba::hex(0x5ee6d4);
+        tk.t.folder = tk.t.accent;
+        tk.t.git_badge = tk.t.accent;
+        let on = tk.on_accent(ink).t;
+        assert_eq!((on.folder, on.git_badge), (ink, ink));
+        assert_eq!(on.git_badge_glyph, tk.t.accent, "knocked out");
+        assert_eq!(on.icons.file_tint, None, "files keep their colours");
+        tk.t.folder = Rgba::hex(0x2040a0);
+        assert!(tk.t.folder.contrast(tk.t.accent) > FOLDER_SHOWS);
+        assert_eq!(tk.on_accent(ink).t.folder, tk.t.folder);
+    }
+
     /// WebKit lays a line out at its font's ascent and descent each rounded
     /// to a device pixel; painted unrounded, the baseline of 13px type at
     /// 140% sat 0.4px above the WebView's (sidebar rows, breadcrumb: Run 7).

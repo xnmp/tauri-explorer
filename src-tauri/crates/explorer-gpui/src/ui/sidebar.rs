@@ -908,7 +908,7 @@ fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyE
 }
 
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
-/// (overridden by `LayoutTokens::sidebar_style` for Compact / Terminal / Soft Cards).
+/// (overridden by `LayoutTokens::sidebar_style` for Compact / Terminal).
 #[allow(clippy::too_many_arguments)]
 fn render_row(
     section: &'static str,

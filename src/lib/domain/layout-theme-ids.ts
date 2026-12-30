@@ -11,20 +11,27 @@
 export const DEFAULT_LAYOUT_ID = "default";
 export const FLOATING_ISLANDS_LAYOUT_ID = "floating-islands";
 export const HAIRLINE_LEDGER_LAYOUT_ID = "hairline-ledger";
-export const SOFT_CARDS_LAYOUT_ID = "soft-cards";
 
 export type BuiltinLayoutId =
   | typeof DEFAULT_LAYOUT_ID
   | typeof FLOATING_ISLANDS_LAYOUT_ID
-  | typeof HAIRLINE_LEDGER_LAYOUT_ID
-  | typeof SOFT_CARDS_LAYOUT_ID;
+  | typeof HAIRLINE_LEDGER_LAYOUT_ID;
 
 const BUILTIN_IDS: readonly string[] = [
   DEFAULT_LAYOUT_ID,
   FLOATING_ISLANDS_LAYOUT_ID,
   HAIRLINE_LEDGER_LAYOUT_ID,
-  SOFT_CARDS_LAYOUT_ID,
 ];
+
+/** The retired Soft Cards layout's id (#2629). */
+const RETIRED_SOFT_CARDS_ID = "soft-cards";
+
+/** The built-in base an `@extends` names, a retired one's replacement
+ *  included; Default for any other value. */
+export function extendedLayoutId(name: string | undefined): BuiltinLayoutId {
+  if (name === RETIRED_SOFT_CARDS_ID) return FLOATING_ISLANDS_LAYOUT_ID;
+  return isBuiltinLayoutId(name) ? name : DEFAULT_LAYOUT_ID;
+}
 
 export function isBuiltinLayoutId(value: unknown): value is BuiltinLayoutId {
   return typeof value === "string" && BUILTIN_IDS.includes(value);
@@ -74,14 +81,16 @@ export function legacyLayoutThemeId(persisted: unknown): BuiltinLayoutId {
 const LEGACY_COMPACT_LAYOUT_ID = "compact";
 
 /**
- * Fold the retired Compact layout into the `compact` density setting (#1878):
+ * Replace a retired layout. Soft Cards becomes Floating Islands (#2629), and
+ * Compact folds into the `compact` density setting (#1878):
  * `layoutTheme: "compact"` becomes Default with `compact: true`, which keeps
  * its heights (Default's own horizontal spacing and 13px tab text replace
  * the old layout's tighter ones). Applies to any blob, whatever its migration stamp, because a
  * downgraded build can write the old id again. Returns the input itself when
  * there is nothing to fold, so callers can tell whether it changed.
  */
-export function foldLegacyCompactLayout<T extends { layoutTheme?: unknown; compact?: unknown }>(settings: T): T {
+export function foldRetiredLayout<T extends { layoutTheme?: unknown; compact?: unknown }>(settings: T): T {
+  if (settings.layoutTheme === RETIRED_SOFT_CARDS_ID) return { ...settings, layoutTheme: FLOATING_ISLANDS_LAYOUT_ID };
   if (settings.layoutTheme !== LEGACY_COMPACT_LAYOUT_ID) return settings;
   return { ...settings, layoutTheme: DEFAULT_LAYOUT_ID, compact: true };
 }

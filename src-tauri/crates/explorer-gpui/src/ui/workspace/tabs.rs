@@ -1296,13 +1296,10 @@ impl WorkspaceView {
         let bar_h = lt.tab.titlebar_height;
         let tab_h = lt.tab.tab_height;
         let tab_mb = lt.tab.tab_margin_bottom;
-        let hover_fill = lt.tab.hover_fill.map(crate::ui::theme::hsla);
-        let track = lt.tab.track.clone();
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
         let active_border = lt.tab.active_border;
         let rest_border = lt.tab.border;
-        let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
         let inactive_pad = lt.tab.pad;
@@ -1362,14 +1359,11 @@ impl WorkspaceView {
         } else if lt.tab.shade.3 > 0 {
             tk.t.tab_strip_shade()
         } else {
-            // No strip shade (Soft Cards): the tabs float on the window body.
+            // No strip shade (Terminal): the tabs float on the window body.
             body
         };
         // What shows through an inactive tab, which its title fades into:
-        // the strip, under the track where the layout draws one, then the
-        // hover wash.
-        let behind = track.as_ref().map_or(strip, |t| t.fill.over(strip));
-        let behind_hovered = lt.tab.hover_fill.map_or(behind, |f| f.over(behind));
+        // the strip.
         let strip = crate::ui::theme::hsla(strip);
         let inactive_text = lt
             .tab
@@ -1458,8 +1452,6 @@ impl WorkspaceView {
                             let cell = active_bounds.clone();
                             let top_border = if active_accent_bar {
                                 tk.px(2.)
-                            } else if let Some(w) = active_top_width {
-                                crate::ui::layout::len(tk, w)
                             } else if let Some(b) = active_border {
                                 crate::ui::layout::len(tk, b.width)
                             } else {
@@ -1489,9 +1481,6 @@ impl WorkspaceView {
                                     d.border(crate::ui::layout::len(tk, b.width))
                                         .border_color(crate::ui::theme::hsla(b.color))
                                 })
-                                .when_some(active_top_width, |d, w| {
-                                    d.border_t(crate::ui::layout::len(tk, w))
-                                })
                                 .when(!active_shadows.is_empty(), |d| {
                                     d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
                                 })
@@ -1511,13 +1500,7 @@ impl WorkspaceView {
                                 })
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
-                                .hover(move |s| {
-                                    let s = s.text_color(primary);
-                                    match hover_fill {
-                                        Some(fill) => s.bg(fill),
-                                        None => s,
-                                    }
-                                })
+                                .hover(move |s| s.text_color(primary))
                                 .when(hover_pill, |d| {
                                     d.child(
                                         div()
@@ -1636,12 +1619,8 @@ impl WorkspaceView {
                             Some(TitleFade::Fixed(pane_fill))
                         } else {
                             Some(TitleFade::Hover {
-                                rest: crate::ui::theme::hsla(behind),
-                                hover: if hover_pill {
-                                    pill
-                                } else {
-                                    crate::ui::theme::hsla(behind_hovered)
-                                },
+                                rest: strip,
+                                hover: if hover_pill { pill } else { strip },
                             })
                         };
                         let d = match rename_field.clone() {
@@ -1891,7 +1870,6 @@ impl WorkspaceView {
                         .h_full()
                         .w(px(g.layout.total_width * tk.scale))
                         .gap(px(g.layout.gap * tk.scale))
-                        .children(track.map(|t| tab_track(&t, tk)))
                         .children(tabs),
                 ),
             )
@@ -2428,27 +2406,6 @@ fn strip_share<S: Styled>(d: S, width: f32, scale: f32) -> S {
         .flex_grow_1()
         .flex_shrink_1()
         .min_w(px(0.))
-}
-
-/// The tab list's `::before` (Soft Cards' segmented-control track, #2137):
-/// behind the tabs, on the list's bottom, past its ends by the overhang, so
-/// it follows every drag and scroll the list makes.
-fn tab_track(t: &crate::domain::layout::TabTrack, tk: &Tokens) -> AnyElement {
-    div()
-        .id("tab-track")
-        .test_support()
-        .absolute()
-        .left(tk.px(-t.overhang[0]))
-        .right(tk.px(-t.overhang[1]))
-        .bottom_0()
-        .h(tk.px(t.height))
-        .rounded(tk.radius(t.radius))
-        .bg(crate::ui::theme::hsla(t.fill))
-        .when_some(t.border, |d, b| {
-            d.border(crate::ui::layout::len(tk, b.width))
-                .border_color(crate::ui::theme::hsla(b.color))
-        })
-        .into_any_element()
 }
 
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyElement {

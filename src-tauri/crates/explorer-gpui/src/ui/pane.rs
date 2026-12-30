@@ -21,7 +21,7 @@ use gpui_kit::*;
 
 use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
-use crate::domain::commands::CommandId;
+use crate::domain::commands::{CommandId, Origin};
 use crate::domain::details_columns::{width_from_key, COLUMN_MAX_WIDTH, PLUGIN_COLUMN_MIN};
 pub use crate::domain::details_columns::{Column, COLUMN_COUNT};
 use crate::domain::focus_ring::RowFocusRing;
@@ -287,6 +287,8 @@ pub enum PaneEvent {
     CloseDiff,
     /// The SCM panel re-read repository `root`.
     ScmLoaded(String),
+    /// Show the selected file in the large preview.
+    Preview,
     /// A file picker's file was opened (double click, Enter, Quick Open):
     /// the picker answers or takes its name instead of launching it.
     Choose(String),
@@ -1561,6 +1563,20 @@ impl PaneView {
     }
 
     // ── Opening ───────────────────────────────────────────────────────────
+
+    /// Whether a double click on `path` previews it, by the "Double-Click a
+    /// File" setting (#2626), which this then does. A file picker's double
+    /// click still chooses the file.
+    fn previews_on_double_click(&self, path: &str, is_dir: bool, cx: &mut Context<Self>) -> bool {
+        let previews = !is_dir
+            && AppState::get(cx).settings.double_click_file == "preview"
+            && self.state.picking().is_none()
+            && self.bin_entry(path).is_none();
+        if previews {
+            cx.emit(PaneEvent::Preview);
+        }
+        previews
+    }
 
     fn open_position(&mut self, pos: usize, cx: &mut Context<Self>) {
         let Some(row) = self.state.row(pos) else {
@@ -3665,7 +3681,7 @@ impl PaneView {
                     if owns {
                         self.toggle_peek(&path, cx);
                         self.caretless_notice(cx);
-                    } else {
+                    } else if !self.previews_on_double_click(&path, is_dir, cx) {
                         self.open_position(pos, cx);
                     }
                     cx.notify();
@@ -4897,7 +4913,7 @@ impl PaneView {
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
             .rounded(tk.radius(if self.state.shows_images() {
-                0.0
+                crate::domain::folder_tile::RADIUS
             } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
@@ -6945,16 +6961,16 @@ impl Render for PaneView {
             }))
             .on_action(cx.listener(Self::tab_from_list))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                // Space continues a type-ahead ("my file") instead of
-                // toggling the preview.
-                if a.0 == CommandId::TogglePreviewPane
-                    && this.state.type_ahead_active(cx.background_executor().now())
-                {
-                    if this
-                        .state
-                        .type_ahead(' ', cx.background_executor().now())
-                        .is_some()
-                    {
+                // Space and "?" continue a type-ahead ("my file") instead of
+                // toggling the preview and listing the shortcuts.
+                let typed = match a.0 {
+                    CommandId::TogglePreviewPane => Some(' '),
+                    CommandId::ShortcutCheatsheet if a.1 == Origin::Keys => Some('?'),
+                    _ => None,
+                };
+                let now = cx.background_executor().now();
+                if let Some(ch) = typed.filter(|_| this.state.type_ahead_active(now)) {
+                    if this.state.type_ahead(ch, now).is_some() {
                         this.reveal_cursor();
                     }
                     cx.notify();

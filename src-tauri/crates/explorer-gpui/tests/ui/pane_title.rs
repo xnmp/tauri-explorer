@@ -33,7 +33,6 @@ struct Fixture {
     ws: Entity<WorkspaceView>,
 }
 
-const SOFT_CARDS_ID: &str = "soft-cards";
 const LONG: &str = "a folder whose name is far too long to fit on the edge of half a window";
 
 fn fixture(
@@ -150,7 +149,6 @@ fn one_toggle_titles_the_panes_of_every_layout(cx: &mut TestAppContext) {
     for (layout, framed) in [
         (DEFAULT_ID, false),
         (FLOATING_ISLANDS_ID, false),
-        (SOFT_CARDS_ID, false),
         (TERMINAL_ID, true),
         (BEVEL_ID, true),
     ] {
@@ -224,13 +222,7 @@ fn panes_with_the_same_name_are_told_apart(cx: &mut TestAppContext) {
 /// panes open and close (#2409).
 #[gpui_kit::test]
 fn a_title_shows_only_while_no_tab_says_the_same(cx: &mut TestAppContext) {
-    for layout in [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        SOFT_CARDS_ID,
-        TERMINAL_ID,
-        BEVEL_ID,
-    ] {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, BEVEL_ID] {
         let fx = fixture(cx, layout, 1280., |s| s.show_window_controls = false);
         let mut titles = |id: Option<CommandId>, expected: usize, case: &str| {
             if let Some(id) = id {
@@ -358,13 +350,7 @@ fn default_splits_one_flat_surface(cx: &mut TestAppContext) {
 /// corner is the title, not the text only.
 #[gpui_kit::test]
 fn a_press_on_a_title_activates_its_pane(cx: &mut TestAppContext) {
-    for layout in [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        SOFT_CARDS_ID,
-        TERMINAL_ID,
-        BEVEL_ID,
-    ] {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, BEVEL_ID] {
         let fx = fixture(cx, layout, 1280., |_| {});
         cx.simulate_keystrokes(fx.handle, "down");
         run(cx, &fx, CommandId::SplitRight);
@@ -412,18 +398,53 @@ fn a_press_on_a_title_activates_its_pane(cx: &mut TestAppContext) {
     }
 }
 
+/// #2630: a right press on a title offers to copy its folder's path, wherever
+/// the layout draws the title, and makes its pane the active one.
+#[gpui_kit::test]
+fn a_titles_menu_copies_its_folders_path(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, BEVEL_ID] {
+        let fx = fixture(cx, layout, 1280., |_| {});
+        run(cx, &fx, CommandId::SplitRight);
+        go(cx, &fx, "docs");
+        let [left, _] = panes(cx, &fx)[..] else {
+            panic!("two panes")
+        };
+        let title = named(cx, &fx, "proj")
+            .into_iter()
+            .min_by(|a, b| a.left().partial_cmp(&b.left()).unwrap())
+            .expect("the left pane's title");
+        let mut window = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        let (button, at) = (gpui_kit::MouseButton::Right, title.center());
+        window.simulate_mouse_down(at, button, Default::default());
+        window.simulate_mouse_up(at, button, Default::default());
+        settle(cx, &fx);
+        assert_eq!(active(cx, &fx), left, "{layout}");
+        let row = cx
+            .update_window(fx.handle, |_, w, _| {
+                (gpui_kit::base::test_support::texts(w).into_iter())
+                    .find(|t| t.visible() && t.text() == "Copy path")
+                    .map(|t| t.bounds().center())
+            })
+            .unwrap()
+            .unwrap_or_else(|| panic!("{layout}: the menu"));
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+            .simulate_click(row, Default::default());
+        settle(cx, &fx);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        let path = explorer_gpui::domain::wire::display(&common::wire(&fx.root.join("proj")));
+        assert_eq!(copied, Some(path), "{layout}");
+        assert!(!has_text(cx, &fx, "Copy path"), "{layout}: it closes");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
 /// The names change with the first frame of a closing pane, not once it has
 /// slid away (#2424): the tab names the one folder left, and the pane left
 /// has its title only where a lone pane has.
 #[gpui_kit::test]
 fn names_change_as_a_pane_starts_to_close(cx: &mut TestAppContext) {
-    for layout in [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        SOFT_CARDS_ID,
-        TERMINAL_ID,
-        BEVEL_ID,
-    ] {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, BEVEL_ID] {
         let fx = fixture(cx, layout, 1280., |s| s.show_window_controls = true);
         run(cx, &fx, CommandId::SplitRight);
         go(cx, &fx, "docs");
@@ -503,7 +524,7 @@ fn each_pane_has_its_own_title(cx: &mut TestAppContext, strip: bool) {
 /// it and of the strip above, and a long name is cut short inside the pane.
 #[gpui_kit::test]
 fn a_title_keeps_inside_its_pane_at_every_size(cx: &mut TestAppContext) {
-    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, SOFT_CARDS_ID] {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
         for (width, zoom, compact) in [(1280., 100., false), (760., 140., false), (560., 80., true)]
         {
             let fx = fixture(cx, layout, width, |s| {
@@ -559,42 +580,41 @@ fn colour(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) -> Hsla {
     common::paint::composite_at(&quads, scale, p).into()
 }
 
-/// Floating Islands and Soft Cards raise the pane's corner round the title,
+/// Floating Islands raises the pane's corner round the title,
 /// filled as the pane is, with nothing drawn between the title and the list.
 #[gpui_kit::test]
 fn the_corner_rises_round_the_title(cx: &mut TestAppContext) {
-    for layout in [FLOATING_ISLANDS_ID, SOFT_CARDS_ID] {
-        let fx = fixture(cx, layout, 1280., |s| s.theme = "dark".into());
-        run(cx, &fx, CommandId::SplitRight);
-        let pane = active(cx, &fx);
-        let title = find(cx, &fx, format!("pane-title-{pane}")).unwrap();
-        let frame = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
-        // Between the icon and the name nothing but the pane is drawn.
-        let gap = title.left() + px(16.);
-        let inside = colour(cx, &fx, point(gap, title.bottom() + px(1.)));
-        let on_edge = colour(cx, &fx, point(gap, frame.top() + px(0.5)));
-        assert!(
-            common::paint::same(inside, on_edge),
-            "{layout}: a line crosses the title: {inside:?} {on_edge:?}"
-        );
-        let beyond = point(frame.right() - px(60.), frame.top() + px(0.5));
-        let line = colour(cx, &fx, beyond);
-        assert!(!common::paint::same(line, inside), "{layout}: the edge");
-        // Where the pane's outline runs, over the title and beyond it.
-        let edge_at = |cx: &mut TestAppContext, x: Pixels| {
-            (-12..12)
-                .map(|y| frame.top() + px(y as f32 + 0.5))
-                .find(|y| common::paint::same(colour(cx, &fx, point(x, *y)), line))
-        };
-        let (over, right) = (edge_at(cx, gap), edge_at(cx, beyond.x).unwrap());
-        assert_eq!(
-            over.map(|y| right - y),
-            Some(px(9.)),
-            "{layout}: the outline over the title"
-        );
-        cx.update_window(fx.handle, |_, w, _| w.remove_window())
-            .unwrap();
-    }
+    let layout = FLOATING_ISLANDS_ID;
+    let fx = fixture(cx, layout, 1280., |s| s.theme = "dark".into());
+    run(cx, &fx, CommandId::SplitRight);
+    let pane = active(cx, &fx);
+    let title = find(cx, &fx, format!("pane-title-{pane}")).unwrap();
+    let frame = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
+    // Between the icon and the name nothing but the pane is drawn.
+    let gap = title.left() + px(16.);
+    let inside = colour(cx, &fx, point(gap, title.bottom() + px(1.)));
+    let on_edge = colour(cx, &fx, point(gap, frame.top() + px(0.5)));
+    assert!(
+        common::paint::same(inside, on_edge),
+        "{layout}: a line crosses the title: {inside:?} {on_edge:?}"
+    );
+    let beyond = point(frame.right() - px(60.), frame.top() + px(0.5));
+    let line = colour(cx, &fx, beyond);
+    assert!(!common::paint::same(line, inside), "{layout}: the edge");
+    // Where the pane's outline runs, over the title and beyond it.
+    let edge_at = |cx: &mut TestAppContext, x: Pixels| {
+        (-12..12)
+            .map(|y| frame.top() + px(y as f32 + 0.5))
+            .find(|y| common::paint::same(colour(cx, &fx, point(x, *y)), line))
+    };
+    let (over, right) = (edge_at(cx, gap), edge_at(cx, beyond.x).unwrap());
+    assert_eq!(
+        over.map(|y| right - y),
+        Some(px(9.)),
+        "{layout}: the outline over the title"
+    );
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
 }
 
 /// Without its title bars, Bevel marks a split's focused pane by its box.
@@ -631,7 +651,7 @@ fn terminal_counts_only_with_the_status_bar(cx: &mut TestAppContext) {
 /// their edge is as thick as every other pane's.
 #[gpui_kit::test]
 fn the_pieces_of_a_titled_pane_never_overlap(cx: &mut TestAppContext) {
-    for layout in [SOFT_CARDS_ID, FLOATING_ISLANDS_ID] {
+    for layout in [FLOATING_ISLANDS_ID] {
         for zoom in [70., 90., 100., 110., 125., 130., 150.] {
             let fx = fixture(cx, layout, 1280., |s| s.zoom_level = zoom);
             run(cx, &fx, CommandId::SplitRight);

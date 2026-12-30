@@ -10,7 +10,7 @@
 //! (`"ctrl-shift-c"`, `"alt-m b"`).
 
 mod cheatsheet;
-pub use cheatsheet::{cheatsheet, CheatGroup};
+pub use cheatsheet::{cheatsheet, columns as cheatsheet_columns, CheatGroup};
 
 use std::collections::{BTreeMap, HashSet};
 

@@ -17,8 +17,7 @@ pub struct PreviewPaint {
     pub outline: bool,
     /// `--icon-folder`: the Git colour for a repository.
     pub folder: String,
-    /// The filled back panel: the folder colour toward black
-    /// ([`BACK_SHADE`]).
+    /// The filled back panel (`file_icons::folder_back`).
     pub shade: String,
     /// `--background-solid`: the outlined front flap's fill.
     pub surface: String,
@@ -30,6 +29,12 @@ pub struct PreviewPaint {
 }
 
 const OUTLINE: f32 = 1.5;
+/// The outlined folder: its tab and body, and the flap over its photos.
+const OUTLINED_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
+const OUTLINED_FLAP: &str =
+    "M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z";
+/// The filled folder's flap, ending where its front panel does.
+const FLAP: &str = "M2 35.5H46V38.2C46 40.85 43.85 43 41.2 43H6.8C4.15 43 2 40.85 2 38.2Z";
 
 fn layer(body: String) -> String {
     format!(
@@ -43,7 +48,7 @@ fn layer(body: String) -> String {
 pub fn back_layer_svg(p: &PreviewPaint) -> String {
     layer(if p.outline {
         format!(
-            r#"<path d="{FOLDER_BACK}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            r#"<path d="{OUTLINED_BACK}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
             p.folder
         )
     } else {
@@ -55,30 +60,25 @@ pub fn back_layer_svg(p: &PreviewPaint) -> String {
 /// folder's pocket: a light lip when filled, then the folder's link arrow
 /// or repository glyph (`FolderDecoration`, thumbnail surface).
 pub fn front_layer_svg(p: &PreviewPaint) -> String {
-    const FLAP: &str = "M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z";
     let mut body = if p.outline {
         format!(
-            r#"<path d="{FLAP}" fill="{}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            r#"<path d="{OUTLINED_FLAP}" fill="{}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
             p.surface, p.folder
         )
     } else {
         format!(
-            r##"<path d="{FLAP}" fill="{}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/>"##,
+            r##"<path d="{FLAP}" fill="{}"/><path d="M2 35.5H46V37H2Z" fill="#fff" fill-opacity="0.35"/>"##,
             p.folder
         )
     };
     body.push_str(&emblem_svg(
         p.decoration,
         true,
-        RepositoryGlyph::thumbnail(),
+        RepositoryGlyph::thumbnail(p.outline),
         &p.ink,
     ));
     layer(body)
 }
-
-/// The back panel's colour: the folder colour 18% toward black
-/// (`color-mix(in srgb, var(--icon-folder) 82%, #000)`).
-pub const BACK_SHADE: f32 = 82.0;
 
 /// One photo's square in a `size`-px preview.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -317,6 +317,8 @@ pub struct FolderImages {
     pub shown: Vec<PreviewImage>,
     /// How many there are, or `None` for more than were counted.
     pub count: Option<usize>,
+    /// The only subfolder, if they are looked for there (#2631).
+    pub subfolder: Option<String>,
 }
 
 impl FolderImages {
@@ -559,7 +561,8 @@ mod tests {
             for svg in [back_layer_svg(&paint), front_layer_svg(&paint)] {
                 assert!(svg.contains(r#"viewBox="0 0 48 48""#));
             }
-            assert!(back_layer_svg(&paint).contains(FOLDER_BACK));
+            let back = if outline { OUTLINED_BACK } else { FOLDER_BACK };
+            assert!(back_layer_svg(&paint).contains(back));
         }
     }
 
@@ -567,13 +570,17 @@ mod tests {
     /// turned, inside the flap's band and clear of the photos above it.
     #[test]
     fn the_thumbnail_glyph_lies_on_the_front_flap() {
-        let g = RepositoryGlyph::thumbnail();
-        let nodes = g.nodes();
-        for (x, y, r) in nodes {
-            assert!(y - r >= 37.5 && y + r <= 45.0, "{nodes:?}");
-            assert!(x - r >= 2.0 && x + r <= 46.0, "{nodes:?}");
+        for (outlined, flap) in [(false, 35.5..=43.0), (true, 37.5..=45.0)] {
+            let nodes = RepositoryGlyph::thumbnail(outlined).nodes();
+            for (x, y, r) in nodes {
+                assert!(
+                    flap.contains(&(y - r)) && flap.contains(&(y + r)),
+                    "{nodes:?}"
+                );
+                assert!(x - r >= 2.0 && x + r <= 46.0, "{nodes:?}");
+            }
+            // Turned: the trunk lies along x, not y.
+            assert!((nodes[0].1 - nodes[1].1).abs() < 0.01, "{nodes:?}");
         }
-        // Turned: the trunk lies along x, not y.
-        assert!((nodes[0].1 - nodes[1].1).abs() < 0.01, "{nodes:?}");
     }
 }

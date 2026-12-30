@@ -527,7 +527,7 @@ fn a_plugin_dialog_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mu
 fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut TestAppContext) {
     let fx = notes(cx, Scripted::available());
     select_notes(cx, &fx);
-    fx.keys(cx, "ctrl-/");
+    fx.keys(cx, "?");
     assert!(fx.ws.read_with(cx, |ws, _| matches!(
         ws.overlay(),
         Some(Overlay::Cheatsheet(_))

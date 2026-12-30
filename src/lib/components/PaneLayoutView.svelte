@@ -258,7 +258,7 @@
   }
 
   /* The grip: the capsule a gutter layout shows instead of the line
-     (Floating Islands, Soft Cards). Hidden in the hairline layouts. */
+     (Floating Islands). Hidden in the hairline layouts. */
   .divider-handle {
     display: none;
     border-radius: 2px;

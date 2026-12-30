@@ -31,8 +31,17 @@ where
     let window_size = window.viewport_size();
     let (w, h) = (f32::from(window_size.width), f32::from(window_size.height));
     let room = (w * 0.88 - frame, h - w * 0.08 - frame);
+    // The info row stands over the content, and leaves the rest of the room
+    // to it.
+    let info = match AppState::get(cx).settings.show_preview_info {
+        true => info_height(preview.read(cx).info().len(), tk),
+        false => 0.,
+    };
+    let room = (room.0, (room.1 - info).max(0.));
     let content = preview.read(cx).card_content(room, tk, window, cx);
     let (w, h) = preview::card_size(content, room);
+    preview.read(cx).card_width.set(px(w));
+    let h = h + info;
     // Until its picture or text is there the card is laid out, which starts
     // the decode and keeps the keyboard, but not seen: it would open small
     // and empty, then full size and empty (#2504).

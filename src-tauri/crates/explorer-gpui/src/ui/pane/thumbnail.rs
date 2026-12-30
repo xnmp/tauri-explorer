@@ -28,6 +28,9 @@ use crate::ui::watch_slot::WatchSlot;
 /// A folder's version as its parent lists it (modified seconds, nanos):
 /// part of its preview's cache key.
 type Listed = (Option<i64>, u32);
+/// The subfolder a folder's images come from, if any; `None` while they are
+/// being read.
+type Subfolder = Option<Option<String>>;
 
 /// Watches on folders whose tile previews are drawn
 /// (`FolderThumbnail.svelte` keeps one per visible folder tile): a photo
@@ -49,7 +52,7 @@ pub(super) struct PreviewWatches {
     watches: BTreeMap<String, PreviewWatch>,
     /// Folders drawn since the set last followed the frames, at the version
     /// last listed.
-    drawn: RefCell<BTreeMap<String, Listed>>,
+    drawn: RefCell<BTreeMap<String, (Listed, Subfolder)>>,
 }
 
 impl PreviewWatches {
@@ -64,12 +67,20 @@ struct PreviewWatch {
     /// the preview cached under it.
     listed: Rc<Cell<Listed>>,
     slot: WatchSlot,
+    /// The watch on the subfolder its images come from.
+    inner: Option<(String, WatchSlot)>,
 }
 
 impl PaneView {
     /// `folder` (a child of the listed folder) drew its preview at listed
     /// version `listed`; once the frame is drawn the watches follow it.
-    fn saw_preview_folder(&self, folder: &str, listed: Listed, cx: &mut Context<Self>) {
+    fn saw_preview_folder(
+        &self,
+        folder: &str,
+        listed: Listed,
+        subfolder: Subfolder,
+        cx: &mut Context<Self>,
+    ) {
         let mut drawn = self.preview_watches.drawn.borrow_mut();
         if drawn.is_empty() {
             let pane = cx.weak_entity();
@@ -77,7 +88,7 @@ impl PaneView {
                 let _ = pane.update(cx, |pane, cx| pane.follow_preview_frame(cx));
             });
         }
-        drawn.insert(folder.to_string(), listed);
+        drawn.insert(folder.to_string(), (listed, subfolder));
     }
 
     /// Keeps a watch on every folder the frame drew a preview for and lets
@@ -90,32 +101,45 @@ impl PaneView {
         self.preview_watches.watches.retain(|folder, watch| {
             child(folder) && (drawn.contains_key(folder) || watch.slot.refused())
         });
-        for (folder, version) in drawn {
-            if let Some(watch) = self.preview_watches.watches.get(&folder) {
-                watch.listed.set(version);
-            } else {
-                let watch = self.watch_preview_folder(&folder, version, cx);
-                self.preview_watches.watches.insert(folder, watch);
+        for (folder, (version, subfolder)) in drawn {
+            let watched = self.preview_watches.watches.remove(&folder);
+            let mut watch = watched.unwrap_or_else(|| {
+                let listed = Rc::new(Cell::new(version));
+                PreviewWatch {
+                    slot: self.watch_preview_folder(&folder, &folder, listed.clone(), cx),
+                    listed,
+                    inner: None,
+                }
+            });
+            watch.listed.set(version);
+            let known = watch.inner.as_ref().map(|(inner, _)| inner);
+            if subfolder.as_ref().is_some_and(|now| now.as_ref() != known) {
+                watch.inner = subfolder.flatten().map(|inner| {
+                    let slot = self.watch_preview_folder(&folder, &inner, watch.listed.clone(), cx);
+                    (inner, slot)
+                });
             }
+            self.preview_watches.watches.insert(folder, watch);
         }
     }
 
-    /// Starts watching `folder` for its preview.
+    /// Starts watching `dir`, which is `folder` or its subfolder, for the
+    /// preview of `folder`.
     fn watch_preview_folder(
         &self,
         folder: &str,
-        listed: Listed,
+        dir: &str,
+        drawn: Rc<Cell<Listed>>,
         cx: &mut Context<Self>,
-    ) -> PreviewWatch {
+    ) -> WatchSlot {
         // Registered off the UI thread (PV-a2-W1): a hung mount must not
         // freeze the window.
         let pending = AppState::get(cx)
             .watcher
-            .preview_registration(&crate::domain::wire::native(folder));
+            .preview_registration(&crate::domain::wire::native(dir));
         let registration = AppState::spawn_registration(cx, pending);
-        let listed = Rc::new(Cell::new(listed));
-        let (path, drawn) = (folder.to_string(), listed.clone());
-        let slot = WatchSlot::new(registration, |reg| {
+        let path = folder.to_string();
+        WatchSlot::new(registration, |reg| {
             cx.spawn(async move |pane, cx| {
                 let Some((_guard, mut changes)) = reg.watch().await else {
                     return;
@@ -163,8 +187,7 @@ impl PaneView {
                     cx.update(|cx| crate::ui::resolutions::contents_changed([path.as_str()], cx));
                 }
             })
-        });
-        PreviewWatch { listed, slot }
+        })
     }
 
     /// The thumbnail of the entry at `pos`, `size.display` px square, made
@@ -297,12 +320,14 @@ impl PaneView {
     ) -> Option<crate::ui::resolutions::Preview> {
         let row = self.state.row(pos).filter(|_| !self.in_bin())?;
         let listed = (row.mtime_secs(), row.mtime_subsec_nanos());
-        self.saw_preview_folder(&texts.path, listed, cx);
         let key = crate::ui::resolutions::empty_key(texts.path.clone(), false, listed, cx);
-        match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
+        let images = match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
             Lookup::Ready(images) => Some(images),
             Lookup::Pending => None,
-        }
+        };
+        let subfolder = images.as_ref().map(|images| images.subfolder.clone());
+        self.saw_preview_folder(&texts.path, listed, subfolder, cx);
+        images
     }
 
     /// What [`Self::folder_preview`] draws, as data a drag ghost can draw
@@ -348,7 +373,7 @@ impl PaneView {
             paint: PreviewPaint {
                 outline,
                 folder: rgb_hex(folder),
-                shade: rgb_hex(folder.mix(Rgba(0, 0, 0, 255), folder_preview::BACK_SHADE)),
+                shade: rgb_hex(crate::domain::file_icons::folder_back(folder)),
                 surface: rgb_hex(tk.t.background),
                 decoration,
                 ink: rgb_hex(ink),

@@ -208,13 +208,7 @@ fn a_new_tab_shows_the_home_screen_and_takes_typing(cx: &mut TestAppContext) {
 /// stays put as it opens, and as it gives way to a folder (#2518).
 #[gpui_kit::test]
 fn the_home_screen_takes_only_the_file_panes_space(cx: &mut TestAppContext) {
-    for layout in [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        TERMINAL_ID,
-        BEVEL_ID,
-        "soft-cards",
-    ] {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, BEVEL_ID] {
         for sidebar in [true, false] {
             let fx = fixture(cx, (1200., 800.), |s| {
                 s.layout_theme = layout.into();

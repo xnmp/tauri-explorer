@@ -864,7 +864,7 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
                 // Every row spans the rows' port (the grid less the
                 // vertical bar's gutter), less the layout's row inset
                 // (`DetailsView.svelte`: `.details-row { margin-inline:
-                // var(--layout-row-inset, 0px) }`; Soft Cards sets 3px).
+                // var(--layout-row-inset, 0px) }`).
                 let inset = explorer_gpui::ui::layout::tokens(window, cx)
                     .row_style
                     .inset

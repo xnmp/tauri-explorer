@@ -32,7 +32,7 @@ impl PreviewView {
         let failed = (tk.c(|t| t.text_tertiary), tk.text_px(13.));
         let (backdrop_cursor, picture_cursor) = image_cursors(
             fullscreen,
-            self.modal,
+            self.is_card(),
             view.is_zoomed(),
             self.drag.is_some(),
         );
@@ -151,8 +151,8 @@ impl PreviewView {
             // Full screen, a click at fit goes back to the pane, on the
             // picture or around it (#2593). The second of a double click on
             // the docked picture must not, nor a drag's release. In the
-            // large card a click does nothing (#2520). None goes on to the
-            // content, whose double click leaves full screen.
+            // large card it fills the window instead (#2616). None goes on to
+            // the content, whose double click leaves full screen.
             .when(fullscreen, |d| {
                 d.on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
                     let dragged = matches!(e, ClickEvent::Mouse(e) if {
@@ -161,8 +161,8 @@ impl PreviewView {
                     });
                     cx.stop_propagation();
                     let once = e.click_count() == 1 && !dragged;
-                    if once && !this.modal && !this.zoom.is_zoomed() {
-                        this.set_fullscreen(false, w, cx);
+                    if once && !this.zoom.is_zoomed() {
+                        this.toggle_fill(w, cx);
                     }
                 }))
             })
@@ -228,12 +228,12 @@ impl PreviewView {
 /// The image surface's cursors: the backdrop's, if it has its own, and the
 /// picture's. Docked, the picture zooms in (opens full screen); full screen,
 /// the backdrop zooms out (goes back) and so does the picture, though at fit
-/// it shows it can be zoomed (#2593). In the large card (`modal`) a click
-/// does nothing (#2520). A zoomed picture is grabbed, and grabbing, with the
+/// it shows it can be zoomed (#2593). In the large `card` a click zooms in to
+/// full screen on either (#2616). A zoomed picture is grabbed, and grabbing, with the
 /// backdrop, while it is panned.
 fn image_cursors(
     fullscreen: bool,
-    modal: bool,
+    card: bool,
     zoomed: bool,
     panning: bool,
 ) -> (Option<CursorStyle>, CursorStyle) {
@@ -243,11 +243,15 @@ fn image_cursors(
     if panning {
         return (Some(CursorStyle::ClosedHand), CursorStyle::ClosedHand);
     }
-    let backdrop = (!modal).then_some(CursorStyle::ZoomOut);
-    let picture = match (zoomed, modal) {
-        (true, _) => CursorStyle::OpenHand,
-        (false, true) => CursorStyle::Arrow,
-        (false, false) => CursorStyle::ZoomIn,
+    let backdrop = match (zoomed, card) {
+        (_, false) => Some(CursorStyle::ZoomOut),
+        (false, true) => Some(CursorStyle::ZoomIn),
+        (true, true) => None,
+    };
+    let picture = if zoomed {
+        CursorStyle::OpenHand
+    } else {
+        CursorStyle::ZoomIn
     };
     (backdrop, picture)
 }
@@ -255,7 +259,7 @@ fn image_cursors(
 #[cfg(test)]
 mod cursor_tests {
     use super::image_cursors;
-    use gpui_kit::CursorStyle::{Arrow, ClosedHand, OpenHand, ZoomIn, ZoomOut};
+    use gpui_kit::CursorStyle::{ClosedHand, OpenHand, ZoomIn, ZoomOut};
 
     #[test]
     fn the_cursor_says_what_a_click_does() {
@@ -265,7 +269,7 @@ mod cursor_tests {
         assert_eq!(full(false, false), (Some(ZoomOut), ZoomIn), "fit");
         assert_eq!(full(true, false), (Some(ZoomOut), OpenHand), "zoomed");
         let card = |zoomed, panning| image_cursors(true, true, zoomed, panning);
-        assert_eq!(card(false, false), (None, Arrow), "card, fit");
+        assert_eq!(card(false, false), (Some(ZoomIn), ZoomIn), "card, fit");
         assert_eq!(card(true, false), (None, OpenHand), "card, zoomed");
         for panned in [full(true, true), card(true, true)] {
             assert_eq!(panned, (Some(ClosedHand), ClosedHand), "panning");

@@ -8,7 +8,7 @@
 //! How a layout applies (`docs/layout-themes.md`, `state/layout.svelte.ts`):
 //! the startup sheets (`window-surfaces.css`, `default.css`,
 //! `floating-islands.css`, all scoped by `data-layout-base`), then the lazily
-//! loaded base sheet (Terminal, Bevel, Soft Cards: plain `:root` rules), then
+//! loaded base sheet (Terminal, Bevel: plain `:root` rules), then
 //! the user's file, then `compact-density.css` while Compact is on. The root
 //! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
 //! and `data-density`, plus `data-material`/`data-native-backdrop` when the
@@ -43,6 +43,7 @@ pub const BEVEL_ID: &str = "bevel";
 pub fn current_id(id: &str) -> &str {
     match id {
         "hairline-ledger" => TERMINAL_ID,
+        "soft-cards" => FLOATING_ISLANDS_ID,
         id => id,
     }
 }
@@ -54,16 +55,14 @@ pub enum Base {
     FloatingIslands,
     Terminal,
     Bevel,
-    SoftCards,
 }
 
 impl Base {
-    pub const ALL: [Base; 5] = [
+    pub const ALL: [Base; 4] = [
         Base::Default,
         Base::FloatingIslands,
         Base::Terminal,
         Base::Bevel,
-        Base::SoftCards,
     ];
 
     pub fn id(self) -> &'static str {
@@ -72,7 +71,6 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_ID,
             Base::Terminal => TERMINAL_ID,
             Base::Bevel => BEVEL_ID,
-            Base::SoftCards => "soft-cards",
         }
     }
 
@@ -92,7 +90,6 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_CSS,
             Base::Terminal => TERMINAL_CSS,
             Base::Bevel => BEVEL_CSS,
-            Base::SoftCards => SOFT_CARDS_CSS,
         }
     }
 }
@@ -104,7 +101,6 @@ const FLOATING_ISLANDS_CSS: &str =
     include_str!("../../../../../src/lib/layouts/floating-islands.css");
 const TERMINAL_CSS: &str = include_str!("../../../../../src/lib/layouts/terminal.css");
 const BEVEL_CSS: &str = include_str!("../../../../../src/lib/layouts/bevel.css");
-const SOFT_CARDS_CSS: &str = include_str!("../../../../../src/lib/layouts/soft-cards.css");
 const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
 
 /// The WebView's user-layout limit (`config::list_layouts`).
@@ -130,7 +126,7 @@ pub struct LayoutCatalog {
     /// The built-in sheets in cascade order, each with the one base it loads
     /// for. `None`: a startup sheet, scoped by its base attribute and always
     /// loaded (Default's and Floating Islands').
-    sheets: [(Option<Base>, Vec<Rule>); 6],
+    sheets: [(Option<Base>, Vec<Rule>); 5],
     compact: Vec<Rule>,
 }
 
@@ -226,7 +222,6 @@ impl LayoutCatalog {
                 (None, FLOATING_ISLANDS_CSS),
                 (Some(Base::Terminal), TERMINAL_CSS),
                 (Some(Base::Bevel), BEVEL_CSS),
-                (Some(Base::SoftCards), SOFT_CARDS_CSS),
             ]
             .map(|(base, css)| (base, layout_css::parse(css))),
             compact: layout_css::parse(COMPACT_CSS),
@@ -384,15 +379,6 @@ pub struct Panel {
     pub radius: f32,
     pub border: Option<Stroke>,
     pub shadows: Vec<Shadow>,
-    /// A 1px top inset catch-light overlay painted above the panel's children
-    /// (Soft Cards' `::after { box-shadow: inset 0 1px 0 var(--soft-cards-highlight) }`).
-    pub top_highlight: Option<Rgba>,
-    /// The container's own fill, which its border composites over, when a
-    /// child paints `fill` inside the border (Soft Cards' cards: the
-    /// region has no background of its own and `sidebar-body` or the pane
-    /// paints the card, so the 1px edge lies over the window body, not over
-    /// the card). `None`: `fill` is the container's own.
-    pub edge_fill: Option<Rgba>,
     /// The whole panel's opacity (an inactive split pane fades, #1699).
     pub opacity: f32,
 }
@@ -420,10 +406,7 @@ pub fn mix_premultiplied(a: Rgba, b: Rgba, t: f32) -> Rgba {
 impl Panel {
     /// Whether nothing is drawn round the fill, nor its corners cut.
     fn is_flat(&self) -> bool {
-        self.radius <= 0.0
-            && self.border.is_none_or(|b| b.color.3 == 0)
-            && self.shadows.is_empty()
-            && self.top_highlight.is_none()
+        self.radius <= 0.0 && self.border.is_none_or(|b| b.color.3 == 0) && self.shadows.is_empty()
     }
 
     /// The panel `t` (0..1) of the way from `self` to `to`, as a CSS
@@ -448,7 +431,6 @@ impl Panel {
                 b.unwrap_or_else(|| faded(either)),
             ))
         }
-        let optional = |a, b| ends(a, b, clear).map(|(a, b)| color(a, b));
         let border = ends(self.border, to.border, |s| Stroke {
             color: clear(s.color),
             ..s
@@ -482,8 +464,6 @@ impl Panel {
                     color: color(a.color, b.color),
                 })
                 .collect(),
-            top_highlight: optional(self.top_highlight, to.top_highlight),
-            edge_fill: optional(self.edge_fill, to.edge_fill),
             opacity: f(self.opacity, to.opacity),
         }
     }
@@ -524,45 +504,26 @@ impl Panel {
     }
 }
 
-/// `[data-region="tab-list"]::before`: a box behind the tabs, bottom-aligned
-/// in the list and overhanging it by `overhang` (left, right; Soft Cards'
-/// segmented-control track, #2137).
-#[derive(Debug, Clone, PartialEq)]
-pub struct TabTrack {
-    pub overhang: [f32; 2],
-    pub height: f32,
-    pub radius: f32,
-    pub border: Option<Stroke>,
-    pub fill: Rgba,
-}
-
 /// The title row's tab seam (the active tab owns the window, #1785).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabSeam {
-    /// The title bar's height (`[data-region="titlebar"]`, 38 / Soft Cards 34 / Compact 30).
+    /// The title bar's height (`[data-region="titlebar"]`, 38 / Compact 30).
     pub titlebar_height: f32,
-    /// One tab's height (`[data-region="tab"]`, or Soft Cards' rule through
-    /// the strip and list: 30 / HL 34 / SC 22 / Compact 26 / SC+Compact 18).
+    /// One tab's height (`[data-region="tab"]`: 30 / Compact 26).
     pub tab_height: f32,
-    /// A tab's `margin-bottom` above the strip's base (Soft Cards: the 3px
-    /// track padding; Terminal: 6px; 0 elsewhere).
+    /// A tab's `margin-bottom` above the strip's base (Terminal: 6px; 0
+    /// elsewhere).
     pub tab_margin_bottom: f32,
     /// The window controls' height (`.control-btn`, 30; compact: the
-    /// layout's `--layout-compact-tab-height`, 26 / SC 24).
+    /// layout's `--layout-compact-tab-height`, 26).
     pub control_height: f32,
     /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
-    /// (Soft Cards: 9px; Terminal: 10px; None: default lead / surface-radius clearance).
+    /// (Terminal: 10px; None: default lead / surface-radius clearance).
     pub strip_padding_left: Option<f32>,
     /// The gaps the strip draws (`window-tab-bar.css`: 1px each): `.tab-area`'s, before New tab and the search button,
     /// and `.tab-list`'s, between tabs.
     pub strip_gap: f32,
     pub list_gap: f32,
-    /// The tab list's `::before` box drawn behind the tabs (Soft Cards'
-    /// segmented-control track); `None` where no layout gives it content.
-    pub track: Option<TabTrack>,
-    /// An inactive tab's own hover fill (Soft Cards' 6% wash), beside the
-    /// pill.
-    pub hover_fill: Option<Rgba>,
     /// The strip around the tabs.
     pub shade: Rgba,
     /// The title bar's own fill, under the shade (None: the window body).
@@ -574,7 +535,7 @@ pub struct TabSeam {
     pub surface_radius: f32,
     /// The active tab owns the window: the title bar draws its seam
     /// (`tabOwnsWindow`: Default and Floating Islands; a base fact, not
-    /// CSS). Soft Cards' tabs are cards on the backdrop, Terminal's words.
+    /// CSS). Terminal's tabs are boxes of their own.
     pub owns_window: bool,
     /// The active tab's even lift and right-falling key shadow.
     pub lift: Option<Rgba>,
@@ -586,21 +547,15 @@ pub struct TabSeam {
     pub hover_pill: bool,
     /// The pill's corners: `var(--radius-sm)` whatever the tab's own.
     pub pill_radius: f32,
-    /// The tab's bottom corners (0 for attached tabs; 6px for Soft Cards' floating card tabs).
+    /// The tab's bottom corners (0 for attached tabs).
     pub bottom_radius: f32,
-    /// The active tab's own background fill when it draws as a standalone card (Soft Cards).
+    /// The active tab's own background fill when it draws as a standalone card.
     pub active_fill: Option<Rgba>,
-    /// The active tab's border when it draws as a standalone card (Soft Cards).
+    /// The active tab's border when it draws as a standalone card (Terminal).
     pub active_border: Option<Stroke>,
     /// The border of a tab at rest, where the layout draws one (Terminal).
     pub border: Option<Stroke>,
-    /// The active card tab's top border width, where `window-tab-bar.css`'s
-    /// `.tab-area .tab.active { border-top: 2px … }` (0,3,0) outranks a
-    /// layout's `[data-region="tab"] { border }` (0,2,0) and only an
-    /// `[aria-selected]` rule's colour wins (Soft Cards: a 2px top in the
-    /// card's edge colour). `None`: the top is `active_border`'s width.
-    pub active_top_width: Option<f32>,
-    /// The active tab's shadows (Soft Cards' inset top highlight).
+    /// The active tab's shadows, where a layout gives it any.
     pub active_shadows: Vec<Shadow>,
     /// Whether the active tab draws the 2px `--accent` top bar (Default / Floating Islands).
     pub active_accent_bar: bool,
@@ -909,7 +864,7 @@ pub struct RowSelection {
     pub focus_bg: Option<Rgba>,
     /// Custom foreground text colour (Terminal: `--text-on-accent`).
     pub fg: Option<Rgba>,
-    /// 1px border/ring colour (Soft Cards: accent 55%).
+    /// 1px border/ring colour.
     pub ring: Option<Rgba>,
     /// Custom keyboard focus ring `(colour, inset_px)` for `:focus-visible`
     /// (Terminal draws `--text-on-accent` inset 2px inside the bar).
@@ -1315,27 +1270,12 @@ impl Resolver<'_> {
             radius: self.radius(chain),
             border: self.border(chain),
             shadows: self.shadows(chain),
-            top_highlight: None,
-            edge_fill: None,
             opacity: self.opacity(chain),
         }
     }
 
-    /// `panel` with the highlight its `after` overlay paints.
-    fn lit(&self, after: &str, panel: Panel) -> Panel {
-        let highlight = self
-            .shadows(&[after])
-            .into_iter()
-            .find(|s| s.inset && s.y > 0.0 && s.blur == 0.0 && visible(&s.color));
-        Panel {
-            top_highlight: highlight.map(|s| s.color),
-            ..panel
-        }
-    }
-
     /// The panel of a container whose child `body` paints inside the border,
-    /// over the container's own fill: the card shows both, the border only
-    /// the container's.
+    /// over the container's own fill: the card shows both.
     fn card(&self, container: &str, body: &[&str]) -> Panel {
         let panel = self.panel(&[container]);
         let body = self.fill(body);
@@ -1344,7 +1284,6 @@ impl Resolver<'_> {
         }
         Panel {
             fill: over_any(body, panel.fill),
-            edge_fill: Some(panel.fill),
             ..panel
         }
     }
@@ -1713,7 +1652,7 @@ impl LayoutTokens {
             .var_color("background-solid")
             .unwrap_or(Rgba(255, 255, 255, 255));
         // A layout rule written for the material (`:root[data-native-backdrop]
-        // [data-region="app"]`, Soft Cards) ties `+page.svelte`'s
+        // [data-region="app"]`) ties `+page.svelte`'s
         // `[data-material] .explorer` and comes later, so it wins.
         let material_app = r
             .cascade
@@ -1801,10 +1740,7 @@ impl LayoutTokens {
         }
         // The sidebar: its container's box, painted by its body.
         const SIDEBAR_BODY: &str = region!("sidebar-body");
-        let mut sidebar = r.lit(
-            region!("sidebar" "::after"),
-            r.card(region!("sidebar"), &[SIDEBAR_BODY]),
-        );
+        let mut sidebar = r.card(region!("sidebar"), &[SIDEBAR_BODY]);
         let sidebar_rule = r
             .shadows(&[SIDEBAR_BODY])
             .into_iter()
@@ -1812,21 +1748,14 @@ impl LayoutTokens {
         // A lone pane: the container's box, painted by the pane (whose own
         // box a layout may clear, as Floating Islands does).
         let lone = region!("panes" ":not([data-split]) [data-region=\"pane\"]");
-        let mut panes = r.lit(
-            region!("panes" ":not([data-split])::after"),
-            r.card(region!("panes"), &[PANE, lone]),
-        );
-        const SPLIT_AFTER: &str = region!("panes" "[data-split] [data-region=\"pane\"]::after");
-        let mut split_pane = r.lit(SPLIT_AFTER, r.panel(&[PANE, PANE_IDLE, SPLIT]));
-        let mut split_active = Panel {
-            top_highlight: split_pane.top_highlight,
-            ..r.panel(&[
-                PANE,
-                region!("pane" "[data-active]"),
-                SPLIT,
-                region!("panes" "[data-split] [data-region=\"pane\"][data-active]"),
-            ])
-        };
+        let mut panes = r.card(region!("panes"), &[PANE, lone]);
+        let mut split_pane = r.panel(&[PANE, PANE_IDLE, SPLIT]);
+        let mut split_active = r.panel(&[
+            PANE,
+            region!("pane" "[data-active]"),
+            SPLIT,
+            region!("panes" "[data-split] [data-region=\"pane\"][data-active]"),
+        ]);
         let split_hover = r.panel(&[
             PANE,
             PANE_IDLE,
@@ -1837,10 +1766,7 @@ impl LayoutTokens {
             region!("preview-body"),
             region!("preview-body" ":not([data-fullscreen])"),
         ];
-        let mut preview = r.lit(
-            region!("preview" "::after"),
-            r.card(region!("preview"), preview_body),
-        );
+        let mut preview = r.card(region!("preview"), preview_body);
         let mut miller = r.panel(&[region!("miller-island")]);
         // Flat layout under material (`window-surfaces.css` § @supports): the
         // pane's surface moves to `--pane-frame-surface` while `--pane-surface`
@@ -1909,7 +1835,7 @@ impl LayoutTokens {
         // The frames stand in for the regions' borders and the terminal's
         // and toolbar's rules.
         let terminal_rule = terminal_rule.filter(|_| frame.is_none());
-        let mut terminal = r.lit(region!("terminal" "::after"), r.panel(&[TERMINAL]));
+        let mut terminal = r.panel(&[TERMINAL]);
         if frame.is_some() {
             for panel in [&mut sidebar, &mut preview, &mut terminal] {
                 panel.border = None;
@@ -2003,9 +1929,7 @@ impl LayoutTokens {
             };
             // A crumb is a `<button>` in the toolbar: a layout's `[data-region=
             // "address-bar"] button` or `[data-region="toolbar"] button` radius
-            // (0,2,1) outranks `.crumb`'s `--breadcrumb-radius` (0,2,0), so
-            // Soft Cards' crumbs are 5px, not its 4px variable, and the
-            // ledger's square. Only layout sheets count: the nav buttons'
+            // (0,2,1) outranks `.crumb`'s `--breadcrumb-radius` (0,2,0). Only layout sheets count: the nav buttons'
             // component radius is not a crumb's.
             let crumb_radius = [btn, TOOLBAR_BUTTON]
                 .iter()
@@ -2136,9 +2060,7 @@ impl LayoutTokens {
             const STRIP: &[&str] = &[region!("tab-strip")];
             const TAB: &[&str] = &[region!("tab")];
             const SELECTED: &str = region!("tab" "[aria-selected=\"true\"]");
-            const TRACK: &[&str] = &[region!("tab-list" "::before")];
             const INACTIVE: &str = region!("tab" ":not([aria-selected=\"true\"])");
-            const INACTIVE_HOVER: &str = region!("tab" ":not([aria-selected=\"true\"]):hover");
             let active_sel = &[
                 SELECTED,
                 region!("tab" "[aria-selected=\"true\"]:not(.drop-target, .file-drop-target)"),
@@ -2160,7 +2082,7 @@ impl LayoutTokens {
             let pad = r.padding(TAB, [0.0, 5.0, 0.0, 12.0]);
             TabSeam {
                 titlebar_height: r.px(BAR, "height").unwrap_or(38.0),
-                // Soft Cards scopes its height through the strip and list so
+                // A layout can scope its height through the strip and list so
                 // it outranks the compact sheet's tab height.
                 tab_height: r
                     .px(
@@ -2173,17 +2095,6 @@ impl LayoutTokens {
                     .unwrap_or(30.0),
                 tab_margin_bottom: r.px(TAB, "margin-bottom").unwrap_or(0.0),
                 control_height: r.px(&[CONTROL], "height").unwrap_or(30.0),
-                track: r
-                    .value(TRACK, "content")
-                    .filter(|c| c != "none")
-                    .map(|_| TabTrack {
-                        overhang: ["left", "right"].map(|side| -r.px(TRACK, side).unwrap_or(0.0)),
-                        height: r.px(TRACK, "height").unwrap_or(0.0),
-                        radius: r.radius(TRACK),
-                        border: r.border(TRACK),
-                        fill: r.fill(TRACK),
-                    }),
-                hover_fill: Some(r.fill(&[INACTIVE_HOVER])).filter(visible),
                 strip_padding_left: r.px(STRIP, "padding-left"),
                 strip_gap: r.px(STRIP, "gap").unwrap_or(1.0),
                 list_gap: r
@@ -2220,20 +2131,11 @@ impl LayoutTokens {
                 pill_radius: r.var_px("radius-sm").unwrap_or(8.0),
                 bottom_radius: corners[2],
                 active_fill: Some(r.fill(active_sel)).filter(visible),
-                // Only a layout rule as specific as `.tab.active` replaces its
-                // 2px top: one on `[aria-selected="true"]`, not on every tab.
-                // (COMPONENT's rule stands for `.tab.active`'s own `border-top`.)
-                active_top_width: match r.winner(active_sel, &["border", "border-top"]) {
-                    Some(("border-top", v)) if active_border.is_some() => {
-                        border(v, r.theme.dark).map(|b| b.width)
-                    }
-                    _ => None,
-                },
                 active_border,
                 border: r.border(TAB).filter(|b| visible(&b.color)),
                 active_shadows: r.shadows(active_sel),
                 // The 2px accent top bar draws unless the layout replaces
-                // `[data-region="tab"]`'s border (Soft Cards) or clears
+                // `[data-region="tab"]`'s border or clears
                 // `[aria-selected="true"]`'s `border-top` (Terminal).
                 active_accent_bar: match r.winner(active_box, &["border", "border-top"]) {
                     Some(("border-top", v)) => v.trim() != "none",
@@ -2330,7 +2232,7 @@ impl LayoutTokens {
             miller_fill: r.fill(&[region!("miller")]),
             hoists_miller: islands,
             title_raise,
-            scm: r.lit(region!("scm" "::after"), r.panel(&[SCM])),
+            scm: r.panel(&[SCM]),
             scm_margin: r.edges(&[SCM], "margin").unwrap_or([0.0; 4]),
             terminal,
             terminal_margin: r.edges(&[TERMINAL], "margin").unwrap_or([0.0; 4]),
@@ -2383,8 +2285,6 @@ mod tests {
             radius: 0.0,
             border: edge(Rgba(0, 0, 0, 40)),
             shadows: vec![],
-            top_highlight: None,
-            edge_fill: None,
             opacity: 0.7,
         };
         let active = Panel {
@@ -2424,13 +2324,9 @@ mod tests {
         };
         assert_eq!(lone.mix(&lone, 0.5).border, None);
         // A border or highlight only one side has fades in and out.
-        let lit = Panel {
-            top_highlight: Some(Rgba(255, 255, 255, 100)),
-            ..pane.clone()
-        };
+        let lit = Panel { ..pane.clone() };
         for faded in [lone.mix(&lit, 0.5), lit.mix(&lone, 0.5)] {
             assert_eq!(faded.border, edge(Rgba(0, 0, 0, 20)));
-            assert_eq!(faded.top_highlight, Some(Rgba(255, 255, 255, 50)));
         }
         assert_eq!(
             mix_premultiplied(Rgba(0, 0, 0, 0), Rgba(10, 20, 30, 0), 0.5),
@@ -2533,17 +2429,15 @@ mod tests {
         assert_eq!(half.backdrop.opacity, 0.3);
     }
 
-    /// Floating Islands and Soft Cards paint an opaque body or app root over
-    /// both layers, so neither shows (nor runs). In Default and Terminal the 60px backdrop blur dissolves the canvas. A layout with a
+    /// Floating Islands paints an opaque body over both layers, so neither
+    /// shows (nor runs). In Default and Terminal the 60px backdrop blur dissolves the canvas. A layout with a
     /// translucent body and no blur shows the theme's animation.
     #[test]
     fn the_layout_decides_which_backdrop_layers_show() {
-        for layout in [FLOATING_ISLANDS_ID, "soft-cards"] {
-            for theme in ["aurora", "hacker"] {
-                let t = backdrop_tokens(layout, theme, CTX, WALLPAPER);
-                assert!(!t.backdrop.shown(), "{layout} {theme}: {:?}", t.backdrop);
-                assert_eq!(t.app, tokens(layout, theme, CTX).app, "{layout}: as before");
-            }
+        for theme in ["aurora", "hacker"] {
+            let t = backdrop_tokens(FLOATING_ISLANDS_ID, theme, CTX, WALLPAPER);
+            assert!(!t.backdrop.shown(), "{theme}: {:?}", t.backdrop);
+            assert_eq!(t.app, tokens(FLOATING_ISLANDS_ID, theme, CTX).app);
         }
         let default = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
         assert_eq!(default.backdrop.animation, None);
@@ -2797,14 +2691,11 @@ mod tests {
     }
 
     /// Default's split panes are flat and meet at the divider's line (#2425).
-    /// A layout that draws them as cards keeps a gutter, a user's too, and
-    /// Soft Cards keeps the ring that was the base's.
+    /// A layout that draws them as cards keeps a gutter, a user's too.
     #[test]
     fn only_a_split_with_nothing_drawn_round_its_panes_is_flat() {
-        let theme = ThemeCatalog::default().tokens("dark", false);
         for (id, flat, gutter) in [
             (DEFAULT_ID, true, 0.0),
-            ("soft-cards", false, 6.0),
             (TERMINAL_ID, false, 6.0),
             (BEVEL_ID, false, 6.0),
             (FLOATING_ISLANDS_ID, false, 8.0),
@@ -2817,15 +2708,6 @@ mod tests {
         assert_eq!((cards.flat_split, cards.pane_divider), (false, 6.0));
         let raised = user_tokens(":root { --layout-title-raise: 9px; }", CTX);
         assert_eq!((raised.flat_split, raised.title_raise), (false, 9.0));
-        let soft = tokens("soft-cards", "dark", CTX);
-        let ring = soft.split_active.shadows.iter();
-        let ring = ring.filter(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset);
-        let colours: Vec<_> = ring.map(|s| s.color).collect();
-        assert_eq!(colours, [theme.accent.mix_transparent(8.0)]);
-        assert_eq!(
-            (soft.split_active.radius, soft.split_pane.radius),
-            (8.0, 8.0)
-        );
     }
 
     #[test]
@@ -3035,12 +2917,12 @@ mod tests {
         // `flat-layout-translucency.spec.ts` (#2224, #2225): under a
         // material the flat layouts' panes and sidebar hide the material's
         // surface coverage (0.82), counting the window body under them;
-        // Soft Cards' gap is the window tint, less than its cards; on an
-        // opaque window every surface stays opaque.
+        // on an opaque window every surface stays opaque.
         let a = |c: Rgba| c.3 as f32 / 255.0;
         let hide = |app: Rgba, surface: Rgba| 1.0 - (1.0 - a(app)) * (1.0 - a(surface));
-        for id in ["soft-cards", TERMINAL_ID] {
-            for theme in ["dark", "light"] {
+        for theme in ["dark", "light"] {
+            {
+                let id = TERMINAL_ID;
                 let t = tokens(id, theme, vib);
                 for (part, fill) in [("pane", t.panes.fill), ("sidebar", t.sidebar.fill)] {
                     let shown = hide(t.app.color, fill);
@@ -3051,15 +2933,7 @@ mod tests {
                         t.app.color
                     );
                 }
-                if id == "soft-cards" {
-                    let gap = a(t.app.color);
-                    assert!(
-                        gap > 0.1 && gap < hide(t.app.color, t.panes.fill) - 0.05,
-                        "{theme} gap {gap}"
-                    );
-                } else {
-                    assert_eq!(t.panes.fill.3, 0, "Terminal's body is its one surface");
-                }
+                assert_eq!(t.panes.fill.3, 0, "Terminal's body is its one surface");
                 let opaque = tokens(id, theme, CTX);
                 for fill in [opaque.panes.fill, opaque.sidebar.fill] {
                     assert_eq!(hide(opaque.app.color, fill), 1.0, "{id} {theme} opaque");
@@ -3334,16 +3208,6 @@ mod tests {
         assert_eq!((c.status_bar.height, c.row_height), (20.0, 22.0));
         // The window controls take the compact tab height (`compact-density.css`).
         assert_eq!(c.tab.control_height, 26.0);
-        // A layout tunes its compact sizes: Soft Cards' 24px track keeps it
-        // 6px below the 30px bar's top, its tabs 3px inside it (headless
-        // WebKit, DEVSYNC-7: bar 30, track y6 h24, tabs y9 h18).
-        let soft = tokens("soft-cards", "light", Context::opaque(true, 1.0, true));
-        assert_eq!(
-            (soft.tab.titlebar_height, soft.tab.tab_height),
-            (30.0, 18.0)
-        );
-        assert_eq!(soft.tab.track.map(|t| t.height), Some(24.0));
-        assert_eq!(soft.tab.control_height, 24.0);
     }
 
     /// `terminal.css`: one surface divided by titled frames, all of it in
@@ -3397,7 +3261,7 @@ mod tests {
             assert_eq!((t.row_height, t.row_style.radius), (26.0, 0.0));
             assert!(t.status_bar.hints);
         }
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "soft-cards"] {
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
             let t = tokens(other, "dark", CTX);
             assert_eq!((t.frame, t.icons), (None, None), "{other}");
             assert_eq!(t.tab.border, None, "{other}");
@@ -3464,133 +3328,55 @@ mod tests {
         assert_eq!(classic.caption, (Rgba::hex(0x000080), Rgba::hex(0x1084d0)));
     }
 
-    /// Hairline Ledger's id, saved or named by a user layout's `@extends`,
-    /// is Terminal's (#2362).
+    /// A retired layout's id, saved or named by a user layout's `@extends`,
+    /// is its replacement's, without a notice (#2362, #2629).
     #[test]
-    fn the_retired_hairline_ledger_is_terminal() {
-        let css =
-            "/*\n * @name Mine\n * @extends hairline-ledger\n */\n:root { --layout-gap: 4px; }\n";
-        let catalog = LayoutCatalog::new(&[("mine.css".into(), css.into())]);
-        assert_eq!(catalog.resolve("hairline-ledger").id, TERMINAL_ID);
-        assert_eq!(catalog.fallback_reason("hairline-ledger"), None);
-        assert_eq!(catalog.resolve("mine.css").base, Base::Terminal);
+    fn a_retired_layout_is_its_replacement() {
+        for (retired, base) in [
+            ("hairline-ledger", Base::Terminal),
+            ("soft-cards", Base::FloatingIslands),
+        ] {
+            let css = format!(
+                "/*\n * @name Mine\n * @extends {retired}\n */\n:root {{ --layout-gap: 4px; }}\n"
+            );
+            let catalog = LayoutCatalog::new(&[("mine.css".into(), css)]);
+            assert_eq!(catalog.resolve(retired).id, base.id());
+            assert_eq!(catalog.fallback_reason(retired), None);
+            assert_eq!(catalog.resolve("mine.css").base, base);
+        }
     }
 
-    /// `soft-cards.css`: quiet rounded cards; the tabs are one segmented
-    /// control on the backdrop (#2137); selection is an accent wash with a
-    /// thin ring.
+    /// What the built-in layouts leave of the tabs, rows and panels to a layout
+    /// of the user's own.
     #[test]
-    fn soft_cards_restyles_its_components() {
-        let themes = ThemeCatalog::default();
-        let theme = themes.tokens("dark", false);
-        let t = tokens("soft-cards", "dark", CTX);
-        assert!(!t.chrome_mono && t.mono_stack.is_empty());
-        assert_eq!(t.tab.pad, [12.0, 5.0]);
-        assert!(t.tab.active_semibold);
-        // The cards are painted by children inside their borders.
-        assert!(t.sidebar.edge_fill.is_some() && t.panes.edge_fill.is_some());
-        let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
-        assert_eq!((fi.sidebar.edge_fill, fi.panes.edge_fill), (None, None));
-        // The segmented control (headless WebKit, DEVSYNC-7, at 100%: bar
-        // 34; track x6 y6, 28 tall, 8px corners, 1px border, 3px past the
-        // tabs at each end; tabs y9, 22 tall, 5px corners, the first at x9).
-        assert_eq!((t.tab.titlebar_height, t.tab.tab_height), (34.0, 22.0));
-        assert_eq!(t.tab.tab_margin_bottom, 3.0);
-        assert_eq!((t.tab.tab_radius, t.tab.bottom_radius), (5.0, 5.0));
-        let track = t.tab.track.clone().expect("the tab list's ::before track");
-        assert_eq!(
-            (track.overhang, track.height, track.radius),
-            ([3.0, 3.0], 28.0, 8.0)
-        );
-        let edge = theme.text_primary.mix_transparent(10.0);
-        assert_eq!(
-            track.border,
-            Some(Stroke {
-                width: 1.0,
-                color: edge
-            })
-        );
-        // `--soft-cards-track`: 5% of the text colour on dark themes, and an
-        // inactive tab's hover wash 6%.
-        assert_eq!(track.fill, theme.text_primary.mix_transparent(5.0));
-        assert_eq!(
-            t.tab.hover_fill,
-            Some(theme.text_primary.mix_transparent(6.0))
-        );
-        // `.control-btn` keeps 30px whatever the tab's height.
-        assert_eq!(t.tab.control_height, 30.0);
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
-            let o = tokens(other, "dark", CTX).tab;
+    fn the_base_layouts_set_their_tabs_and_islands() {
+        for (id, margin, pill) in [
+            (DEFAULT_ID, 0.0, true),
+            (FLOATING_ISLANDS_ID, 0.0, true),
+            (TERMINAL_ID, 6.0, false),
+        ] {
             // Terminal's boxed tabs stand clear of the frames below them.
-            let margin = if other == TERMINAL_ID { 6.0 } else { 0.0 };
+            let tab = tokens(id, "dark", CTX).tab;
             assert_eq!(
-                (o.track, o.hover_fill, o.tab_margin_bottom, o.control_height),
-                (None, None, margin, 30.0),
-                "{other}"
+                (tab.tab_margin_bottom, tab.control_height, tab.hover_pill),
+                (margin, 30.0, pill),
+                "{id}"
             );
         }
-        assert_eq!(t.tab.active_top_width, Some(2.0), ".tab.active's 2px top");
-        assert_eq!((t.tab.hover_pill, t.tab.pill_radius), (true, 8.0));
-        let terminal = tokens(TERMINAL_ID, "dark", CTX);
-        assert!(!terminal.tab.hover_pill, "Terminal hides ::before");
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
-            assert_eq!(
-                tokens(other, "dark", CTX).tab.active_top_width,
-                None,
-                "{other}"
-            );
-        }
-        assert!(!t.tab.active_accent_bar && !t.tab.fillets);
-        assert!(t.tab.active_fill.is_some());
-        assert_eq!(t.tab.active_border.map(|b| b.color), Some(edge));
-        // The gap plus the track's padding: the track, not the first tab,
-        // lines up with the sidebar card.
-        assert_eq!(t.tab.strip_padding_left, Some(9.0));
-        assert_eq!(t.tab.surface_radius, 0.0);
-        // The cards' top catch-light (dark themes only).
-        let catch = Some(Rgba(255, 255, 255, 13));
-        assert_eq!(t.sidebar.top_highlight, catch);
-        assert_eq!(t.panes.top_highlight, catch);
-        assert_eq!(t.split_pane.top_highlight, catch);
-        assert_eq!(
-            tokens("soft-cards", "light", CTX).sidebar.top_highlight,
-            None
-        );
-        // Controls: 4px rows and sidebar items, a 5px field, and 5px
-        // crumbs (the toolbar's button rule outranks `--breadcrumb-radius`).
-        assert_eq!(t.sidebar_style.item_radius, 4.0);
-        assert_eq!(
-            (t.address_bar.radius, t.address_bar.crumb_radius),
-            (5.0, 5.0)
-        );
-        assert_eq!(t.toolbar.button_radius, 5.0);
-        let rows = &t.row_style;
-        assert_eq!((rows.radius, rows.inset), (4.0, 3.0));
-        for sel in [&rows.details_selected, &rows.other_selected] {
-            assert_eq!(sel.bg, Some(theme.accent.mix_transparent(17.0)));
-            assert_eq!(sel.focus_bg, Some(theme.accent.mix_transparent(24.0)));
-            assert_eq!(sel.ring, Some(theme.accent.mix_transparent(55.0)));
-        }
-        // The source control card, inset in the pane.
-        assert!(t.scm.is_island());
-        assert_eq!(t.scm_margin, [6.0, 0.0, 6.0, 6.0]);
-        // Default keeps the accent bar, Default rows and its plain panel.
-        assert!(!t.hoists_miller, "Soft Cards' arrangement is flat");
         let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
         assert!(fi.hoists_miller);
         assert!(fi.miller.is_island(), "{:?}", fi.miller);
         assert_eq!((fi.miller.radius, fi.miller.border), (14.0, None));
         assert!(!fi.miller.shadows.is_empty());
-        assert_eq!(tokens(FLOATING_ISLANDS_ID, "dark", CTX).miller_fill.3, 0);
-        assert!(
-            tokens(DEFAULT_ID, "dark", CTX).miller_fill.3 > 0,
-            "--miller-bg"
-        );
+        assert_eq!(fi.miller_fill.3, 0);
         let d = tokens(DEFAULT_ID, "dark", CTX);
-        assert!(d.tab.active_accent_bar);
+        assert!(d.miller_fill.3 > 0, "--miller-bg");
+        assert!(d.tab.active_accent_bar && !d.hoists_miller);
         assert_eq!(d.row_style.details_selected.bg, None);
         assert_eq!((d.row_style.radius, d.row_style.inset), (8.0, 0.0));
-        assert!(!d.scm.is_island() && d.sidebar.top_highlight.is_none());
+        assert!(!d.scm.is_island());
+        let own = user_tokens(":root { --layout-row-inset: 3px; }", CTX);
+        assert_eq!(own.row_style.inset, 3.0);
     }
 
     /// Premium Theme Effects turns the crumbs into 12px accent-tinted pills

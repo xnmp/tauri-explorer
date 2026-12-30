@@ -2008,9 +2008,9 @@ fn the_keyboard_follows_the_section_into_the_shortcuts_and_out(cx: &mut TestAppC
 // ── Cheatsheet ────────────────────────────────────────────────────────────
 
 #[gpui_kit::test]
-fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
+fn a_question_mark_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    keys(cx, &fx, "ctrl-/");
+    keys(cx, &fx, "?");
     assert_eq!(overlay(cx, &fx), Some("cheatsheet"));
     let texts = texts_in(cx, &fx, "cheatsheet");
     for expected in ["Edit", "Copy", "Ctrl+C", "Settings", "Ctrl+,", "Ctrl+\\"] {
@@ -2120,7 +2120,7 @@ fn a_fresh_profile_runs_the_vscode_default_shortcuts(cx: &mut TestAppContext) {
     });
     assert_eq!(filter, "");
 
-    keys(cx, &fx, "ctrl-/");
+    keys(cx, &fx, "?");
     let texts = texts_in(cx, &fx, "cheatsheet");
     for expected in [
         "Ctrl+B",
@@ -2198,172 +2198,84 @@ fn a_pre_2105_profile_keeps_its_chords_until_reset(cx: &mut TestAppContext) {
     );
 }
 
-/// The cheatsheet as the WebView actually draws it (parity report):
-/// `.cheatsheet { max-height: 80vh }` under the app's CSS zoom resolves to
-/// 80% of the window *times the zoom*, so at 140% in a 900px window the
-/// 480px card is 1008px tall, centred, and runs past the top and bottom:
-/// the title sits above the window and the groups fill it, a full-height
-/// sheet. At 100% the card is 80% of the window, title and all.
+/// #2618: the categories are cards in two columns of like height, one where
+/// the window is too narrow for two, scrolling inside a dialog that keeps to
+/// the window at every zoom.
 #[gpui_kit::test]
-fn the_cheatsheet_is_80vh_times_the_zoom_and_centred(cx: &mut TestAppContext) {
+fn the_cheatsheet_has_two_columns_where_there_is_room(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
-    for (zoom, height) in [(100u32, 0.8 * 900.), (140, 0.8 * 900. * 1.4)] {
+    for (zoom, columns) in [(100u32, 2), (140, 2), (200, 1)] {
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         settle(cx, &fx);
         run(cx, &fx, CommandId::ShortcutCheatsheet);
         let card = bounds(cx, &fx, "cheatsheet").expect("card");
         let scale = zoom as f32 / 100.;
+        let width = (860. * scale).min(1200. - 32.);
+        assert!((f32::from(card.size.width) - width).abs() < 1., "{card:?}");
         assert!(
-            (card.size.width - px(480. * scale)).abs() < px(1.),
-            "{zoom}%: 480px wide: {card:?}"
+            card.top() >= px(15.) && card.bottom() <= px(885.),
+            "{card:?}"
         );
-        assert!(
-            (card.size.height - px(height)).abs() < px(1.),
-            "{zoom}%: {height}px tall: {card:?}"
-        );
-        assert!(
-            (card.center().y - px(450.)).abs() < px(1.)
-                && (card.center().x - px(600.)).abs() < px(1.),
-            "{zoom}%: centred in the 1200x900 window: {card:?}"
-        );
-        // Layout invariants: rows inside their column and the card, none
-        // overlapping, every label inside its row.
-        use common::layout::{self, Axis, Rect, Role};
-        let surface = cx
+        assert!((card.center().x - px(600.)).abs() < px(1.), "{card:?}");
+        let (surface, found) = cx
             .update_window(fx.handle, |_, w, _| {
-                layout::collect(
+                let found: Vec<Bounds<Pixels>> = (0..3)
+                    .filter_map(|i| w.try_find(("cheat-column", i as usize)))
+                    .map(|c| c.bounds())
+                    .collect();
+                let surface = layout::collect(
                     w,
                     "cheatsheet",
-                    &["cheatsheet"],
+                    &["cheatsheet-body"],
                     Rect::of(card),
                     Axis::Y,
                     |id| {
-                        if id.starts_with("cheat-column-") {
+                        if id.starts_with("cheat-group-") {
                             Some(Role::Container)
-                        } else if id.starts_with("cheat-") && !id.starts_with("cheat-group-") {
+                        } else if id.starts_with("cheat-") && !id.starts_with("cheat-column") {
                             Some(Role::Item)
                         } else {
                             None
                         }
                     },
-                )
+                );
+                (surface, found)
             })
             .unwrap();
+        assert_eq!(found.len(), columns, "{zoom}%");
+        if let [left, right] = found[..] {
+            assert!((left.size.width - right.size.width).abs() <= px(1.));
+            assert!(right.left() > left.right() && left.top() == right.top());
+            let (tall, short) = (
+                left.size.height.max(right.size.height),
+                left.size.height.min(right.size.height),
+            );
+            assert!(short > tall * 0.6, "{zoom}%: {found:?}");
+        }
         assert!(surface.nodes.len() > 10, "{:?}", surface.nodes.len());
         layout::assert_clean(&surface, &format!("cheatsheet at {zoom}%"));
         keys(cx, &fx, "escape");
     }
 }
 
+/// #2618: "?" lists the shortcuts, but is a character in a text field and
+/// in a name being typed in the list.
 #[gpui_kit::test]
-fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
+fn a_question_mark_opens_the_cheatsheet_unless_it_is_being_typed(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    run(cx, &fx, CommandId::ShortcutCheatsheet);
-    let groups: Vec<String> = (0..3).map(|i| format!("cheat-group-{i}")).collect();
-    for g in &groups {
-        let Some(gb) = bounds(cx, &fx, g) else {
-            continue;
-        };
-        let label = texts_in(cx, &fx, g)[0].clone();
-        let row = bounds(cx, &fx, &format!("cheat-{label}-0")).expect("first row");
-        assert!(
-            (row.size.width - gb.size.width).abs() < px(1.),
-            "{g}: row {:?} spans group {:?}",
-            row.size.width,
-            gb.size.width
-        );
-    }
-    // The WebView's `.modal-card` caps the sheet at 480px, which leaves one
-    // 250px column: groups stack in a single scrolling column.
-    let card = bounds(cx, &fx, "cheatsheet").expect("card");
-    assert!((card.size.width - px(480.)).abs() < px(1.), "{card:?}");
-    let columns: Vec<Bounds<Pixels>> = (0..4)
-        .filter_map(|i| bounds(cx, &fx, &format!("cheat-column-{i}")))
-        .collect();
-    assert_eq!(columns.len(), 1, "one column");
-    // `li`: 3px padding around the 11px kbd chip (16.5px line, 1px padding
-    // and border each side): a 26.5px pitch.
-    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
-    let rows: Vec<Bounds<Pixels>> = (0..3)
-        .filter_map(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
-        .collect();
-    assert!(rows.len() >= 2, "{rows:?}");
-    for pair in rows.windows(2) {
-        let pitch = pair[1].top() - pair[0].top();
-        assert!((pitch - px(26.5)).abs() <= px(0.25), "pitch {pitch:?}");
-    }
-    // The sheet overflows its 80vh card, so `overflow: auto` takes the 8px
-    // scrollbar gutter from the column (PIX-2(i)): the chips sit 8px left of
-    // where an unguttered sheet put them.
-    assert!(
-        (columns[0].size.width - (card.size.width - px(50. + 8.))).abs() < px(1.),
-        "the column spans the card inside 24px padding, the 1px stroke and the 8px gutter: \
-         {columns:?}"
-    );
-}
-
-/// PIX-2(i) (`cheatsheet`, run 6): `li` padding is `3px` unrounded, so over
-/// many rows the pitch holds the WebView's 36.3px at 140% instead of
-/// drifting 0.4px a row (8px by `New Tab`).
-#[gpui_kit::test]
-fn cheatsheet_rows_hold_their_fractional_pitch_over_many_rows(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 140}"#));
-    run(cx, &fx, CommandId::ShortcutCheatsheet);
-    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
-    let rows: Vec<Bounds<Pixels>> = (0..40)
-        .map_while(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
-        .collect();
-    assert!(rows.len() >= 6, "{} rows", rows.len());
-    let span = f32::from(rows[rows.len() - 1].top() - rows[0].top());
-    let pitch = span / (rows.len() - 1) as f32;
-    assert!((pitch - 36.3).abs() <= 0.1, "pitch {pitch} (WebView 36.3)");
-}
-
-/// PIX-2(i): at 140% the WebView's rows step 36.3px (parity
-/// `cheatsheet`, run 2026-12-13-143452: kbd borders y60-87, 96-123, Copy to
-/// Undo 217px over six rows). The kbd chip is its two 1px borders, snapped
-/// to device pixels, round 18.5 zoomed px (1px padding each side and the
-/// li's inherited 16.5px line), and the li adds 3px either side: 2 + 25.9
-/// + 8.4. GPUI rounded the chip's 1.4px padding to 1px: rows stepped 35.
-#[gpui_kit::test]
-fn cheatsheet_rows_step_as_the_webviews_at_140_percent(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 140}"#));
-    run(cx, &fx, CommandId::ShortcutCheatsheet);
-    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
-    let rows: Vec<Bounds<Pixels>> = (0..6)
-        .filter_map(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
-        .collect();
-    assert!(rows.len() >= 4, "{rows:?}");
-    let span = f32::from(rows[rows.len() - 1].top() - rows[0].top());
-    let pitch = span / (rows.len() - 1) as f32;
-    assert!((pitch - 36.3).abs() <= 0.35, "pitch {pitch} (WebView 36.3)");
-    for r in &rows {
-        assert!(
-            f32::from(r.size.height) >= 36. - 0.01,
-            "a row is at least the WebView's 36px: {r:?}"
-        );
-    }
-    use common::layout::{Axis, Rect, Role};
-    let surface = cx
-        .update_window(fx.handle, |_, w, cx| {
-            w.render_frame(cx);
-            let vp = w.viewport_size();
-            let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
-            common::layout::collect(w, "cheatsheet", &["cheatsheet"], content, Axis::Y, |id| {
-                if id == "cheatsheet" {
-                    Some(Role::Clip)
-                } else if id.starts_with("cheat-column-") || id.starts_with("cheat-group-") {
-                    Some(Role::Container)
-                } else if id.starts_with("cheat-") {
-                    Some(Role::Item)
-                } else {
-                    None
-                }
-            })
-        })
-        .unwrap();
-    assert!(surface.nodes.len() >= 8, "the sheet was observed");
-    common::layout::assert_clean(&surface, "cheatsheet at 140%");
+    keys(cx, &fx, "?");
+    assert_eq!(overlay(cx, &fx), Some("cheatsheet"));
+    assert!(texts_in(cx, &fx, "cheatsheet").contains(&"Shift+?".to_string()));
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "a?");
+    keys(cx, &fx, "?");
+    assert_eq!(overlay(cx, &fx), None, "in the filter");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "z ?");
+    assert_eq!(overlay(cx, &fx), None, "in a type-ahead");
 }
 
 /// A layout that cannot load says why and that Default stands in; "Reset to
@@ -2741,7 +2653,7 @@ fn the_editor_and_settings_fit_a_small_zoomed_window(cx: &mut TestAppContext) {
     keys(cx, &fx, "escape");
     assert_eq!(overlay(cx, &fx), None);
 
-    keys(cx, &fx, "ctrl-/");
+    keys(cx, &fx, "?");
     assert_eq!(overlay(cx, &fx), Some("cheatsheet"));
     click(cx, &fx, "cheatsheet-edit");
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
@@ -3878,7 +3790,7 @@ fn the_super_alt_split_keys_and_alt_m_chords_work_and_read_as_the_webview(cx: &m
     keys(cx, &fx, "alt-m d");
     assert_eq!(bars(cx), shown);
 
-    keys(cx, &fx, "ctrl-/");
+    keys(cx, &fx, "?");
     let texts = texts_in(cx, &fx, "cheatsheet");
     let meta = if cfg!(target_os = "macos") {
         "Cmd"

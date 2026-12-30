@@ -399,7 +399,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `theme.svelte.ts` — active theme state + CSS var application.
 - `user-theme-sheet.ts` — the user colour themes `<link>` (#1996): generation-guarded loads that swap in a new sheet only once it loaded; a failed load keeps the previous sheet and is logged. `app.html` adds generation 0 before the bundle.
 - `layout.svelte.ts` — eager layout-theme half (#1306): `layoutStore` paints `data-layout`/`data-layout-base`/`data-density` and injected layout sheets from a localStorage cache before mount, exposes the island arrangement, pane divider size, Details/List row heights and the applied `compact` density (#1878); `start()` follows `settings.layoutTheme` and `settings.compact` through the lazy controller.
-- `layout-controller.svelte.ts` — lazy layout-theme half (#1306): lists `layouts/`, resolves/falls back with one notice, loads the lazy built-in sheets (Hairline Ledger, Soft Cards) and, when `compact` is on, the compact density sheet after them (#1878), detects rule-less user CSS, generation-guards concurrent applications; used by the settings UI and layout picker.
+- `layout-controller.svelte.ts` — lazy layout-theme half (#1306): lists `layouts/`, resolves/falls back with one notice, loads the lazy built-in sheets (Hairline Ledger) and, when `compact` is on, the compact density sheet after them (#1878), detects rule-less user CSS, generation-guards concurrent applications; used by the settings UI and layout picker.
 - `config-watch.ts` — applies `config-file-changed` to the settings/theme stores; `handleConfigFileChanged` is the routing seam (#599).
 - `terminal.svelte.ts` — embedded terminal panel state (#139).
 - `site-demo-boot.ts` — site-demo build only: separate in-memory local/session storage, `hello`/`init` handshake with a same-origin parent (timeout → built-in fixtures), seeds the `domain/demo-boot.ts` plan, installs the fixture world (failing closed to the built-in fixtures) and demo shell, starts the bridge with the boot report.
@@ -812,7 +812,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `terminal.css` — Terminal (#2362), native app only (`explorer-gpui`'s `domain::layout`): titled 1px frames, monospace throughout, accent bars for the selection.
 - `bevel.css` — Bevel (#2388), native app only (`explorer-gpui`'s `domain::layout`): the 90s layout's edge, title-bar and well colours as `--layout-bevel-*`.
 - `compact-density.css` — compact density (#1878, formerly the Compact layout #1548): `:root[data-density="compact"]` rules injected after every layout sheet; shorter title bar, tabs, toolbar, status bar, header, sidebar entries, 22px Details rows and tighter List entries, tunable per layout with `--layout-compact-*`; lazy `?inline` sheet.
-- `soft-cards.css` — Soft Cards (#1548): opaque bordered cards, no shadows, 6px gaps, flat arrangement; lazy `?inline` sheet.
 
 ## src/lib/types/
 

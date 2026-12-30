@@ -752,7 +752,7 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
         2
     ));
     assert!(
-        !near(at(cx, front_layer_svg(&filled), 24.0, 38.6), folder, 8),
+        !near(at(cx, front_layer_svg(&filled), 24.0, 36.2), folder, 8),
         "the lip"
     );
 
@@ -781,7 +781,7 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
     );
 
     for outline in [false, true] {
-        let (x, y, _) = RepositoryGlyph::thumbnail().nodes()[2];
+        let (x, y, _) = RepositoryGlyph::thumbnail(outline).nodes()[2];
         let repo = front_layer_svg(&paint(outline, FolderDecoration::Repository));
         assert!(near(at(cx, repo, x, y), glyph, 4), "{outline}: the glyph");
         let link = front_layer_svg(&paint(outline, FolderDecoration::Linked));

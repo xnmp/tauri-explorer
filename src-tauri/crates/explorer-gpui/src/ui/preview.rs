@@ -80,6 +80,17 @@ const FRAME_GROUP: &str = "preview-frame";
 /// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
 const FOLDER_ROW: f32 = 24.0;
 
+/// The large card's close button's column, unzoomed as the button is.
+const CARD_EXIT: f32 = 44.;
+
+/// The height of [`PreviewView::render_info`]'s rows side by side with the
+/// header: `rows` lines of 11px text, 2px apart, in 8px of padding.
+fn info_height(rows: usize, tk: &Tokens) -> f32 {
+    let line = f32::from(tk.text_px(11. * 1.5)).ceil();
+    let rows = rows.max(2) as f32;
+    rows * line + (rows - 1.) * f32::from(tk.px(2.)) + 2. * f32::from(tk.px(8.)) + 2.
+}
+
 /// `--preview-info-inset`: the horizontal inset of the Preview chrome, its
 /// info rows and the plugins' Preview-info sections, so they line up
 /// (`PreviewPane.svelte`). 16px docked right, 12px in a top or bottom dock.
@@ -159,6 +170,11 @@ pub struct PreviewView {
     /// Fullscreen is drawn as a large card over the window, not all of it
     /// (#2435). Only while fullscreen, or about to be.
     modal: bool,
+    /// The large card was clicked and fills the window; leaving that goes
+    /// back to the card (#2616). Only while `modal`.
+    expanded: bool,
+    /// How wide the large card's content is, as last laid out.
+    card_width: std::cell::Cell<Pixels>,
     /// The large card has shown its content since it opened.
     revealed: std::cell::Cell<bool>,
     focus: FocusHandle,
@@ -312,6 +328,8 @@ impl PreviewView {
             generation: 0,
             fullscreen: false,
             modal: false,
+            expanded: false,
+            card_width: std::cell::Cell::new(px(0.)),
             revealed: Default::default(),
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
@@ -484,6 +502,11 @@ impl PreviewView {
         self.modal
     }
 
+    /// Whether it is drawn as a card, and has not been made to fill the window.
+    pub fn is_card(&self) -> bool {
+        self.modal && !self.expanded
+    }
+
     /// Fullscreen, or about to be: the card's file loads before it opens.
     fn is_large(&self) -> bool {
         self.fullscreen || self.modal
@@ -491,6 +514,7 @@ impl PreviewView {
 
     pub(super) fn set_modal(&mut self, on: bool) {
         self.modal = on;
+        self.expanded = false;
         self.revealed.set(false);
     }
 
@@ -628,6 +652,7 @@ impl PreviewView {
             // left: leave fullscreen and give the keyboard back to the list.
             if std::mem::take(&mut self.fullscreen) {
                 self.modal = false;
+                self.expanded = false;
                 cx.emit(PreviewEvent::ExitedFullscreen);
             }
         }
@@ -988,10 +1013,44 @@ impl PreviewView {
             }
         } else {
             self.modal = false;
+            self.expanded = false;
             cx.emit(PreviewEvent::ExitedFullscreen);
             self.fetch_missing_rendition(cx);
         }
         cx.notify();
+    }
+
+    /// Fills the window with what is previewed, from the pane or the large
+    /// card.
+    fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modal {
+            return self.set_fullscreen(true, window, cx);
+        }
+        self.expanded = true;
+        self.zoom = ZoomView::default();
+        self.drag = None;
+        cx.notify();
+    }
+
+    /// Goes back to where [`Self::fill_window`] was asked for; from the card
+    /// itself, closes it.
+    pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.expanded {
+            return self.set_fullscreen(false, window, cx);
+        }
+        self.expanded = false;
+        self.zoom = ZoomView::default();
+        self.drag = None;
+        cx.notify();
+    }
+
+    /// What a viewer's own full screen button or double click does.
+    fn toggle_fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen && !self.is_card() {
+            self.step_back(window, cx);
+        } else {
+            self.fill_window(window, cx);
+        }
     }
 
     /// Fetches the docked picture's rendition when its load ran fullscreen
@@ -1119,7 +1178,7 @@ impl PreviewView {
             }
         }
         match fullscreen_key(&ks.key, kind) {
-            Some(FullscreenKey::Exit) => self.set_fullscreen(false, window, cx),
+            Some(FullscreenKey::Exit) => self.step_back(window, cx),
             Some(FullscreenKey::Step(delta)) => cx.emit(PreviewEvent::StepSibling(delta)),
             Some(FullscreenKey::Scroll(dy)) => {
                 let off = self.text_scroll.offset();
@@ -1946,10 +2005,7 @@ impl PreviewView {
             let viewer = cx.new(|cx| pdf::PdfViewer::new(path, name, cx));
             let events =
                 cx.subscribe_in(&viewer, window, |this, _, event, window, cx| match *event {
-                    pdf::PdfEvent::ToggleFullscreen => {
-                        let on = !this.fullscreen;
-                        this.set_fullscreen(on, window, cx);
-                    }
+                    pdf::PdfEvent::ToggleFullscreen => this.toggle_fill(window, cx),
                     pdf::PdfEvent::StepSibling(delta) => cx.emit(PreviewEvent::StepSibling(delta)),
                 });
             self.pdf = Some((self.generation, viewer.clone(), events));
@@ -1978,8 +2034,7 @@ impl PreviewView {
             let events = cx.subscribe_in(&player, window, |this, player, event, window, cx| {
                 match *event {
                     video::VideoEvent::ToggleFullscreen => {
-                        let on = !this.fullscreen;
-                        this.set_fullscreen(on, window, cx);
+                        this.toggle_fill(window, cx);
                         // At once: the second click of a double click reads it.
                         let on = this.fullscreen;
                         player.update(cx, |p, _| p.set_fullscreen(on));
@@ -2369,8 +2424,7 @@ impl PreviewView {
                 let on_link = this.link_clicked.swap(false, Ordering::Relaxed);
                 // Leaving is always allowed; a folder listing never enters (#2197).
                 if e.click_count() == 2 && !on_link && (this.fullscreen || enters_fullscreen) {
-                    let on = !this.fullscreen;
-                    this.set_fullscreen(on, w, cx);
+                    this.toggle_fill(w, cx);
                 }
             }))
             .child(div().flex_1().min_h_0().flex().child(body))
@@ -2562,24 +2616,29 @@ impl PreviewView {
         let tk = Tokens::in_window(window, cx);
         let settings = AppState::get(cx).settings.clone();
         let position = dock_position(&settings, window);
-        let vertical = position.is_vertical() && !self.fullscreen;
+        // The large card has them in one row over its content, as a wide dock
+        // does (#2619).
+        let card = self.fullscreen && self.is_card();
+        let vertical = position.is_vertical() && !self.fullscreen || card;
         // Fullscreen hides the header and info rows so the content fills
         // the window (`.preview-pane.fullscreen .preview-header`).
         let show_info = settings.show_preview_info
             && (self.subject().is_some() || self.target().is_some())
-            && !self.fullscreen;
+            && (!self.fullscreen || card);
         let row_limit = vertical.then(|| {
-            let frame = self
-                .frame_bounds
-                .get()
-                .map_or(self.viewport.width, |b| b.size.width);
+            let frame = match card {
+                true => self.card_width.get(),
+                false => (self.frame_bounds.get()).map_or(self.viewport.width, |b| b.size.width),
+            };
             crate::domain::preview::vertical_header_limit(f32::from(frame) / tk.scale.max(0.01))
         });
         let header = show_info
             .then(|| self.render_header(row_limit, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
-        let sections = show_info
+        // The plugins' sections have no bound, and the card is its content's
+        // size.
+        let sections = (show_info && !card)
             .then(|| self.subject())
             .flatten()
             .map(|s| {
@@ -2644,7 +2703,7 @@ impl PreviewView {
                     keys: keyed::Keys::Button,
                     click: true,
                 };
-                let press = keyed::press(cx, |this, w, cx| this.set_fullscreen(false, w, cx));
+                let press = keyed::press(cx, |this, w, cx| this.step_back(w, cx));
                 let unzoomed = Tokens { scale: 1., ..tk };
                 // `.fullscreen-exit`: 28px, 12px from the corner, the
                 // subtle fill and control stroke. The fullscreen pane
@@ -2666,7 +2725,7 @@ impl PreviewView {
                     .cursor_pointer()
                     .text_color(tk.c(|t| t.text_secondary))
                     .bg(tk.c(|t| t.hover))
-                    .gtk_tooltip(match self.modal {
+                    .gtk_tooltip(match self.is_card() {
                         true => "Close (Esc)",
                         false => "Exit full screen (Esc)",
                     })
@@ -2689,7 +2748,18 @@ impl PreviewView {
                     .flex_none()
                     .w_full()
                     .children(header)
-                    .children(info),
+                    .children(info)
+                    // Clear of the card's close button.
+                    .when(card && show_info, |d| {
+                        let rule = tk.c(|t| t.divider);
+                        d.child(
+                            div()
+                                .flex_none()
+                                .w(px(CARD_EXIT))
+                                .border_b_1()
+                                .border_color(rule),
+                        )
+                    }),
             )
             .children(sections)
             .child(body)

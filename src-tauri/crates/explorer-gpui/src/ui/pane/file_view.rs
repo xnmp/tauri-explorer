@@ -692,6 +692,7 @@ impl PaneView {
                 ToastKind::Info,
                 format!("Double-click isn't available in {title} view. Press Enter to open."),
             )),
+            None if self.previews_on_double_click(path, false, cx) => {}
             None => match self.state.position_of(path) {
                 Some(pos) => self.open_position(pos, cx),
                 None => self.open_file(path.to_string(), cx),

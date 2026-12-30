@@ -624,7 +624,7 @@ pub struct LayoutTokens {
     /// the island or pane shows through).
     pub miller_fill: Rgba,
     /// The islands arrangement (`layout-theme.ts`: the base, not the CSS,
-    /// owns it): a single-pane tab without the sidebar hoists its Miller
+    /// owns it): a single-pane tab hoists its Miller
     /// columns into their own left island (`millerHoistedToIsland`, #434).
     pub hoists_miller: bool,
     /// How far a pane's corner rises round its folder title
@@ -1788,7 +1788,6 @@ impl LayoutTokens {
             app.color = c_app;
             if let Some(fill) = c_island {
                 for island in [
-                    &mut sidebar,
                     &mut panes,
                     &mut split_pane,
                     &mut split_active,
@@ -2635,9 +2634,10 @@ mod tests {
         let dark = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
         assert_eq!(dark.tab.lift, Some(Rgba(0, 0, 0, 140)));
         assert_eq!(dark.tab.key, Some(Rgba(0, 0, 0, 166)));
-        // The sidebar is the same material as the panes (#2503).
-        assert_eq!(t.sidebar.fill, t.panes.fill);
-        assert_eq!(t.sidebar.radius, 14.0);
+        // The sidebar lies on the window body (#2634).
+        assert_eq!(t.sidebar.fill, CLEAR);
+        assert_eq!((t.sidebar.radius, t.sidebar.border), (0.0, None));
+        assert!(t.sidebar.shadows.is_empty());
         // The preview body draws no divider of its own (`border-left: none`).
         assert_eq!(t.preview_rule, None);
         // Resize handles are the gutters (#1925): the strip reaches across
@@ -2980,7 +2980,7 @@ mod tests {
                 (got_island - want_island).abs() <= 0.015,
                 "dark {pct}% island alpha {got_island:.3} vs {want_island}"
             );
-            assert_eq!(t.sidebar.fill, t.panes.fill, "dark {pct}%");
+            assert_eq!(t.sidebar.fill, CLEAR, "dark {pct}%");
         }
 
         let light_55 = tokens(
@@ -3103,7 +3103,6 @@ mod tests {
             [
                 ("body", over_body(CLEAR)),
                 ("island", over_body(t.panes.fill)),
-                ("sidebar", over_body(t.sidebar.fill)),
             ]
         };
         for theme in ["light", "tahoe", "solarized-light", "dark"] {

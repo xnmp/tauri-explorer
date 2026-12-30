@@ -96,6 +96,42 @@ impl Artwork {
     }
 }
 
+/// A small folder's icon standing open, or as [`entry_icon`] draws it where
+/// a plugin's artwork takes its place.
+pub fn open_folder_icon(
+    tokens: &Tokens,
+    name: &str,
+    is_git_repo: bool,
+    is_symlink: bool,
+    size: f32,
+    cx: &App,
+) -> AnyElement {
+    let art = Artwork::for_entry(tokens, name, true, is_git_repo, is_symlink, size, cx);
+    let open = match &art {
+        Artwork::Entry(entry) => entry.open_svg().map(|svg| (entry.pack(), svg)),
+        _ => None,
+    };
+    let Some((pack, svg)) = open else {
+        return entry_icon(tokens, name, true, is_git_repo, is_symlink, size, cx);
+    };
+    let logical = (size * tokens.scale).round();
+    let side = match pack {
+        IconPack::Pixel => file_icons::pixel::whole_size(logical),
+        _ => logical,
+    };
+    let key = format!("open:{}", art.key());
+    div()
+        .id("open-folder")
+        .test_support()
+        .flex_none()
+        .size(px(logical))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(artwork_image(Artwork::Markup { key, svg }, side))
+        .into_any_element()
+}
+
 /// A glyph in `color`.
 pub fn glyph(name: &'static str, color: Rgba) -> Artwork {
     Artwork::Glyph {
@@ -325,6 +361,7 @@ mod glyph_tests {
             "menu-trash-delete",
             "menu-trash-open-system",
             "menu-open",
+            "menu-root",
             "menu-open-with",
             "menu-wallpaper",
             "menu-cut",

@@ -4,6 +4,7 @@
 //! so a slow scan for an old location can never overwrite a newer one.
 
 mod moved;
+mod navigate;
 
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
@@ -14,12 +15,13 @@ use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, Sor
 use explorer_platform::files::photo_info::PhotoInfo;
 
 use crate::domain::distinct_name::diff_points;
-use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
+use crate::domain::folder_peek::{self, ExpandedPaths, PeekCapability, PeekRow, TreePlace};
 use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
 use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow, SortValue};
+use crate::domain::miller_tree::Move;
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::photo_rows::Photo;
@@ -339,6 +341,11 @@ pub struct PaneState {
     /// This pane's Miller layer count, or `None` while it follows Settings
     /// (`millerLayersOverride`, #229, #1964).
     pub miller: Option<u8>,
+    /// The last Miller column is a folder tree (#2625): the view says so,
+    /// from the columns' count and the Folder Peek setting.
+    pub miller_tree: bool,
+    /// The folders open in that tree.
+    pub miller_open: ExpandedPaths,
     /// Whether this pane shows its address bar (#2387), or `None` while it
     /// follows Settings.
     pub address_bar: Option<bool>,
@@ -409,6 +416,8 @@ impl PaneState {
             peek_now: Instant::now(),
             settled: None,
             miller: None,
+            miller_tree: false,
+            miller_open: ExpandedPaths::default(),
             address_bar: None,
             row_metrics: RowMetrics::default(),
             tile_layout: TileLayout::default(),
@@ -501,19 +510,6 @@ impl PaneState {
         self.next_ticket - 1
     }
 
-    pub fn navigate(&mut self, path: &str) -> LoadRequest {
-        if path != self.path() || self.history.at_home().is_some() {
-            self.history.push(path);
-            self.leave_location();
-            return self.reload();
-        }
-        // The folder already shown: a fresh look at it, unfiltered.
-        self.close_filter();
-        let request = self.reload();
-        self.reselect = Some((request.ticket, self.selection.clone()));
-        request
-    }
-
     pub fn back(&mut self) -> Option<LoadRequest> {
         self.history.back()?;
         self.leave_location();
@@ -566,12 +562,8 @@ impl PaneState {
         Some(self.reload())
     }
 
-    pub fn up(&mut self) -> Option<LoadRequest> {
-        let parent = paths::parent(self.path())?;
-        Some(self.navigate(&parent))
-    }
-
     fn leave_location(&mut self) {
+        self.open_to_here();
         self.selection.reset();
         self.context_entry = None;
         self.edit = None;
@@ -594,7 +586,9 @@ impl PaneState {
         if self.pending.as_ref().map(|p| p.ticket) != Some(ticket) {
             return None;
         }
+        let root = self.root_after(ancestor, Move::Browse);
         self.history.replace_current(ancestor);
+        self.history.set_root(root);
         self.leave_location();
         Some(self.reload())
     }

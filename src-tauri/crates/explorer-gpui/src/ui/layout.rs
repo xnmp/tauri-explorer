@@ -274,8 +274,9 @@ pub struct Painted {
 pub fn painted(p: &Panel, under: Rgba, tk: &Tokens) -> Painted {
     // Over an opaque window body, composite `p.fill` over `under`; over a
     // translucent native-material body (`under.3 < 255`), paint `p.fill` with
-    // its own alpha so the window material shows through.
-    let fill = if under.3 < 255 {
+    // its own alpha so the window material shows through. A clear panel shows
+    // the body itself, which may be a gradient.
+    let fill = if under.3 < 255 || p.fill.3 == 0 {
         p.fill
     } else {
         over_any(p.fill, under)

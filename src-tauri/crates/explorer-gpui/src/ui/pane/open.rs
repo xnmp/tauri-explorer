@@ -31,7 +31,7 @@ impl PaneView {
         if self.bin_entry(&path).is_some() {
             self.explain_trashed_open(cx);
         } else if is_dir {
-            self.navigate(&path, cx);
+            self.navigate_as(&path, Move::Browse, cx);
         } else {
             self.open_file(path, cx);
         }
@@ -72,6 +72,8 @@ impl PaneView {
             .next();
         if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
             self.open_position(pos, cx);
+        } else if let Some(folder) = self.state.context_folder() {
+            self.browse_to(&folder, cx);
         } else {
             self.open_loose_selection(cx);
         }

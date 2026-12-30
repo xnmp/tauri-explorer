@@ -1,11 +1,26 @@
 //! Per-pane back/forward history.
 
+/// A place visited: its folder, and the root its Miller tree had there
+/// (`None` for the one its folder gives, `miller_tree::root_around`), which
+/// Back brings back with it (#2625).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Slot {
+    path: String,
+    root: Option<String>,
+}
+
+impl From<String> for Slot {
+    fn from(path: String) -> Self {
+        Slot { path, root: None }
+    }
+}
+
 /// Browser-style history: navigating clears the forward stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavHistory {
-    back: Vec<String>,
-    current: String,
-    forward: Vec<String>,
+    back: Vec<Slot>,
+    current: Slot,
+    forward: Vec<Slot>,
     /// The folder the home screen was opened from, where the first slot is
     /// that screen (#2516): its path is only where the pane stands then.
     home: Option<String>,
@@ -15,7 +30,7 @@ impl NavHistory {
     pub fn new(start: impl Into<String>) -> Self {
         Self {
             back: Vec::new(),
-            current: start.into(),
+            current: start.into().into(),
             forward: Vec::new(),
             home: None,
         }
@@ -24,8 +39,8 @@ impl NavHistory {
     /// Puts the home screen, opened from `from`, in the first slot: there
     /// now if `at` is all there is, else before everything visited.
     pub fn start_at_home(&mut self, at: &str, from: String) {
-        if self.current != at || !self.back.is_empty() {
-            self.back.insert(0, at.to_string());
+        if self.current.path != at || !self.back.is_empty() {
+            self.back.insert(0, at.to_string().into());
         }
         self.home = Some(from);
     }
@@ -46,7 +61,16 @@ impl NavHistory {
     }
 
     pub fn current(&self) -> &str {
-        &self.current
+        &self.current.path
+    }
+
+    /// The Miller tree's root here, where it was chosen or kept.
+    pub fn root(&self) -> Option<&str> {
+        self.current.root.as_deref()
+    }
+
+    pub fn set_root(&mut self, root: Option<String>) {
+        self.current.root = root;
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -61,10 +85,10 @@ impl NavHistory {
     /// home screen is no folder, not even the one the pane stands at.
     pub fn push(&mut self, path: impl Into<String>) {
         let path = path.into();
-        if path == self.current && self.at_home().is_none() {
+        if path == self.current.path && self.at_home().is_none() {
             return;
         }
-        let previous = std::mem::replace(&mut self.current, path);
+        let previous = std::mem::replace(&mut self.current, path.into());
         self.back.push(previous);
         self.forward.clear();
     }
@@ -72,8 +96,11 @@ impl NavHistory {
     /// Replaces the current location in place (a vanished folder's
     /// fallback): Back does not return to the folder that is gone.
     pub fn replace_current(&mut self, path: impl Into<String>) {
-        self.current = path.into();
-        let same = self.back.last() == Some(&self.current);
+        self.current = path.into().into();
+        let same = self
+            .back
+            .last()
+            .is_some_and(|b| b.path == self.current.path);
         if same && !self.is_home(self.back.len() - 1) {
             self.back.pop();
         }
@@ -83,14 +110,14 @@ impl NavHistory {
         let target = self.back.pop()?;
         let previous = std::mem::replace(&mut self.current, target);
         self.forward.push(previous);
-        Some(&self.current)
+        Some(&self.current.path)
     }
 
     pub fn forward(&mut self) -> Option<&str> {
         let target = self.forward.pop()?;
         let previous = std::mem::replace(&mut self.current, target);
         self.back.push(previous);
-        Some(&self.current)
+        Some(&self.current.path)
     }
 
     /// Every slot, oldest first, and the current slot's index.
@@ -98,9 +125,9 @@ impl NavHistory {
         let slots = self
             .back
             .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(self.current.as_str()))
-            .chain(self.forward.iter().rev().map(String::as_str))
+            .chain(std::iter::once(&self.current))
+            .chain(self.forward.iter().rev())
+            .map(|slot| slot.path.as_str())
             .collect();
         (slots, self.back.len())
     }
@@ -138,7 +165,7 @@ impl NavHistory {
         } else {
             return None;
         }
-        Some(&self.current)
+        Some(&self.current.path)
     }
 }
 
@@ -245,6 +272,22 @@ mod tests {
         h.push("/c");
         assert!(!h.can_go_forward());
         assert_eq!(h.back(), Some("/a"));
+    }
+
+    /// #2625: each slot keeps the root it had, however it is come back to.
+    #[test]
+    fn back_forward_and_the_popup_bring_back_a_places_root() {
+        let root = |h: &NavHistory| h.root().map(str::to_string);
+        let mut h = NavHistory::new("/h/docs/notes");
+        h.set_root(Some("/h/docs".into()));
+        h.push("/h/music");
+        assert_eq!(root(&h), None, "a new place has no root of its own");
+        h.back();
+        assert_eq!(root(&h).as_deref(), Some("/h/docs"));
+        h.forward();
+        assert_eq!(root(&h), None);
+        h.go_to(0);
+        assert_eq!(root(&h).as_deref(), Some("/h/docs"));
     }
 
     #[test]

@@ -67,6 +67,7 @@ pub mod media_length;
 pub mod menu;
 pub mod meta_sort;
 pub mod miller;
+pub mod miller_tree;
 pub mod naming;
 pub mod native_jobs;
 pub mod navigation;

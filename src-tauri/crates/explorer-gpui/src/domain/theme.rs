@@ -305,6 +305,11 @@ color_tokens! {
         /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
         /// outline, #797).
         focus_stroke: "focus-stroke-outer", 0x000000, 0xffffff;
+        /// `--tree-line`, `--tree-line-active`: the Miller tree's depth
+        /// lines, and the one of the group the pane is in (#2625). Unset,
+        /// they are the text colour let through.
+        tree_line: "tree-line", 0x1d1d1f / 0.16, 0xe8e8ed / 0.16;
+        tree_line_active: "tree-line-active", 0x1d1d1f / 0.5, 0xe8e8ed / 0.5;
     }
     /// `--system-*-text` and `--accent-text`: a status colour's text shade
     /// where a theme sets one, else the status colour itself.
@@ -606,7 +611,10 @@ impl ThemeTokens {
         let color = |name: &str, fallback: Rgba| own(name).unwrap_or(fallback);
         let base = tokens(def.dark);
         let folder = color("icon-folder", base.folder);
+        let text = color("text-primary", base.text_primary);
         ThemeTokens {
+            tree_line: text.mix_transparent(16.0),
+            tree_line_active: text.mix_transparent(50.0),
             git_badge: folder,
             git_badge_glyph: legible_on(
                 own("icon-git-badge").unwrap_or(folder),
@@ -869,6 +877,21 @@ mod tests {
             Rgba::hex(0x2e3440),
             "the bundled rule's other variables still apply"
         );
+    }
+
+    /// #2625: the Miller tree's depth lines show in every theme without
+    /// standing out, and the group the pane is in stands out from the rest.
+    #[test]
+    fn the_tree_lines_are_faint_and_the_groups_own_is_not() {
+        let catalog = ThemeCatalog::new(&[]);
+        for def in catalog.themes() {
+            let t = catalog.tokens(&def.id, false);
+            let ground = t.card.over(t.background);
+            let shown = |line: Rgba| line.over(ground).contrast(ground);
+            let (line, active) = (shown(t.tree_line), shown(t.tree_line_active));
+            assert!((1.15..2.0).contains(&line), "{}: {line:.2}", def.id);
+            assert!(active > line * 1.5, "{}: {active:.2}", def.id);
+        }
     }
 
     /// `FolderIcon.svelte`: a repository folder is `var(--icon-git-badge,

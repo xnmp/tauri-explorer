@@ -3,7 +3,7 @@
  *
  * Selecting the Floating Islands layout must apply the island arrangement
  * without any native backdrop: the layout base attribute is set, the native
- * backdrop capability is not, and the sidebar renders as a rounded island
+ * backdrop capability is not, and the panes render as a rounded island
  * over an opaque window.
  */
 import { test, expect, type Page } from "./fixtures";
@@ -22,22 +22,24 @@ test.describe("Floating islands (#277)", () => {
     await expect(html).toHaveAttribute("data-layout-base", "floating-islands");
     await expect(html).not.toHaveAttribute("data-native-backdrop");
 
-    // The sidebar renders as a rounded island (non-zero radius) over an
-    // opaque body: without native material nothing may be see-through.
-    const radius = await page
-      .locator(".sidebar-container")
-      .evaluate((el) => getComputedStyle(el).borderRadius);
-    expect(parseFloat(radius)).toBeGreaterThan(0);
+    // The panes render as a rounded island (non-zero radius) over an
+    // opaque body: without native material nothing may be see-through. The
+    // sidebar lies on that body (#2634).
+    const box = (region: string) => page
+      .locator(`[data-region="${region}"]`).first()
+      .evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { radius: parseFloat(style.borderRadius), fill: style.backgroundColor, shadow: style.boxShadow };
+      });
+    expect((await box("panes")).radius).toBeGreaterThan(0);
+    expect(await box("sidebar")).toEqual({ radius: 0, fill: "rgba(0, 0, 0, 0)", shadow: "none" });
     const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bodyBg).not.toBe("rgba(0, 0, 0, 0)");
 
     await applySettingsAndReload(page, { layoutTheme: "default" });
     await waitForEntries(page);
     await expect(html).toHaveAttribute("data-layout-base", "default");
-    const flatRadius = await page
-      .locator(".sidebar-container")
-      .evaluate((el) => getComputedStyle(el).borderRadius);
-    expect(parseFloat(flatRadius)).toBe(0);
+    expect((await box("panes")).radius).toBe(0);
   });
 });
 
@@ -566,7 +568,7 @@ test.describe("Active tab owns the window (#1734, #1785)", () => {
   /** Shown islands (each draws its own outline), in page CSS px with their computed outline styles. */
   async function shownIslands(page: Page) {
     return page.evaluate(() => [...document.querySelectorAll<HTMLElement>(
-      '[data-region="sidebar"], [data-region="panes"]:not([data-split]), [data-region="panes"][data-split] [data-region="pane"], [data-region="preview"], [data-region="miller-island"]',
+      '[data-region="panes"]:not([data-split]), [data-region="panes"][data-split] [data-region="pane"], [data-region="preview"], [data-region="miller-island"]',
     )].filter((el) => !el.closest(".retained") && el.checkVisibility({ visibilityProperty: true } as CheckVisibilityOptions)).map((el) => {
       const r = el.getBoundingClientRect();
       const style = getComputedStyle(el);
@@ -599,9 +601,9 @@ test.describe("Active tab owns the window (#1734, #1785)", () => {
   // base. The tab never opens an island's edge or squares its corners, even
   // with its foot over the gutter between two islands.
   const STANCES = [
-    { what: "the sidebar's gutter", count: 3, active: 1, split: false, islands: 2, settings: {} },
-    { what: "split panes' gutter", count: 3, active: 2, split: true, islands: 3, settings: {} },
-    { what: "the preview's gutter", count: 3, active: 2, split: false, islands: 3, settings: { showPreviewPane: true, previewPaneWidth: 500 } },
+    { what: "the Miller columns' gutter", count: 3, active: 1, split: false, islands: 2, settings: { millerLayers: 1 } },
+    { what: "split panes' gutter", count: 3, active: 2, split: true, islands: 2, settings: {} },
+    { what: "the preview's gutter", count: 3, active: 2, split: false, islands: 2, settings: { showPreviewPane: true, previewPaneWidth: 500 } },
   ] as const;
   for (const stance of STANCES) for (const theme of ["light", "dark"]) test(`islands keep their own top edges and corners with the tab over ${stance.what} (${theme})`, async ({ page }) => {
     await openIslands(page, { theme, count: stance.count, active: stance.active, settings: stance.settings });

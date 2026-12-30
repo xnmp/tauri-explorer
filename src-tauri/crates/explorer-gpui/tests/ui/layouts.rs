@@ -215,15 +215,15 @@ fn floating_islands_places_each_region_as_an_island(cx: &mut TestAppContext) {
             // quad cannot show them; their presence is the box's shadow
             // list, checked through its painted quad's corner and border).
             let (painted, scale) = quads(cx, &fx);
-            for (name, b) in [("sidebar", sidebar), ("panes", panes)] {
-                let (r, bw, stroked) = island_box(&painted, scale, b)
-                    .unwrap_or_else(|| panic!("{ctx}: the {name} island paints its box"));
-                assert!((r - 14.0 * z).abs() < 0.01, "{ctx}: {name} radius {r}");
-                // GPUI snaps a border to whole device pixels.
-                let device = (z * scale).round() / scale;
-                assert!((bw - device).abs() < 0.01, "{ctx}: {name} border {bw}");
-                assert!(stroked, "{ctx}: {name} border colour");
-            }
+            let (r, bw, stroked) = island_box(&painted, scale, panes)
+                .unwrap_or_else(|| panic!("{ctx}: the pane island paints its box"));
+            assert!((r - 14.0 * z).abs() < 0.01, "{ctx}: radius {r}");
+            // GPUI snaps a border to whole device pixels.
+            let device = (z * scale).round() / scale;
+            assert!((bw - device).abs() < 0.01, "{ctx}: border {bw}");
+            assert!(stroked, "{ctx}: border colour");
+            // The sidebar lies on the window body, with no box (#2634).
+            assert!(island_box(&painted, scale, sidebar).is_none(), "{ctx}");
         }
     }
 }
@@ -250,23 +250,18 @@ fn islands_keep_their_corners_and_gutters_clear(cx: &mut TestAppContext) {
         at(panes.left() - px(1.5), panes.top() + px(1.5)),
         "the pane island's corner is clear"
     );
-    // The sidebar's right edge is its island border, as its left edge is:
-    // no divider over it.
+    // Nothing marks the sidebar's right edge, as nothing does its left.
     let mid = sidebar.center().y;
     assert_eq!(
         at(sidebar.right() - px(0.5), mid),
         at(sidebar.left() + px(0.5), mid),
         "no resize line at rest"
     );
-    // Placed, as in the browser, from the island's padding box (inside
-    // its 1px border): 8px (`--resize-outward: var(--layout-gap)`) past
-    // it, 14px short of its ends, the grip 2.5px in from the strip's end.
+    // Placed, as in the browser, from the sidebar's box: 8px
+    // (`--resize-outward: var(--layout-gap)`) past it, 14px short of its
+    // ends, the grip 2.5px in from the strip's end.
     let strip = get(cx, &fx, "sidebar-resize");
-    let (right, top, bottom) = (
-        sidebar.right() - px(1.),
-        sidebar.top() + px(1.),
-        sidebar.bottom() - px(1.),
-    );
+    let (right, top, bottom) = (sidebar.right(), sidebar.top(), sidebar.bottom());
     assert!(
         near(strip.right() - right, 8.0),
         "the strip reaches across the gap: {strip:?}"
@@ -286,7 +281,7 @@ fn islands_keep_their_corners_and_gutters_clear(cx: &mut TestAppContext) {
 
 /// Every island's four corners show what lies outside it (the window body),
 /// not a child's square fill (GPUI cannot clip children to rounded
-/// corners): the sidebar, split panes, the preview and the terminal, at
+/// corners): the panes, the preview and the terminal, at
 /// 100% and 140%. Its terminal is sized as CSS `border-box` (its outline
 /// counts in its height), and the split gutter draws no divider line.
 #[gpui_kit::test]
@@ -296,7 +291,7 @@ fn every_island_keeps_its_four_corners_clear(cx: &mut TestAppContext) {
         for scenario in ["split and terminal", "preview"] {
             let fx = fixture(cx, 1200., FLOATING_ISLANDS_ID);
             set_zoom(cx, &fx, zoom);
-            let mut islands = vec![("sidebar", get(cx, &fx, "sidebar-container"))];
+            let mut islands = Vec::new();
             if scenario == "preview" {
                 run(cx, &fx, CommandId::TogglePreviewPane);
                 islands.push(("pane", get(cx, &fx, "pane-column")));
@@ -352,9 +347,9 @@ fn every_island_keeps_its_four_corners_clear(cx: &mut TestAppContext) {
             if scenario != "preview" {
                 // The gutter between the split panes is the window body, as
                 // the gap beside the sidebar is: no divider line.
-                let (a, b) = (islands[1].1, islands[2].1);
+                let (a, b) = (islands[0].1, islands[1].1);
                 let y = a.center().y;
-                let side = islands[0].1;
+                let side = get(cx, &fx, "sidebar-container");
                 let (g, s) = (
                     at(a.right() + (b.left() - a.right()) / 2.0, y),
                     at(side.right() + (a.left() - side.right()) / 2.0, y),
@@ -1563,12 +1558,19 @@ fn split_panes_each_have_their_own_navigation_bar(cx: &mut TestAppContext) {
     assert_eq!(active, 1, "a press on the bar's empty space");
 }
 
-/// Floating Islands without the sidebar hoists a lone pane's Miller
+/// Floating Islands hoists a lone pane's Miller
 /// columns into their own island on the left (`millerHoistedToIsland`,
 /// #434); a split keeps them inline in each pane (#1699), and so does a
 /// flat layout.
 #[gpui_kit::test]
-fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppContext) {
+fn floating_islands_hoists_a_lone_panes_miller_columns(cx: &mut TestAppContext) {
+    // Beside the sidebar as well (#2634), and inline in a split.
+    let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| s.miller_layers = 1);
+    let island = find(cx, &fx, "miller-island").expect("the Miller island");
+    let sidebar = get(cx, &fx, "sidebar-container");
+    assert!(near(island.left() - sidebar.right(), 8.0), "{island:?}");
+    run(cx, &fx, CommandId::SplitRight);
+    assert!(find(cx, &fx, "miller-island").is_none());
     let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| {
         s.show_sidebar = false;
         s.miller_layers = 1;
@@ -1644,7 +1646,7 @@ fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppCo
     let frame = get_id(cx, &fx, "pane-frame-1");
     let back = get(cx, &fx, "miller-1");
     assert!(back.left() >= frame.left() && back.right() <= frame.right());
-    // The sidebar shown, or a flat layout: inline.
+    // A flat layout: inline.
     let fx = fixture_with(cx, 1200., DEFAULT_ID, |s| {
         s.show_sidebar = false;
         s.miller_layers = 1;
@@ -1652,11 +1654,6 @@ fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppCo
     assert!(
         find(cx, &fx, "miller-island").is_none(),
         "Default stays inline"
-    );
-    let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| s.miller_layers = 1);
-    assert!(
-        find(cx, &fx, "miller-island").is_none(),
-        "the sidebar shown: inline"
     );
 }
 

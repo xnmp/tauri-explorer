@@ -7,6 +7,7 @@
 use crate::domain::file_types::{self, IconCategory};
 use crate::domain::theme::Rgba;
 
+mod open_folder;
 mod packs;
 pub mod pixel;
 pub use packs::*;

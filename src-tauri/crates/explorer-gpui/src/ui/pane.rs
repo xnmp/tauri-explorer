@@ -461,8 +461,8 @@ pub struct PaneView {
     /// Active layout tokens captured at the start of `PaneView::render`.
     layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
     /// The workspace draws this pane's Miller columns in its left island
-    /// (set each frame by `hoisted_miller`).
-    miller_hoisted: bool,
+    /// (set each frame by the workspace).
+    pub(crate) miller_hoisted: bool,
     /// The SCM panel's separator (`ScmPanel.svelte`).
     scm_resize: inline_panel::PanelResize,
     /// In-flight declarative `entryLineage` query for the current folder (#1431).

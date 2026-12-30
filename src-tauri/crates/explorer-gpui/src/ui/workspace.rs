@@ -72,6 +72,7 @@ mod file_picker;
 mod history_menu;
 mod home;
 mod large_preview;
+mod miller_island;
 mod notices;
 mod pane_drop;
 mod tabs;
@@ -5203,32 +5204,12 @@ impl Render for WorkspaceView {
         // own left island (`millerHoistedToIsland`, #434, #2634); a split
         // keeps them inline in each pane (#1699).
         let hoist = lt.hoists_miller && !split && !self.at_home(cx);
-        let mut hoisted = None;
         for id in &pane_ids {
-            let pane = self.panes[id].clone();
-            let el = pane.update(cx, |p, cx| {
+            self.panes[id].update(cx, |p, _| {
                 p.active = *id == active_id;
-                p.hoisted_miller(hoist && *id == active_id, &tk, &lt, window, cx)
+                p.miller_hoisted = hoist && *id == active_id;
             });
-            if *id == active_id {
-                hoisted = el;
-            }
         }
-        let miller_island = hoisted.map(|columns| {
-            let island = div()
-                .id("miller-island")
-                // Beside the pane, its file commands work from here too.
-                .key_context(actions::PANE)
-                .test_support()
-                .flex()
-                .flex_none()
-                .h_full()
-                .overflow_hidden();
-            let island = (self.pane_drop).record(island, active_id, lt.miller.border, &tk);
-            layout::panel(island, &lt.miller, lt.app.color, &tk)
-                .child(columns)
-                .into_any_element()
-        });
         let status = if settings.show_status_bar {
             Some(self.render_status(&tk, &lt, window, cx))
         } else {
@@ -5334,6 +5315,11 @@ impl Render for WorkspaceView {
         }
         .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
+        let body = div().flex().flex_col().flex_1().min_w_0().child(body);
+        let body = match hoist {
+            true => self.beside_miller_island(active_id, body, &settings, window, cx),
+            false => body,
+        };
         let terminal = self.render_terminal(&tk, &lt, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
@@ -5528,8 +5514,7 @@ impl Render for WorkspaceView {
                             .pl(tk.px(lt.inset[3]))
                             .gap(tk.px(lt.gap))
                             .children(sidebar_el)
-                            .children(miller_island)
-                            .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
+                            .child(body),
                     ),
             )
             .children(picker_footer)

@@ -2685,3 +2685,27 @@ fn bevel_dialogs_say_their_title_once(cx: &mut TestAppContext) {
     assert_eq!(titles, 1);
     assert!(find(cx, &fx, "modal-icon").is_some(), "the icon stays");
 }
+
+/// #2005, #2634: in a narrow window the Miller island gives way to the file
+/// list as columns inside the pane do, and comes back to its width with room.
+#[gpui_kit::test]
+fn a_narrow_window_shrinks_the_miller_island_before_the_list(cx: &mut TestAppContext) {
+    for (window, preview, shrinks) in [
+        (760., false, true),
+        (1400., false, false),
+        (1100., true, true),
+    ] {
+        let fx = fixture_with(cx, window, FLOATING_ISLANDS_ID, move |s| {
+            s.miller_layers = 1;
+            s.miller_width = 380.;
+            s.show_preview_pane = preview;
+        });
+        let island = find(cx, &fx, "miller-island").expect("the island");
+        let pane = get(cx, &fx, "pane-column");
+        let case = format!("{window}: {island:?} {pane:?}");
+        assert!(near(pane.left() - island.right(), 8.0), "{case}");
+        assert_eq!(island.size.width < px(370.), shrinks, "{case}");
+        assert!(island.size.width >= px(119.), "{case}");
+        assert!(pane.size.width >= px(200.), "{case}");
+    }
+}

@@ -283,7 +283,7 @@ impl PaneView {
     }
 
     /// The panel, or `None` when the pane shows no columns.
-    pub(super) fn render_miller(
+    pub(in crate::ui) fn render_miller(
         &mut self,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
@@ -539,22 +539,9 @@ impl PaneView {
 }
 
 impl PaneView {
-    /// The columns for the workspace's left island (`millerHoistedToIsland`,
-    /// #434): drawn there instead of inline while `hoist` holds.
-    pub fn hoisted_miller(
-        &mut self,
-        hoist: bool,
-        tk: &Tokens,
-        lt: &crate::domain::layout::LayoutTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.miller_hoisted = hoist;
-        if hoist {
-            self.render_miller(tk, lt, window, None, cx)
-        } else {
-            None
-        }
+    /// The width the columns are set to.
+    pub(in crate::ui) fn miller_width(&self, cx: &App) -> f32 {
+        self.panel_width(Panel::Miller, cx)
     }
 
     pub(super) fn miller_changes_seen(&self) -> u64 {

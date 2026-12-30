@@ -24,6 +24,7 @@ pub fn whole_size(size: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picture {
     Folder,
+    FolderOpen,
     Text,
     Code,
     Web,
@@ -60,6 +61,24 @@ const ART: &[(Picture, Grid)] = &[
         ".klyyyyyyyyyyYk.",
         ".kYYYYYYYYYYYYk.",
         "..kkkkkkkkkkkk..",
+        "................",
+        "................",
+    ]),
+    (Picture::FolderOpen, [
+        "................",
+        "..kkkkk.........",
+        ".klllllk........",
+        ".kyyyyyykkkkkk..",
+        ".klyyyyyyyyyyYk.",
+        ".klyyyyyyyyyyYk.",
+        ".klykkkkkkkkkkkk",
+        ".klykllllllllllk",
+        ".klklyyyyyyyyyYk",
+        ".klklyyyyyyyyyYk",
+        ".kklyyyyyyyyyYk.",
+        ".kklyyyyyyyyyYk.",
+        ".kYYYYYYYYYYYk..",
+        "..kkkkkkkkkkk...",
         "................",
         "................",
     ]),
@@ -469,9 +488,23 @@ pub struct Pixel {
 
 impl Pixel {
     pub fn of(t: &ThemeTokens, name: &str, is_dir: bool, decoration: FolderDecoration) -> Self {
+        Self::of_state(t, name, is_dir, decoration, false)
+    }
+
+    pub fn of_state(
+        t: &ThemeTokens,
+        name: &str,
+        is_dir: bool,
+        decoration: FolderDecoration,
+        open: bool,
+    ) -> Self {
         Pixel {
             picture: if is_dir {
-                Picture::Folder
+                if open {
+                    Picture::FolderOpen
+                } else {
+                    Picture::Folder
+                }
             } else {
                 Picture::of_file(name)
             },

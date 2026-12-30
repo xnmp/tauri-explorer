@@ -14,12 +14,13 @@ use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, Sor
 use explorer_platform::files::photo_info::PhotoInfo;
 
 use crate::domain::distinct_name::diff_points;
-use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
+use crate::domain::folder_peek::{self, ExpandedPaths, PeekCapability, PeekRow, TreePlace};
 use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
 use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow, SortValue};
+use crate::domain::miller::{self, NavKind};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::photo_rows::Photo;
@@ -339,6 +340,9 @@ pub struct PaneState {
     /// This pane's Miller layer count, or `None` while it follows Settings
     /// (`millerLayersOverride`, #229, #1964).
     pub miller: Option<u8>,
+    /// Expanded folders in this pane's Miller folder tree, separate from
+    /// Folder Peek in the file list (#2625).
+    pub miller_expanded: ExpandedPaths,
     /// Whether this pane shows its address bar (#2387), or `None` while it
     /// follows Settings.
     pub address_bar: Option<bool>,
@@ -409,6 +413,7 @@ impl PaneState {
             peek_now: Instant::now(),
             settled: None,
             miller: None,
+            miller_expanded: ExpandedPaths::default(),
             address_bar: None,
             row_metrics: RowMetrics::default(),
             tile_layout: TileLayout::default(),
@@ -464,6 +469,28 @@ impl PaneState {
         self.history.current()
     }
 
+    /// The Miller tree root active for the current history slot (#2625).
+    pub fn miller_root(&self) -> Option<&str> {
+        self.history.current_root()
+    }
+
+    /// Updates the current history slot's Miller tree root in place (#2625).
+    pub fn set_miller_root(&mut self, root: Option<String>) {
+        self.history.set_current_root(root);
+        self.expand_miller_ancestors();
+    }
+
+    /// Expands the current folder's parents inside the active Miller tree root
+    /// so it is visible in the tree.
+    pub fn expand_miller_ancestors(&mut self) {
+        let Some(root) = self.history.current_root() else {
+            return;
+        };
+        for ancestor in miller::ancestors_in_root(root, self.history.current()) {
+            self.miller_expanded.open(&ancestor);
+        }
+    }
+
     pub fn can_go_back(&self) -> bool {
         self.history.can_go_back()
     }
@@ -501,13 +528,24 @@ impl PaneState {
         self.next_ticket - 1
     }
 
+    /// Navigates as a jump (rebuilding the Miller tree root around `path`).
     pub fn navigate(&mut self, path: &str) -> LoadRequest {
+        self.navigate_with(path, NavKind::Jump)
+    }
+
+    /// Navigates to `path` with explicit [`NavKind`] for Miller tree root rules.
+    pub fn navigate_with(&mut self, path: &str, kind: NavKind) -> LoadRequest {
+        let root = miller::next_root(self.history.current_root(), path, kind);
         if path != self.path() || self.history.at_home().is_some() {
-            self.history.push(path);
+            self.history.push_with_root(path, root);
+            self.expand_miller_ancestors();
             self.leave_location();
             return self.reload();
         }
-        // The folder already shown: a fresh look at it, unfiltered.
+        // The folder already shown: update the root in place (e.g. clicking the
+        // current breadcrumb) and take a fresh look at it, unfiltered.
+        self.history.set_current_root(root);
+        self.expand_miller_ancestors();
         self.close_filter();
         let request = self.reload();
         self.reselect = Some((request.ticket, self.selection.clone()));
@@ -516,12 +554,14 @@ impl PaneState {
 
     pub fn back(&mut self) -> Option<LoadRequest> {
         self.history.back()?;
+        self.expand_miller_ancestors();
         self.leave_location();
         Some(self.reload())
     }
 
     pub fn forward(&mut self) -> Option<LoadRequest> {
         self.history.forward()?;
+        self.expand_miller_ancestors();
         self.leave_location();
         Some(self.reload())
     }
@@ -562,13 +602,14 @@ impl PaneState {
     /// current slot or one that no longer exists.
     pub fn go_to_history(&mut self, index: usize) -> Option<LoadRequest> {
         self.history.go_to(index)?;
+        self.expand_miller_ancestors();
         self.leave_location();
         Some(self.reload())
     }
 
     pub fn up(&mut self) -> Option<LoadRequest> {
         let parent = paths::parent(self.path())?;
-        Some(self.navigate(&parent))
+        Some(self.navigate_with(&parent, NavKind::Browse))
     }
 
     fn leave_location(&mut self) {
@@ -595,6 +636,7 @@ impl PaneState {
             return None;
         }
         self.history.replace_current(ancestor);
+        self.expand_miller_ancestors();
         self.leave_location();
         Some(self.reload())
     }

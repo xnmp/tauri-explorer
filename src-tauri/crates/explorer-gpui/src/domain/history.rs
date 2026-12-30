@@ -1,11 +1,31 @@
 //! Per-pane back/forward history.
 
+use crate::domain::miller::{self, NavKind};
+
+/// One visited location and the Miller tree root that was active there (#2625).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Slot {
+    path: String,
+    miller_root: Option<String>,
+}
+
+impl Slot {
+    fn new(path: String, miller_root: Option<String>) -> Self {
+        Self { path, miller_root }
+    }
+
+    fn default_for(path: String) -> Self {
+        let miller_root = miller::default_root(&path);
+        Self { path, miller_root }
+    }
+}
+
 /// Browser-style history: navigating clears the forward stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavHistory {
-    back: Vec<String>,
-    current: String,
-    forward: Vec<String>,
+    back: Vec<Slot>,
+    current: Slot,
+    forward: Vec<Slot>,
     /// The folder the home screen was opened from, where the first slot is
     /// that screen (#2516): its path is only where the pane stands then.
     home: Option<String>,
@@ -15,7 +35,7 @@ impl NavHistory {
     pub fn new(start: impl Into<String>) -> Self {
         Self {
             back: Vec::new(),
-            current: start.into(),
+            current: Slot::default_for(start.into()),
             forward: Vec::new(),
             home: None,
         }
@@ -24,8 +44,8 @@ impl NavHistory {
     /// Puts the home screen, opened from `from`, in the first slot: there
     /// now if `at` is all there is, else before everything visited.
     pub fn start_at_home(&mut self, at: &str, from: String) {
-        if self.current != at || !self.back.is_empty() {
-            self.back.insert(0, at.to_string());
+        if self.current.path != at || !self.back.is_empty() {
+            self.back.insert(0, Slot::default_for(at.to_string()));
         }
         self.home = Some(from);
     }
@@ -46,7 +66,18 @@ impl NavHistory {
     }
 
     pub fn current(&self) -> &str {
-        &self.current
+        &self.current.path
+    }
+
+    /// The Miller tree root saved for the current history slot.
+    pub fn current_root(&self) -> Option<&str> {
+        self.current.miller_root.as_deref()
+    }
+
+    /// Updates the current slot's Miller tree root in place without moving
+    /// the file list or altering the back/forward stacks.
+    pub fn set_current_root(&mut self, root: Option<String>) {
+        self.current.miller_root = root;
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -57,23 +88,37 @@ impl NavHistory {
         !self.forward.is_empty()
     }
 
-    /// Records a visit. Re-visiting the current location is a no-op; the
-    /// home screen is no folder, not even the one the pane stands at.
+    /// Records a visit (jump: rebuilds the Miller root around `path`).
+    /// Re-visiting the current location updates its root without clearing
+    /// forward; the home screen is no folder, not even the one the pane
+    /// stands at.
     pub fn push(&mut self, path: impl Into<String>) {
         let path = path.into();
-        if path == self.current && self.at_home().is_none() {
+        let root = miller::default_root(&path);
+        self.push_with_root(path, root);
+    }
+
+    /// Records a visit with an explicit Miller tree `root`.
+    pub fn push_with_root(&mut self, path: impl Into<String>, root: Option<String>) {
+        let path = path.into();
+        if path == self.current.path && self.at_home().is_none() {
+            self.current.miller_root = root;
             return;
         }
-        let previous = std::mem::replace(&mut self.current, path);
+        let previous = std::mem::replace(&mut self.current, Slot::new(path, root));
         self.back.push(previous);
         self.forward.clear();
     }
 
     /// Replaces the current location in place (a vanished folder's
-    /// fallback): Back does not return to the folder that is gone.
+    /// fallback): Back does not return to the folder that is gone. If the
+    /// vanished folder took the Miller root with it, the root rebuilds around
+    /// the fallback folder.
     pub fn replace_current(&mut self, path: impl Into<String>) {
-        self.current = path.into();
-        let same = self.back.last() == Some(&self.current);
+        let path = path.into();
+        let root = miller::next_root(self.current.miller_root.as_deref(), &path, NavKind::Browse);
+        self.current = Slot::new(path, root);
+        let same = self.back.last().map(|s| s.path.as_str()) == Some(self.current.path.as_str());
         if same && !self.is_home(self.back.len() - 1) {
             self.back.pop();
         }
@@ -83,14 +128,14 @@ impl NavHistory {
         let target = self.back.pop()?;
         let previous = std::mem::replace(&mut self.current, target);
         self.forward.push(previous);
-        Some(&self.current)
+        Some(&self.current.path)
     }
 
     pub fn forward(&mut self) -> Option<&str> {
         let target = self.forward.pop()?;
         let previous = std::mem::replace(&mut self.current, target);
         self.back.push(previous);
-        Some(&self.current)
+        Some(&self.current.path)
     }
 
     /// Every slot, oldest first, and the current slot's index.
@@ -98,9 +143,9 @@ impl NavHistory {
         let slots = self
             .back
             .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(self.current.as_str()))
-            .chain(self.forward.iter().rev().map(String::as_str))
+            .map(|s| s.path.as_str())
+            .chain(std::iter::once(self.current.path.as_str()))
+            .chain(self.forward.iter().rev().map(|s| s.path.as_str()))
             .collect();
         (slots, self.back.len())
     }
@@ -138,7 +183,7 @@ impl NavHistory {
         } else {
             return None;
         }
-        Some(&self.current)
+        Some(&self.current.path)
     }
 }
 
@@ -255,5 +300,57 @@ mod tests {
         h.replace_current("/a/b");
         assert_eq!(h.current(), "/a/b");
         assert_eq!(h.back(), Some("/a"), "the duplicate step is gone");
+    }
+
+    /// #2625: Back, Forward and the history menu always restore the saved
+    /// Miller root, even when the destination is inside the current root
+    /// (`~/docs/notes` → `~/music` → Back).
+    #[test]
+    fn back_forward_and_history_menu_restore_the_saved_miller_root() {
+        let mut h = NavHistory::new("/home/me/docs/notes");
+        assert_eq!(h.current_root(), Some("/home/me/docs"));
+        // Browsing deeper keeps the root `/home/me/docs`.
+        h.push_with_root(
+            "/home/me/docs/notes/2026",
+            Some("/home/me/docs".into()),
+        );
+        assert_eq!(h.current_root(), Some("/home/me/docs"));
+        // Jumping to ~/music sets root to `/home/me` (which contains `/home/me/docs`).
+        h.push("/home/me/music");
+        assert_eq!(h.current_root(), Some("/home/me"));
+        // Back MUST restore `/home/me/docs`, NOT leave root at `/home/me`.
+        assert_eq!(h.back(), Some("/home/me/docs/notes/2026"));
+        assert_eq!(h.current_root(), Some("/home/me/docs"));
+        // Forward restores `/home/me`.
+        assert_eq!(h.forward(), Some("/home/me/music"));
+        assert_eq!(h.current_root(), Some("/home/me"));
+        // Open as Root on a new folder pushes a slot whose Back restores the old root.
+        h.push_with_root(
+            "/home/me/music/jazz",
+            Some("/home/me/music/jazz".into()),
+        );
+        assert_eq!(h.current_root(), Some("/home/me/music/jazz"));
+        assert_eq!(h.back(), Some("/home/me/music"));
+        assert_eq!(h.current_root(), Some("/home/me"));
+        // History menu jump (`go_to`) restores the target slot's saved root.
+        assert_eq!(h.go_to(0), Some("/home/me/docs/notes"));
+        assert_eq!(h.current_root(), Some("/home/me/docs"));
+        assert_eq!(h.go_to(3), Some("/home/me/music/jazz"));
+        assert_eq!(h.current_root(), Some("/home/me/music/jazz"));
+    }
+
+    #[test]
+    fn replacing_a_vanished_root_rebuilds_around_the_fallback_folder() {
+        let mut h = NavHistory::new("/home/me/docs/notes");
+        assert_eq!(h.current_root(), Some("/home/me/docs"));
+        // Root `/home/me/docs` vanishes; pane falls back to `/home/me`.
+        h.replace_current("/home/me");
+        assert_eq!(h.current(), "/home/me");
+        assert_eq!(h.current_root(), Some("/home"));
+        // If only a child vanished and fallback is still inside root, root stays.
+        let mut h2 = NavHistory::new("/home/me/docs");
+        h2.push_with_root("/home/me/docs/notes/2026", Some("/home/me/docs".into()));
+        h2.replace_current("/home/me/docs/notes");
+        assert_eq!(h2.current_root(), Some("/home/me/docs"));
     }
 }

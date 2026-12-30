@@ -509,15 +509,35 @@ pub fn folder_svg(
     ink: &str,
     badge: Option<&str>,
 ) -> String {
+    folder_svg_state(pack, large, fill, decoration, ink, badge, false)
+}
+
+/// Like [`folder_svg`], drawing an open-folder silhouette when `open` is true
+/// (used by expanded folders in the Miller folder tree, #2625).
+pub fn folder_svg_state(
+    pack: IconPack,
+    large: bool,
+    fill: &str,
+    decoration: FolderDecoration,
+    ink: &str,
+    badge: Option<&str>,
+    open: bool,
+) -> String {
     let view = if large { 48 } else { 18 };
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{view}" height="{view}" viewBox="0 0 {view} {view}" fill="none">"#
     );
     let outline = pack == IconPack::Minimal;
     if outline {
-        let file = if large { "folder" } else { "folder-small" };
-        if let Some((_, attrs, body)) = symbol(Sprite::Minimal, file) {
-            svg.push_str(&format!("<g{attrs}>{body}</g>").replace("currentColor", fill));
+        if open && !large {
+            svg.push_str(&format!(
+                r#"<path d="M2.5 13.5V5.5C2.5 4.67 3.17 4 4 4H6.8L8.5 5.75H13.5C14.33 5.75 15 6.42 15 7.25V8.25" stroke="{fill}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 13.5L3.9 8.25H16L14.5 13.5C14.35 14.08 13.83 14.5 13.23 14.5H3.5C2.95 14.5 2.5 14.05 2.5 13.5Z" stroke="{fill}" stroke-width="1.25" stroke-linejoin="round"/>"#
+            ));
+        } else {
+            let file = if large { "folder" } else { "folder-small" };
+            if let Some((_, attrs, body)) = symbol(Sprite::Minimal, file) {
+                svg.push_str(&format!("<g{attrs}>{body}</g>").replace("currentColor", fill));
+            }
         }
     } else if large {
         if pack == IconPack::Classic {
@@ -532,6 +552,13 @@ pub fn folder_svg(
         if pack == IconPack::Classic {
             svg.push_str(r##"<path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V21.25H2V20Z" fill="#fff" opacity="0.25"/>"##);
         }
+    } else if open {
+        svg.push_str(&format!(
+            r#"<path d="M2 5.5C2 4.67 2.67 4 3.5 4H6.38C6.78 4 7.16 4.16 7.44 4.44L8.5 5.5H13.5C14.33 5.5 15 6.17 15 7V13C15 13.83 14.33 14.5 13.5 14.5H3.5C2.67 14.5 2 13.83 2 13V5.5Z" fill="{fill}" opacity="0.55"/>"#
+        ));
+        svg.push_str(&format!(
+            r#"<path d="M3.8 8.2H15.5C16.12 8.2 16.56 8.79 16.38 9.38L15.0 13.7C14.84 14.18 14.39 14.5 13.88 14.5H3.4C2.72 14.5 2.24 13.84 2.45 13.19L3.8 8.2Z" fill="{fill}"/>"#
+        ));
     } else {
         svg.push_str(&format!(r#"<path d="M2.5 7.5C2.5 6.94772 2.94772 6.5 3.5 6.5H14.5C15.0523 6.5 15.5 6.94772 15.5 7.5V12.5C15.5 13.6046 14.6046 14.5 13.5 14.5H4.5C3.39543 14.5 2.5 13.6046 2.5 12.5V7.5Z" fill="{fill}"/>"#));
         svg.push_str(&format!(r#"<path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 4.29289C8.30886 4.10536 8.56321 4 8.82843 4H13C13.8284 4 14.5 4.67157 14.5 5.5V6.5H2V5.5Z" fill="{fill}" opacity="0.6"/>"#));

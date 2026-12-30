@@ -47,7 +47,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::menus::{
     self, CompressSelection, CopyPath, CreateSymlink, ExtractArchive, FileMenu, HideSelection,
-    MenuModel, OpenInTerminal, SetWallpaper, ToggleBookmark, ToggleColumn,
+    MenuModel, OpenAsMillerRoot, OpenInTerminal, SetWallpaper, ToggleBookmark, ToggleColumn,
 };
 use crate::ui::scm::ScmPanel;
 use crate::ui::theme::{hsla, Tokens};
@@ -1272,6 +1272,7 @@ impl PaneView {
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
                     explorer_platform::recent_actions::record("nav:parent-fallback");
                     FocusRing::apply(this.client, RowFocusRing::row_refocused, cx);
+                    this.request_miller_reveal(request.path.clone());
                     cx.emit(PaneEvent::Navigated(request.path.clone()));
                     let landing = this.on_landing.take_if(|(t, _)| *t == ticket);
                     this.load(request, LoadOrigin::Navigate, cx);
@@ -1456,14 +1457,25 @@ impl PaneView {
         }
     }
 
-    /// Goes to `path`, or, with Auto-Enter Single Subfolder on, past the
-    /// chain of lone subfolders under it (`navigateTo`): the descent is read
-    /// first, so the view moves once and Back undoes the whole jump.
+    /// Goes to `path` as a jump (rebuilding the Miller tree root around it),
+    /// or, with Auto-Enter Single Subfolder on, past the chain of lone
+    /// subfolders under it (`navigateTo`): the descent is read first, so the
+    /// view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.navigate_with(path, crate::domain::miller::NavKind::Jump, cx);
+    }
+
+    /// Goes to `path` with explicit [`crate::domain::miller::NavKind`].
+    pub fn navigate_with(
+        &mut self,
+        path: &str,
+        kind: crate::domain::miller::NavKind,
+        cx: &mut Context<Self>,
+    ) {
         let wanted =
             AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
         if !wanted {
-            self.navigate_exact(path, cx);
+            self.commit_navigation_with(path, kind, cx);
             return;
         }
         let visibility = self.state.entry_visibility();
@@ -1475,7 +1487,7 @@ impl PaneView {
         self.descent = Some(cx.spawn(async move |this, cx| {
             let descent = read.await;
             this.update(cx, |this, cx| {
-                let ticket = this.commit_navigation(&descent.path, cx);
+                let ticket = this.commit_navigation_with(&descent.path, kind, cx);
                 this.on_landing = auto_enter::entered_toast(&descent)
                     .map(|text| (ticket, OnLanding::Entered(text)));
             })
@@ -1486,10 +1498,15 @@ impl PaneView {
     /// Goes to exactly `path`: breadcrumbs and the anchor, which jump to an
     /// ancestor only to look at it (`autoEnterSingleSubdir: false`).
     pub fn navigate_exact(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.commit_navigation(path, cx);
+        self.commit_navigation_with(path, crate::domain::miller::NavKind::Jump, cx);
     }
 
-    fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+    pub(super) fn commit_navigation_with(
+        &mut self,
+        path: &str,
+        kind: crate::domain::miller::NavKind,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.leave_home(cx);
         self.descent = None;
         self.on_landing = None;
@@ -1497,8 +1514,9 @@ impl PaneView {
         explorer_platform::recent_actions::record("nav:navigate");
         FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
         self.cancel_edit();
-        let request = self.state.navigate(path);
+        let request = self.state.navigate_with(path, kind);
         let ticket = request.ticket;
+        self.request_miller_reveal(request.path.clone());
         cx.emit(PaneEvent::Navigated(path.to_string()));
         self.start_load(request, cx);
         ticket
@@ -1513,6 +1531,7 @@ impl PaneView {
         if let Some(r) = self.state.back() {
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
+            self.request_miller_reveal(r.path.clone());
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -1525,6 +1544,7 @@ impl PaneView {
             self.leave_home(cx);
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
+            self.request_miller_reveal(r.path.clone());
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -1541,6 +1561,7 @@ impl PaneView {
         if let Some(r) = self.state.go_to_history(index) {
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
+            self.request_miller_reveal(r.path.clone());
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -1555,6 +1576,7 @@ impl PaneView {
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             // Going up selects the folder we came from.
             self.pending_select = vec![from];
+            self.request_miller_reveal(r.path.clone());
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.start_load(r, cx);
         }
@@ -1570,7 +1592,7 @@ impl PaneView {
         if self.bin_entry(&path).is_some() {
             self.explain_trashed_open(cx);
         } else if is_dir {
-            self.navigate(&path, cx);
+            self.navigate_with(&path, crate::domain::miller::NavKind::Browse, cx);
         } else {
             self.open_file(path, cx);
         }
@@ -1611,6 +1633,18 @@ impl PaneView {
             .next();
         if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
             self.open_position(pos, cx);
+        } else if let Some(folder) = self.state.context_folder() {
+            let kind = if self.miller_tree_enabled(cx)
+                && self
+                    .state
+                    .miller_root()
+                    .is_some_and(|root| folder != root && paths::is_within(&folder, root))
+            {
+                crate::domain::miller::NavKind::Browse
+            } else {
+                crate::domain::miller::NavKind::Jump
+            };
+            self.navigate_with(&folder, kind, cx);
         } else {
             self.open_loose_selection(cx);
         }
@@ -3548,7 +3582,7 @@ impl PaneView {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {
-            self.commit_navigation(&parent, cx)
+            self.commit_navigation_with(&parent, crate::domain::miller::NavKind::Jump, cx)
         };
         self.on_landing = Some((ticket, OnLanding::Revealed(path)));
         cx.notify();
@@ -3738,6 +3772,7 @@ impl PaneView {
         &mut self,
         at: Point<Pixels>,
         from_keyboard: bool,
+        miller_folder: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3745,7 +3780,9 @@ impl PaneView {
         if self.state.picking().is_some() || self.open_loose_menu(at, window, cx) {
             return;
         }
-        let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        let mut model = MenuModel::of(self, cx);
+        model.miller_folder = miller_folder.filter(|_| self.miller_tree_enabled(cx));
+        let entries = menus::file_menu_entries(&model, menus::hint(cx));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
         let menu = cx.new(|cx| FileMenu::new(entries, target, ring, window, cx));
@@ -3796,7 +3833,7 @@ impl PaneView {
                 )
             }
         };
-        self.open_file_menu(at, true, window, cx);
+        self.open_file_menu(at, true, None, window, cx);
     }
 
     fn background_mouse_down(
@@ -6917,6 +6954,9 @@ impl Render for PaneView {
             }))
             // The Recycle Bin's menu dispatches from the pane's menu layer.
             .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
+            .on_action(cx.listener(|this, a: &OpenAsMillerRoot, _, cx| {
+                this.open_as_miller_root(&a.0, cx);
+            }))
             // Pointer and wheel input take the scroll position over from a
             // keyboard reveal (`L:trace-virtual-viewport`).
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
@@ -6936,7 +6976,7 @@ impl Render for PaneView {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     this.background_mouse_down(e, w, cx);
-                    this.open_file_menu(e.position, false, w, cx);
+                    this.open_file_menu(e.position, false, None, w, cx);
                     w.prevent_default();
                 }),
             )

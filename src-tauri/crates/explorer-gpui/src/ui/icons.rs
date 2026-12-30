@@ -54,6 +54,21 @@ impl Artwork {
         size: f32,
         cx: &App,
     ) -> Self {
+        Self::for_entry_state(tokens, name, is_dir, is_git_repo, is_symlink, size, false, cx)
+    }
+
+    /// Like [`Self::for_entry`], drawing an open-folder icon when `is_dir && open`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_entry_state(
+        tokens: &Tokens,
+        name: &str,
+        is_dir: bool,
+        is_git_repo: bool,
+        is_symlink: bool,
+        size: f32,
+        open: bool,
+        cx: &App,
+    ) -> Self {
         // A plugin's artwork for the extension wins over every pack (#1523).
         let plugin = cx
             .try_global::<AppState>()
@@ -61,13 +76,14 @@ impl Artwork {
         if let Some(icon) = plugin {
             return Artwork::Plugin(icon.svg.clone());
         }
-        Artwork::Entry(EntryArt::of(
+        Artwork::Entry(EntryArt::of_state(
             tokens.icon_pack,
             &tokens.t,
             name,
             is_dir,
             FolderDecoration::of(is_symlink, is_git_repo),
             size > 24.0,
+            open,
         ))
     }
 
@@ -179,6 +195,21 @@ pub fn entry_icon(
     size: f32,
     cx: &App,
 ) -> AnyElement {
+    entry_icon_state(tokens, name, is_dir, is_git_repo, is_symlink, size, false, cx)
+}
+
+/// Like [`entry_icon`], drawing an open-folder icon when `is_dir && open`.
+#[allow(clippy::too_many_arguments)]
+pub fn entry_icon_state(
+    tokens: &Tokens,
+    name: &str,
+    is_dir: bool,
+    is_git_repo: bool,
+    is_symlink: bool,
+    size: f32,
+    open: bool,
+    cx: &App,
+) -> AnyElement {
     let logical = (size * tokens.scale).round();
     let marked = |id: String, child: AnyElement| {
         div()
@@ -189,7 +220,16 @@ pub fn entry_icon(
             .child(child)
             .into_any_element()
     };
-    let entry = match Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size, cx) {
+    let entry = match Artwork::for_entry_state(
+        tokens,
+        name,
+        is_dir,
+        is_git_repo,
+        is_symlink,
+        size,
+        open,
+        cx,
+    ) {
         Artwork::Entry(entry) => entry,
         plugin => {
             return marked(
@@ -325,6 +365,7 @@ mod glyph_tests {
             "menu-trash-delete",
             "menu-trash-open-system",
             "menu-open",
+            "menu-open-as-root",
             "menu-open-with",
             "menu-wallpaper",
             "menu-cut",

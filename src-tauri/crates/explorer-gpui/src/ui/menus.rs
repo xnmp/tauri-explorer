@@ -104,6 +104,11 @@ pub struct SetWallpaper(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct HideSelection(pub bool);
 
+/// Makes the folder the Miller tree's root and opens it (#2625).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct OpenAsMillerRoot(pub String);
+
 /// What a menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
@@ -244,6 +249,10 @@ pub struct MenuModel {
     pub lineage_providers: Vec<(String, String, bool)>,
     /// Platform OS for platform-gated actions such as Open with… (#2199).
     pub os: crate::domain::titlebar::WindowOs,
+    /// Folder right-clicked in a Miller column while Folder Peek is on:
+    /// offers "Open as Root" even if that folder was part of a file-list
+    /// multi-selection (#2625).
+    pub miller_folder: Option<String>,
 }
 
 impl MenuModel {
@@ -328,6 +337,7 @@ impl MenuModel {
                     .collect()
             },
             os: state.window_os,
+            miller_folder: None,
         }
     }
 }
@@ -573,6 +583,15 @@ pub fn file_menu_entries(
                 .icon("menu-wallpaper"),
             ));
         }
+    }
+    if let Some(path) = &model.miller_folder {
+        out.push(Item(
+            MenuItem::new(
+                "Open as Root",
+                MenuCommand::action(OpenAsMillerRoot(path.clone())),
+            )
+            .icon("menu-open-as-root"),
+        ));
     }
     if let Some(path) = folder {
         let (label, icon) = if model.bookmarked {
@@ -2009,6 +2028,7 @@ mod tests {
             file_views: Vec::new(),
             lineage_providers: Vec::new(),
             os: crate::domain::titlebar::WindowOs::current(),
+            miller_folder: None,
         }
     }
 
@@ -2033,6 +2053,40 @@ mod tests {
             assert_eq!(day.checked, Some(grouped));
             assert_eq!(day.command, MenuCommand::run(sort));
         }
+    }
+
+    /// #2625: "Open as Root" appears only for a folder right-clicked in a
+    /// Miller column (even when part of a file-list multi-selection), never
+    /// from the file list.
+    #[test]
+    fn open_as_root_is_offered_only_for_miller_folders() {
+        let list_folder = file_menu_entries(&model(&[("/a/notes", true)]), |_| None);
+        assert!(!labels(&list_folder).contains(&"Open as Root".to_string()));
+
+        let miller_folder = file_menu_entries(
+            &MenuModel {
+                miller_folder: Some("/a/notes".into()),
+                ..model(&[("/a/notes", true)])
+            },
+            |_| None,
+        );
+        let row = item(&miller_folder, "Open as Root");
+        assert_eq!(
+            row.command,
+            MenuCommand::action(super::OpenAsMillerRoot("/a/notes".into()))
+        );
+
+        let multi_with_miller = file_menu_entries(
+            &MenuModel {
+                miller_folder: Some("/a/notes".into()),
+                ..model(&[("/a/notes", true), ("/a/other.txt", false)])
+            },
+            |_| None,
+        );
+        assert_eq!(
+            item(&multi_with_miller, "Open as Root").command,
+            MenuCommand::action(super::OpenAsMillerRoot("/a/notes".into()))
+        );
     }
 
     /// `ContextMenu.svelte` in the Trash (`state/trash-location.ts`): for a

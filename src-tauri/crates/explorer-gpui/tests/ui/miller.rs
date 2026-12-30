@@ -182,6 +182,9 @@ fn texts_in(cx: &mut TestAppContext, fx: &Fixture, bounds: Bounds<Pixels>) -> Ve
             .collect()
     });
     found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    // `distinct_text::name` attaches test_text on both its outer sizing box
+    // and its inner fitted text at the same y when `diff_at > 0`.
+    found.dedup_by(|a, b| (f32::from(a.0) - f32::from(b.0)).abs() < 1.0 && a.1 == b.1);
     found.into_iter().map(|(_, t)| t).collect()
 }
 
@@ -898,14 +901,15 @@ fn a_column_folders_menu_cuts_it_and_paste_moves_it_out_of_its_column(cx: &mut T
 }
 
 /// RM-17 (`preview-command.spec` "Miller folder Enter/Space navigates
-/// independently of the selected file"): with a file selected in the list,
-/// Enter or Space on a focused column folder goes into that folder; it
-/// neither opens the file nor shows the preview. Shift+Tab from the list
-/// reaches the entries, which then show the focus ring.
+/// independently of the selected file"): with Folder Peek off (flat Miller
+/// columns) and a file selected in the list, Enter or Space on a focused
+/// column folder goes into that folder; it neither opens the file nor shows
+/// the preview. Shift+Tab from the list reaches the entries, which then show
+/// the focus ring.
 #[gpui_kit::test]
 fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &mut TestAppContext) {
     for key in ["enter", "space"] {
-        let fx = fixture(cx);
+        let fx = fixture_with(cx, |s| s.folder_peek = false);
         run(cx, &fx, CommandId::MillerLayers1);
         let leaf = fx.root.join("a/b/c/leaf.txt");
         with_window(cx, &fx, |w, cx| w.click(list_entry_id(&leaf), cx));
@@ -998,12 +1002,12 @@ fn a_folder_made_while_a_columns_watch_registers_shows(cx: &mut TestAppContext) 
     );
 }
 
-/// RM-17: Tab walks forward through the column's entries and out of them
-/// (no focus trap): from the first folder to the next, and from the last
-/// to whatever follows the panel.
+/// RM-17: with Folder Peek off (flat Miller columns), Tab walks forward
+/// through the column's entries and out of them (no focus trap): from the
+/// first folder to the next, and from the last to whatever follows the panel.
 #[gpui_kit::test]
 fn tab_walks_through_the_column_entries_and_out(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_with(cx, |s| s.folder_peek = false);
     run(cx, &fx, CommandId::MillerLayers1);
     let (c, empty) = (s(&fx.root.join("a/b/c")), s(&fx.root.join("a/b/empty")));
     let focused = |cx: &mut TestAppContext, path: &str| {
@@ -1064,19 +1068,18 @@ fn a_column_shown_while_its_read_is_in_flight_hears_what_that_read_missed(cx: &m
 
 /// RN-7 / DV-TAB-1: the panel's separator (`MillerColumns.svelte`'s
 /// `ResizeHandle`, `role="separator" tabindex="0"` after the columns) is
-/// the Tab stop after the last entry, drawing its ring; Left and Right step
-/// the width by 10px and Home and End jump to its bounds
+/// the Tab stop after the last column (the tree's single stop with Folder
+/// Peek on, or the last entry with it off), drawing its ring; Left and Right
+/// step the width by 10px and Home and End jump to its bounds
 /// (`resizeSizeFromKey`), saved as the preference.
 #[gpui_kit::test]
 fn tab_reaches_the_columns_separator_and_its_keys_resize_the_panel(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::MillerLayers1);
     let pane = pane_id(cx, &fx);
-    let empty = s(&fx.root.join("a/b/empty"));
     let handle = fx
         .ws
-        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_focus(&empty));
-    let handle = handle.expect("the last entry's focus");
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_tree_focus());
     with_window(cx, &fx, move |w, cx| handle.focus(w, cx));
     settle(cx, &fx);
     let ring = |cx: &mut TestAppContext| {
@@ -1116,4 +1119,724 @@ fn tab_reaches_the_columns_separator_and_its_keys_resize_the_panel(cx: &mut Test
         s(&fx.root.join("a/b/c")),
         "its keys navigate nowhere"
     );
+}
+
+// ── Miller folder tree (#2625) ──────────────────────────────────────────────
+
+/// Fixture matching the issue's layout:
+///   home/{docs/{archive/, notes/{2025/, 2026/{drafts/, january.md}}, photos/},
+///         music/{jazz/, rock/}}
+fn tree_fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    for d in [
+        "home/docs/archive",
+        "home/docs/notes/2025",
+        "home/docs/notes/2026/drafts",
+        "home/docs/photos",
+        "home/music/jazz",
+        "home/music/rock",
+    ] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    fs::write(root.join("home/docs/notes/2026/january.md"), "jan").unwrap();
+    fs::write(root.join("home/docs/notes/2026/february.md"), "feb").unwrap();
+    fs::write(root.join("home/docs/readme.txt"), "hi").unwrap();
+    let start = s(&root.join("home/docs/notes"));
+    let watcher = ManualWatcher::default();
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = opened.clone();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
+        state.settings.miller_layers = 2;
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = s(&root.join("home"));
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(move |p: &Path, _: Option<u32>| {
+            log.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+        opened,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn menu_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let want = ElementId::from(SharedString::from("popup-menu"));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// #2625: clicking a folder in the tree opens it and expands it; clicking the
+/// current folder toggles expansion; double-clicking opens once without
+/// collapsing; files never appear in the tree; no carets appear even with
+/// `folder_peek_carets` on; tree expansion is separate from file-list peeks.
+#[gpui_kit::test]
+fn miller_tree_clicking_expanding_double_click_and_separate_peeks(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |s| s.folder_peek_carets = true);
+    let docs = fx.root.join("home/docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+    let drafts = y2026.join("drafts");
+    let photos = docs.join("photos");
+
+    // Initial state: outer col = HOME, last col = DOCS (folders only, no readme.txt).
+    assert_eq!(column_texts(cx, &fx, 0), ["HOME", "docs", "music"]);
+    assert_eq!(column_texts(cx, &fx, 1), ["DOCS", "archive", "notes", "photos"]);
+    assert!(
+        find(cx, &fx, id(format!("caret-{}", s(&notes)))).is_none(),
+        "no carets in the tree even when Show Folder Peek Carets is on"
+    );
+
+    // Clicking the current folder (`notes`) expands it without moving the file list.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(
+        column_texts(cx, &fx, 1),
+        ["DOCS", "archive", "notes", "2025", "2026", "photos"]
+    );
+    // Separate from file-list Folder Peek: `notes` is expanded in tree, not in file-list peek.
+    assert!(pane_state(cx, &fx, |st| st.miller_expanded.contains(&s(&notes))));
+    assert!(pane_state(cx, &fx, |st| !st.is_expanded(&s(&notes))));
+
+    // Double-clicking an unopened folder (`2026`) opens it ONCE and keeps it expanded
+    // (the second click must not collapse it); files (`january.md`) are never shown.
+    with_window(cx, &fx, |w, cx| w.double_click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert_eq!(
+        column_texts(cx, &fx, 1),
+        ["DOCS", "archive", "notes", "2025", "2026", "drafts", "photos"],
+        "2026 opened and stayed expanded, showing drafts/ only (no .md files)"
+    );
+    assert_eq!(column_texts(cx, &fx, 0)[0], "HOME", "root stayed at DOCS");
+
+    // Clicking the folder you are already in (`2026`) collapses it, then expands it again.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert!(find(cx, &fx, entry_id(&drafts)).is_none(), "collapsed");
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, entry_id(&drafts)).is_some(), "expanded again");
+
+    // Clicking a different folder (`photos`) opens it in the file list and keeps root DOCS.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&photos), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&photos));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+}
+
+/// #2625: every row of the root table in the live UI, including the
+/// `~/docs/notes` → `~/music` → Back case, Forward, the history menu, Up to
+/// root (highlighting the column header) and Up above root, clicking the
+/// current breadcrumb without moving the file list, and clicking an outer
+/// column.
+#[gpui_kit::test]
+fn miller_tree_root_rules_back_forward_history_menu_and_breadcrumbs(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |_| {});
+    let pane = pane_id(cx, &fx);
+    let home = fx.root.join("home");
+    let docs = home.join("docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+    let drafts = y2026.join("drafts");
+    let music = home.join("music");
+
+    // 1. Open from file list: double-click `2026`, then `drafts` -> root stays DOCS,
+    // parents (`notes`, `2026`) auto-expand in the tree.
+    with_window(cx, &fx, |w, cx| w.double_click(list_entry_id(&y2026), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+    assert!(find(cx, &fx, entry_id(&y2026)).is_some(), "notes auto-expanded");
+
+    with_window(cx, &fx, |w, cx| w.double_click(list_entry_id(&drafts), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&drafts));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+    assert!(find(cx, &fx, entry_id(&drafts)).is_some(), "2026 auto-expanded");
+
+    // 2. Back never moves the root while browsing inside the tree.
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+
+    // 3. Up within root (`2026` -> `notes`) and Up to root (`notes` -> `docs`):
+    // root stays DOCS; in root itself, the DOCS column header is highlighted.
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&docs));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS", "Up to root keeps root");
+    let header_selected = with_window(cx, &fx, |w, _| {
+        w.try_find(id(format!("miller-header-{pane}-1")))
+            .and_then(|e| e.selected())
+    });
+    assert_eq!(header_selected, Some(true), "root header highlighted");
+
+    // 4. Up above root (`docs` -> `home`): rebuilt around `home`.
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&home));
+    assert_ne!(column_texts(cx, &fx, 1)[0], "DOCS", "rebuilt around home");
+
+    // 5. Return to `notes` (with root `docs`), then jump to `~/music` (root `home`),
+    // then Back: Back MUST restore root `docs` even though `docs/notes` is inside `home`!
+    run(cx, &fx, CommandId::GoBack); // docs (root docs)
+    run(cx, &fx, CommandId::GoBack); // notes (root docs)
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+    navigate(cx, &fx, &music); // Jump -> root becomes HOME
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&music));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "HOME");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(
+        column_texts(cx, &fx, 1)[0],
+        "DOCS",
+        "Back restores saved root DOCS, not HOME"
+    );
+    // Forward restores `music` with root HOME.
+    run(cx, &fx, CommandId::GoForward);
+    assert_eq!(column_texts(cx, &fx, 1)[0], "HOME");
+
+    // 6. History menu (`go_to_history`) restores the saved root as Back does.
+    let notes_slot = pane_state(cx, &fx, |st| {
+        st.history_menu()
+            .into_iter()
+            .find(|i| i.path == s(&notes))
+            .unwrap()
+            .index
+    });
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.go_to_history(notes_slot, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+
+    // 7. Clicking a folder in an outer column (`music` in HOME) rebuilds around it.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&music), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&music));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "HOME");
+
+    // 8. Jump to a folder already in the tree (e.g. breadcrumb / Ctrl+P) rebuilds
+    // around it, and clicking the breadcrumb of the current folder moves the root
+    // in to its parent without moving the file list.
+    run(cx, &fx, CommandId::GoBack); // notes (root DOCS)
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&y2026), cx)); // browse -> root stays DOCS
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+    // Click breadcrumb for `2026` (the current folder: ~ > docs(0) > notes(1) > 2026(2)):
+    // file list stays on `2026`, root moves in to `notes`.
+    with_window(cx, &fx, |w, cx| w.click("crumb-2", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.path().to_string()),
+        s(&y2026),
+        "file list does not move"
+    );
+    assert_eq!(
+        column_texts(cx, &fx, 1)[0],
+        "NOTES",
+        "clicking current breadcrumb moves root in to its parent"
+    );
+}
+
+/// #2625: "Open as Root" appears in the right-click menu of a folder in any
+/// Miller column (outer or tree), and only there (never in the file list, and
+/// never when Folder Peek is off). It sets the root and opens the folder, Back
+/// undoes both, and when already in that folder only the root changes.
+#[gpui_kit::test]
+fn miller_tree_open_as_root_and_menu_scope(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |_| {});
+    let home = fx.root.join("home");
+    let docs = home.join("docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+    let music = home.join("music");
+
+    // Right-click a folder in the file list: NO "Open as Root".
+    with_window(cx, &fx, |w, cx| w.right_click(list_entry_id(&y2026), cx));
+    settle(cx, &fx);
+    assert!(
+        !menu_labels(cx, &fx).contains(&"Open as Root".into()),
+        "file list must not offer Open as Root"
+    );
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+
+    // Right-click a folder in the tree (`notes`, which we are ALREADY in):
+    // "Open as Root" changes only the root (file list stays on `notes`).
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    assert!(menu_labels(cx, &fx).contains(&"Open as Root".into()));
+    menu_click(cx, &fx, "Open as Root");
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "NOTES");
+    assert!(!pane_state(cx, &fx, |st| st.can_go_back()), "same folder: no extra history step");
+
+    // Right-click a different folder in the tree (`2026`) -> Open as Root:
+    // opens `2026` AND sets root to `2026`; Back undoes BOTH!
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+    menu_click(cx, &fx, "Open as Root");
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "2026");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "NOTES", "Back restored both folder and root");
+
+    // Right-click a folder in an OUTER column (`docs` in HOME -> reset first so HOME is outer):
+    navigate(cx, &fx, &notes); // root = DOCS, outer = HOME (contains music)
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&music), cx));
+    settle(cx, &fx);
+    assert!(menu_labels(cx, &fx).contains(&"Open as Root".into()));
+    menu_click(cx, &fx, "Open as Root");
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&music));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "MUSIC");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert_eq!(column_texts(cx, &fx, 1)[0], "DOCS");
+
+    // With Folder Peek off, Miller columns do NOT offer "Open as Root".
+    settings(cx, &fx, |s| s.folder_peek = false);
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    assert!(
+        !menu_labels(cx, &fx).contains(&"Open as Root".into()),
+        "Folder Peek off: Miller columns unchanged"
+    );
+}
+
+/// #2625: keyboard navigation when the tree has focus (one Tab stop, Up/Down,
+/// Home/End, Right expands then moves to first child, Left collapses then moves
+/// to parent, Left/Right never change the file list, Enter/Space activate like
+/// click, and collapsing a folder containing the current one leaves the file
+/// list alone while outlining the nearest visible parent).
+#[gpui_kit::test]
+fn miller_tree_keyboard_and_collapsed_ancestor_outline(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |s| s.miller_layers = 1);
+    let docs = fx.root.join("home/docs");
+    let archive = docs.join("archive");
+    let notes = docs.join("notes");
+    let y2025 = notes.join("2025");
+    let y2026 = notes.join("2026");
+    let drafts = y2026.join("drafts");
+    let photos = docs.join("photos");
+
+    let tree_focus = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_tree_focus());
+    let tree_focused = |cx: &mut TestAppContext| {
+        let h = tree_focus.clone();
+        with_window(cx, &fx, move |w, _| h.is_focused(w))
+    };
+
+    // Focus the tree directly; Tab leaves in ONE step (single Tab stop).
+    with_window(cx, &fx, {
+        let h = tree_focus.clone();
+        move |w, cx| h.focus(w, cx)
+    });
+    settle(cx, &fx);
+    assert!(tree_focused(cx));
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(!tree_focused(cx), "tree is one Tab stop, not one per folder");
+
+    // Shift+Tab back into the tree.
+    cx.simulate_keystrokes(fx.handle, "shift-tab");
+    settle(cx, &fx);
+    assert!(tree_focused(cx));
+
+    // Right expands `notes` WITHOUT changing the file list.
+    cx.simulate_keystrokes(fx.handle, "right");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+    assert!(find(cx, &fx, entry_id(&y2025)).is_some(), "Right expanded notes");
+
+    // Right again moves cursor to first child (`2025`), still without changing file list.
+    cx.simulate_keystrokes(fx.handle, "right");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&notes));
+
+    // Down moves to `2026`, Enter activates (opens `2026` and expands it).
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&y2026));
+    assert!(find(cx, &fx, entry_id(&drafts)).is_some(), "Enter expanded 2026");
+
+    // Right moves to `drafts`, Space opens `drafts` without opening preview.
+    cx.simulate_keystrokes(fx.handle, "right");
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "space");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&drafts));
+    assert!(with_window(cx, &fx, |w, _| w.try_find("preview-pane").is_none()));
+
+    // Left on collapsed `drafts` moves to parent `2026` (file list stays `drafts`).
+    cx.simulate_keystrokes(fx.handle, "left"); // collapses drafts (it was opened on Space)
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "left"); // moves to parent 2026
+    settle(cx, &fx);
+    // Left on expanded `2026` collapses it: file list MUST stay on `drafts`!
+    cx.simulate_keystrokes(fx.handle, "left");
+    settle(cx, &fx);
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.path().to_string()),
+        s(&drafts),
+        "collapsing a folder containing the current one leaves the file list alone"
+    );
+    assert!(find(cx, &fx, entry_id(&drafts)).is_none());
+    // `2026` is now the nearest visible parent and gets an accent outline.
+    let y2026_bounds = find(cx, &fx, entry_id(&y2026)).expect("2026 visible");
+    let accent = cx.read(|cx| ui::theme::Tokens::get(cx).t.accent);
+    let accent_hsla: gpui_kit::Hsla = gpui_kit::Rgba {
+        r: accent.0 as f32 / 255.0,
+        g: accent.1 as f32 / 255.0,
+        b: accent.2 as f32 / 255.0,
+        a: accent.3 as f32 / 255.0,
+    }
+    .into();
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let has_outline = quads.iter().any(|q| {
+        (q.bounds.origin.y.0 / scale - f32::from(y2026_bounds.origin.y)).abs() < 2.0
+            && q.border_color == accent_hsla
+    });
+    assert!(has_outline, "collapsed ancestor `2026` gets an accent outline");
+
+    // Home / End move to `archive` / `photos` without changing file list.
+    cx.simulate_keystrokes(fx.handle, "home");
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&archive));
+
+    cx.simulate_keystrokes(fx.handle, "end");
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&photos));
+}
+
+/// #2625: two split panes keep separate roots and separate expanded folders.
+#[gpui_kit::test]
+fn miller_tree_two_panes_keep_separate_roots_and_expanded_folders(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |s| s.miller_layers = 1);
+    let docs = fx.root.join("home/docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+
+    let first_pane = pane_id(cx, &fx);
+    // Expand `notes` in first pane.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    assert!(column_texts(cx, &fx, 0).contains(&"2026".into()));
+
+    // Split right: second pane starts with its own independent root and expansions.
+    run(cx, &fx, CommandId::SplitRight);
+    let second_pane = pane_id(cx, &fx);
+    assert_ne!(first_pane, second_pane);
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"2026".into()),
+        "second pane does not share first pane's expanded folders"
+    );
+
+    // Change second pane's root to `notes` via Open as Root.
+    with_window(cx, &fx, |w, cx| {
+        w.within(id(format!("miller-col-{second_pane}-0")))
+            .right_click(entry_id(&notes), cx)
+    });
+    settle(cx, &fx);
+    menu_click(cx, &fx, "Open as Root");
+    assert_eq!(column_texts(cx, &fx, 0)[0], "NOTES", "second pane root is NOTES");
+
+    // First pane still has root DOCS and `notes` expanded with `2026` visible.
+    let first_col = column(cx, &fx, first_pane, 0).unwrap();
+    let first_texts = texts_in(cx, &fx, first_col);
+    assert_eq!(first_texts[0], "DOCS", "first pane kept its own root");
+    assert!(
+        first_texts.contains(&"2026".into()),
+        "first pane kept its own expansions: {first_texts:?}"
+    );
+    let _ = y2026;
+}
+
+/// #2625: expanded folders update when they change on disk, and deleting or
+/// renaming the root rebuilds around the folder the pane falls back to.
+#[gpui_kit::test]
+fn miller_tree_updates_expanded_folders_on_disk_and_rebuilds_when_root_vanishes(
+    cx: &mut TestAppContext,
+) {
+    let fx = tree_fixture(cx, |_| {});
+    let home = fx.root.join("home");
+    let docs = home.join("docs");
+    let notes = docs.join("notes");
+
+    // Expand `notes` in the tree, then move to sibling `photos` so `notes` is
+    // watched solely because it is expanded in the tree.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&docs.join("photos")), cx));
+    settle(cx, &fx);
+    assert!(column_texts(cx, &fx, 1).contains(&"2026".into()));
+
+    // Create a new subfolder inside expanded `notes` on disk and trigger watcher.
+    fs::create_dir(notes.join("2027")).unwrap();
+    assert_eq!(fx.watcher.changed(&notes), 1, "expanded folder is watched");
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        column_texts(cx, &fx, 1).contains(&"2027".into()),
+        "expanded folder updated on disk change"
+    );
+
+    // Rename the root (`docs` -> `docs-renamed`) on disk and notify watcher:
+    // pane falls back to `home` and rebuilds the root around `home`.
+    fs::rename(&docs, home.join("docs-renamed")).unwrap();
+    fx.watcher.changed(&home);
+    fx.watcher.changed(&docs.join("photos"));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&home));
+    assert_ne!(
+        column_texts(cx, &fx, 1)[0],
+        "DOCS",
+        "vanished root rebuilt around fallback folder"
+    );
+}
+
+/// #2625: hidden files, manually hidden folders, Hide Empty, drag-and-drop and
+/// context menus work at nested levels of the tree; scrolling only happens
+/// when a newly opened folder is out of view.
+#[gpui_kit::test]
+fn miller_tree_filters_dnd_and_scroll_reveal_at_nested_levels(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |s| s.miller_layers = 1);
+    let docs = fx.root.join("home/docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+    let drafts = y2026.join("drafts");
+    let photos = docs.join("photos");
+    fs::create_dir(notes.join(".secret")).unwrap();
+    fs::create_dir(notes.join("manual-hide")).unwrap();
+    fs::create_dir(notes.join("empty-sub")).unwrap();
+    fs::write(notes.join("2025/note.txt"), "x").unwrap();
+
+    // Manually hide `manual-hide` inside `notes`.
+    cx.update(|cx| {
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&notes), ["manual-hide"]);
+        cx.global_mut::<AppState>().manual_hidden = Arc::new(hidden);
+    });
+
+    // Expand `notes`.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    let texts = column_texts(cx, &fx, 0);
+    assert!(!texts.contains(&".secret".into()), "dotfolder hidden at depth 1");
+    assert!(
+        !texts.contains(&"manual-hide".into()),
+        "manually hidden folder hidden at depth 1"
+    );
+    assert!(texts.contains(&"empty-sub".into()));
+
+    // Toggle Hide Empty: `empty-sub` leaves, `2025` & `2026` stay.
+    run(cx, &fx, CommandId::ToggleMillerHideEmpty);
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"empty-sub".into()),
+        "Hide Empty applies at depth 1"
+    );
+    assert!(column_texts(cx, &fx, 0).contains(&"2025".into()));
+    run(cx, &fx, CommandId::ToggleMillerHideEmpty);
+
+    // Toggle Hidden: `.secret` appears at depth 1.
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert!(column_texts(cx, &fx, 0).contains(&".secret".into()));
+    run(cx, &fx, CommandId::ToggleHidden);
+
+    // Drag a nested folder (`2025`) onto `photos` in the tree -> moves it.
+    with_window(cx, &fx, |w, cx| {
+        w.drag_to(entry_id(&notes.join("2025")), entry_id(&photos), cx)
+    });
+    settle(cx, &fx);
+    assert!(photos.join("2025").is_dir(), "nested folder dragged onto tree folder");
+    assert!(!notes.join("2025").exists());
+
+    // Scroll reveal: add many folders so the tree overflows, verify opening a
+    // visible folder does NOT scroll, and opening an offscreen folder DOES scroll.
+    for i in 0..45 {
+        fs::create_dir(docs.join(format!("z-dir-{i:02}"))).unwrap();
+    }
+    fx.watcher.changed(&docs);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let scroll = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_scroll(&s(&docs)))
+        .expect("tree scroll handle");
+    let before = scroll.offset().y;
+    // Open `drafts` via file list while `y2026` is already near the top (in view).
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.double_click(list_entry_id(&drafts), cx));
+    settle(cx, &fx);
+    assert_eq!(scroll.offset().y, before, "in-view folder must not scroll the tree");
+
+    // Open `z-dir-44` via Browse (from `docs` file list): out of view -> scrolls!
+    run(cx, &fx, CommandId::GoUp); // 2026
+    run(cx, &fx, CommandId::GoUp); // notes
+    run(cx, &fx, CommandId::GoUp); // docs (root stays DOCS)
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| {
+            p.navigate_with(
+                &s(&docs.join("z-dir-44")),
+                explorer_gpui::domain::miller::NavKind::Browse,
+                cx,
+            )
+        })
+    });
+    settle(cx, &fx);
+    assert!(
+        scroll.offset().y < before,
+        "out-of-view folder scrolls into view: before={before:?}, after={:?}",
+        scroll.offset().y
+    );
+}
+
+/// #2625: 1, 2 and 3 columns work inline AND in the Floating Islands left
+/// island, with clean layout invariants; custom theme line colours and Bevel
+/// dotted lines both render cleanly.
+#[gpui_kit::test]
+fn miller_tree_1_2_3_columns_inline_island_and_themes(cx: &mut TestAppContext) {
+    let fx = tree_fixture(cx, |s| {
+        s.miller_layers = 1;
+        s.show_sidebar = false;
+    });
+    let pane = pane_id(cx, &fx);
+    let docs = fx.root.join("home/docs");
+    let notes = docs.join("notes");
+    let y2026 = notes.join("2026");
+
+    // Expand two levels in the tree.
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&notes), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&y2026), cx));
+    settle(cx, &fx);
+
+    // 1, 2 and 3 columns inline (Default layout) — layout invariants stay clean.
+    for (cmd, want) in [
+        (CommandId::MillerLayers1, 1usize),
+        (CommandId::MillerLayers2, 2),
+        (CommandId::MillerLayers3, 3),
+    ] {
+        run(cx, &fx, cmd);
+        assert!(column(cx, &fx, pane, want - 1).is_some(), "inline {want} cols");
+        assert!(column(cx, &fx, pane, want).is_none());
+        assert!(find(cx, &fx, entry_id(&y2026.join("drafts"))).is_some());
+        with_window(cx, &fx, |w, cx| {
+            let pane = fx.ws.read(cx).active_pane().read(cx);
+            common::layout::assert_clean(
+                &common::layout::pane_surface(w, pane, cx),
+                &format!("Miller tree inline {want}"),
+            );
+        });
+    }
+
+    // Floating Islands left island (`miller-island`) with 1, 2, 3 columns.
+    settings(cx, &fx, |s| s.layout_theme = "floating-islands".into());
+    for (cmd, want) in [
+        (CommandId::MillerLayers1, 1usize),
+        (CommandId::MillerLayers2, 2),
+        (CommandId::MillerLayers3, 3),
+    ] {
+        run(cx, &fx, cmd);
+        assert!(
+            find(cx, &fx, "miller-island").is_some(),
+            "island hosts {want} columns"
+        );
+        assert!(column(cx, &fx, pane, want - 1).is_some());
+        assert!(find(cx, &fx, entry_id(&y2026.join("drafts"))).is_some());
+    }
+
+    // Custom theme overriding `--tree-line` and `--tree-line-active` paints both.
+    cx.update(|cx| {
+        let user = vec![(
+            "miller-lines.css".to_string(),
+            r#"[data-theme="miller-lines"] {
+                color-scheme: dark;
+                --theme-name: "Miller Lines";
+                --tree-line: #ff2288;
+                --tree-line-active: #22ff88;
+            }"#
+            .to_string(),
+        )];
+        let state = cx.global_mut::<AppState>();
+        state.themes = explorer_gpui::domain::theme::ThemeCatalog::new(&user);
+        state.settings.layout_theme = "default".into();
+        state.settings.theme = "miller-lines".into();
+    });
+    settle(cx, &fx);
+    let to_hsla = |rgb: u32| -> gpui_kit::Hsla {
+        let c = explorer_gpui::domain::theme::Rgba::hex(rgb);
+        gpui_kit::Rgba {
+            r: c.0 as f32 / 255.0,
+            g: c.1 as f32 / 255.0,
+            b: c.2 as f32 / 255.0,
+            a: 1.0,
+        }
+        .into()
+    };
+    let (has_inactive, has_active) = with_window(cx, &fx, |w, _| {
+        let quads = w.painted_quads();
+        let inactive = to_hsla(0xff2288);
+        let active = to_hsla(0x22ff88);
+        (
+            quads.iter().any(|q| q.background == inactive.into()),
+            quads.iter().any(|q| q.background == active.into()),
+        )
+    });
+    assert!(has_inactive, "custom --tree-line painted for outer open group");
+    assert!(has_active, "custom --tree-line-active painted for active group");
+
+    // 3D-edge layout (Bevel) renders dotted tree lines cleanly without panic.
+    settings(cx, &fx, |s| s.layout_theme = "bevel".into());
+    assert!(find(cx, &fx, entry_id(&y2026.join("drafts"))).is_some());
 }

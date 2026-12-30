@@ -325,7 +325,7 @@ impl PaneView {
         mut loads: Vec<FolderLoad>,
         cx: &mut Context<Self>,
     ) -> Vec<FolderLoad> {
-        let mut wanted = self.miller.listings.shown().to_vec();
+        let mut wanted = self.miller_watch_targets(cx);
         for path in self.state.peek_watch_targets() {
             if !wanted.contains(&path) {
                 wanted.push(path);
@@ -573,7 +573,10 @@ impl PaneView {
                     .size(tk.px(14.))
                     .text_color(tk.c(|t| t.text_secondary)),
             );
-        Self::own_press(el, cx, move |this, cx| this.navigate(&target, cx)).into_any_element()
+        Self::own_press(el, cx, move |this, cx| {
+            this.navigate_with(&target, crate::domain::miller::NavKind::Browse, cx)
+        })
+        .into_any_element()
     }
 
     /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the

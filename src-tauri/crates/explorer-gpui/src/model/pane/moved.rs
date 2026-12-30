@@ -27,6 +27,7 @@ impl PaneState {
     pub fn moved(&self) -> Self {
         let mut pane = Self::split_from(self);
         pane.history = self.history.clone();
+        pane.miller_expanded = self.miller_expanded.clone();
         pane.manual_hidden = Arc::clone(&self.manual_hidden);
         pane.show_manually_hidden = self.show_manually_hidden;
         pane.peek = self.peek.moved();

@@ -8,7 +8,7 @@
 //! time, never copied.
 
 use super::{
-    extension_label, file_identity, folder_svg, hex, material_svg, resolve_css_vars_with,
+    extension_label, file_identity, folder_svg_state, hex, material_svg, resolve_css_vars_with,
     symbol_entry, xml_escape, FolderDecoration, RepositoryGlyph, Sprite, Symbol,
 };
 use crate::domain::file_types::{self, IconCategory};
@@ -229,6 +229,7 @@ pub enum LabelStyle {
 pub struct Folder {
     pub pack: IconPack,
     pub large: bool,
+    pub open: bool,
     pub fill: String,
     pub decoration: FolderDecoration,
     /// The decoration's colour: the repository glyph's ink (the
@@ -244,6 +245,7 @@ pub struct Catppuccin {
     /// The sprite symbol: a Material identity or `folder`.
     pub id: &'static str,
     pub large: bool,
+    pub open: bool,
     pub light: bool,
     /// `--icon-pack-tint`: every accent stroke when the theme tints.
     pub tint: Option<String>,
@@ -360,6 +362,20 @@ impl EntryArt {
         decoration: FolderDecoration,
         large: bool,
     ) -> EntryArt {
+        Self::of_state(pack, t, name, is_dir, decoration, large, false)
+    }
+
+    /// Like [`Self::of`], drawing an open-folder icon when `is_dir && open`.
+    pub fn of_state(
+        pack: IconPack,
+        t: &ThemeTokens,
+        name: &str,
+        is_dir: bool,
+        decoration: FolderDecoration,
+        large: bool,
+        open: bool,
+    ) -> EntryArt {
+        let open = is_dir && open;
         let c = &t.icons;
         let decoration = if is_dir {
             decoration
@@ -371,7 +387,7 @@ impl EntryArt {
             .flatten();
         match pack {
             IconPack::Pixel => {
-                EntryArt::Pixel(super::pixel::Pixel::of(t, name, is_dir, decoration))
+                EntryArt::Pixel(super::pixel::Pixel::of_state(t, name, is_dir, decoration, open))
             }
             IconPack::Catppuccin => {
                 let id = if is_dir {
@@ -386,6 +402,7 @@ impl EntryArt {
                 EntryArt::Catppuccin(Catppuccin {
                     id,
                     large,
+                    open,
                     light: !t.dark,
                     tint: c.tint(id, t.folder).map(rgb),
                     folder: folder.map(rgb),
@@ -426,6 +443,7 @@ impl EntryArt {
                 EntryArt::Folder(Folder {
                     pack,
                     large,
+                    open,
                     fill: rgb(fill),
                     decoration,
                     ink: rgb(ink),
@@ -461,7 +479,7 @@ impl EntryArt {
                 }))
             }
             EntryArt::Glyph(g) => g.svg(),
-            EntryArt::Folder(f) => Some(folder_svg(
+            EntryArt::Folder(f) => Some(folder_svg_state(
                 f.pack,
                 f.large,
                 &f.fill,
@@ -471,6 +489,7 @@ impl EntryArt {
                     .as_ref()
                     .map(|(kind, paint)| special_folders::badge_svg(*kind, f.large, paint))
                     .as_deref(),
+                f.open,
             )),
             EntryArt::Catppuccin(c) => c.svg(),
             EntryArt::Pixel(p) => p.svg(),
@@ -725,16 +744,26 @@ impl Glyph {
 
 impl Catppuccin {
     fn svg(&self) -> Option<String> {
-        let (_, (_, attrs, body)) = artwork(("catppuccin", self.id))?;
         let mut svg = String::from(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">"#,
         );
-        svg.push_str(&paint_catppuccin(
-            &format!("<g{attrs}>{body}</g>"),
-            self.light,
-            self.tint.as_deref(),
-            self.folder.as_deref(),
-        ));
+        if self.open && self.id == "folder" {
+            let body = r#"<g fill="none" stroke="var(--vscode-ctp-text)" stroke-linecap="round" stroke-linejoin="round"><path d="M.5 12V3.5a1 1 0 011-1h4.5a1 1 0 011 1v1H12c.83 0 1.5.67 1.5 1.5v1"/><path d="M1.8 13.5H12.5a1 1 0 00.96-.72l1.4-4.5a.8.8 0 00-.76-1.03H3.5a1 1 0 00-.96.72L1.14 12.5a.8.8 0 00.66 1.0Z"/></g>"#;
+            svg.push_str(&paint_catppuccin(
+                body,
+                self.light,
+                self.tint.as_deref(),
+                self.folder.as_deref(),
+            ));
+        } else {
+            let (_, (_, attrs, body)) = artwork(("catppuccin", self.id))?;
+            svg.push_str(&paint_catppuccin(
+                &format!("<g{attrs}>{body}</g>"),
+                self.light,
+                self.tint.as_deref(),
+                self.folder.as_deref(),
+            ));
+        }
         if let Some((kind, surface, file_tint)) = &self.badge {
             let b = special_folders::catppuccin_badge_box(self.large);
             // A folder always has its outline colour.
@@ -1256,6 +1285,28 @@ mod tests {
                     assert!(svg.starts_with("<svg ") && !svg.contains("drop-shadow"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn open_folder_artwork_parses_and_differs_from_closed_in_every_pack() {
+        let dark = tokens(true);
+        for pack in [
+            IconPack::Material,
+            IconPack::Classic,
+            IconPack::Minimal,
+            IconPack::Catppuccin,
+            IconPack::Pixel,
+        ] {
+            let closed = EntryArt::of_state(pack, &dark, "notes", true, FolderDecoration::None, false, false)
+                .svg()
+                .expect("closed svg");
+            let open = EntryArt::of_state(pack, &dark, "notes", true, FolderDecoration::None, false, true)
+                .svg()
+                .expect("open svg");
+            parse(&closed);
+            parse(&open);
+            assert_ne!(closed, open, "{pack:?}: open folder should differ from closed");
         }
     }
 }

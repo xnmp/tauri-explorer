@@ -252,6 +252,11 @@ color_tokens! {
         /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
         /// outline, #797).
         focus_stroke: "focus-stroke-outer", 0x000000, 0xffffff;
+        /// `--tree-line`: vertical depth guide in the Miller folder tree (#2625).
+        tree_line: "tree-line", 0x1d1d1f / 0.14, 0xe8e8ed / 0.14;
+        /// `--tree-line-active`: depth guide of the active group in the Miller
+        /// folder tree (#2625).
+        tree_line_active: "tree-line-active", 0x1d1d1f / 0.36, 0xe8e8ed / 0.36;
     }
     /// `--system-*-text` and `--accent-text`: a status colour's text shade
     /// where a theme sets one, else the status colour itself.
@@ -542,9 +547,12 @@ impl ThemeTokens {
         let own = |name: &str| theme_css::color(&lookup(name)?, &lookup, def.dark);
         let color = |name: &str, fallback: Rgba| own(name).unwrap_or(fallback);
         let base = tokens(def.dark);
+        let ink = color("text-primary", base.text_primary);
         ThemeTokens {
             git_badge: GIT_BADGE_FALLBACK,
             git_badge_glyph: color("background-solid", base.background),
+            tree_line: ink.mix_transparent(14.0),
+            tree_line_active: ink.mix_transparent(36.0),
             status_text: StatusText {
                 critical: color("system-critical", base.critical),
                 success: color("system-success", base.success),
@@ -637,6 +645,43 @@ mod tests {
         let catalog = ThemeCatalog::default();
         assert_eq!(catalog.tokens("light", false), LIGHT);
         assert_eq!(catalog.tokens("dark", false), DARK);
+    }
+
+    /// #2625: `--tree-line` and `--tree-line-active` have visible-but-faint
+    /// defaults in every built-in theme (active brighter than inactive), and
+    /// a custom theme can override either or both.
+    #[test]
+    fn tree_line_tokens_default_faint_and_accept_custom_theme_overrides() {
+        let catalog = ThemeCatalog::default();
+        for def in catalog.themes() {
+            let t = catalog.tokens(&def.id, false);
+            assert!(
+                t.tree_line.3 >= 20 && t.tree_line.3 <= 60,
+                "{}: inactive line should be visible but faint: {:?}",
+                def.id,
+                t.tree_line
+            );
+            assert!(
+                t.tree_line_active.3 > t.tree_line.3 && t.tree_line_active.3 <= 128,
+                "{}: active line should be brighter than inactive: {:?} vs {:?}",
+                def.id,
+                t.tree_line_active,
+                t.tree_line
+            );
+        }
+        let custom = ThemeCatalog::new(&[(
+            "custom-tree.css".into(),
+            r#"[data-theme="custom-tree"] {
+                color-scheme: dark;
+                --theme-name: "Custom Tree";
+                --tree-line: #ff0088;
+                --tree-line-active: rgba(0, 255, 136, 0.8);
+            }"#
+            .into(),
+        )]);
+        let t = custom.tokens("custom-tree", false);
+        assert_eq!(t.tree_line, Rgba::hex(0xff0088));
+        assert_eq!(t.tree_line_active, Rgba::with_alpha(0x00ff88, 0.8));
     }
 
     /// A user theme in the spellings a stylesheet may use: relative colours,

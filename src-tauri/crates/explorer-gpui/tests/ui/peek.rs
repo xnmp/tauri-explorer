@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::layout::LayoutCatalog;
 use explorer_gpui::model::pane::PaneState;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
@@ -2578,14 +2579,23 @@ fn a_tiles_spring_from_a_scrolled_grid_keeps_the_hovered_tile_in_place(cx: &mut 
     release(cx, &fx, point(px(5.), px(5.)));
 }
 
-/// A layout's row inset (`--layout-row-inset`, Soft Cards' 3px) leaves a
+/// A layout of the user's that keeps its rows 3px off the list's sides, on
+/// Floating Islands: in Default the sidebar's separator reaches over them.
+fn inset_rows(cx: &mut TestAppContext, fx: &Fixture) {
+    let css = "/*\n * @extends floating-islands\n */\n:root { --layout-row-inset: 3px; }";
+    let layouts = LayoutCatalog::new(&[("inset.css".into(), css.into())]);
+    cx.update(|cx| cx.global_mut::<AppState>().layouts = layouts);
+    settings(cx, fx, |s| s.layout_theme = "inset.css".into());
+}
+
+/// A layout's row inset (`--layout-row-inset`) leaves a
 /// gutter beside every Details row; under a drag it still belongs to the
 /// row it frames (`spring-rows.ts`: a Details row wrapper resolves like the
 /// row), so crossing it inside a temporary peek keeps the peek open.
 #[gpui_kit::test]
 fn a_row_insets_gutter_inside_a_spring_peek_keeps_it_open(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    settings(cx, &fx, |s| s.layout_theme = "soft-cards".into());
+    inset_rows(cx, &fx);
     run(cx, &fx, CommandId::ViewDetails);
     let alpha = fx.root.join("alpha");
     let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
@@ -3081,7 +3091,7 @@ fn a_tiles_spring_bridge_is_only_the_tab_column_between_row_and_panel(cx: &mut T
 #[gpui_kit::test]
 fn a_row_insets_gutter_drops_into_a_folder_only_inside_a_peek(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |root| fs::write(root.join("loose.txt"), "l").unwrap());
-    settings(cx, &fx, |s| s.layout_theme = "soft-cards".into());
+    inset_rows(cx, &fx);
     run(cx, &fx, CommandId::ViewDetails);
     let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
     let gutter = |cx: &mut TestAppContext, row: &Path| {

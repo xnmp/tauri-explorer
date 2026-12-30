@@ -492,7 +492,6 @@ fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContex
     for (layout, want) in [
         (DEFAULT_ID, 0.),
         (TERMINAL_ID, 6.),
-        ("soft-cards", 6.),
         ("bevel", 6.),
         (FLOATING_ISLANDS_ID, 8.),
     ] {
@@ -1277,134 +1276,6 @@ fn get_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<Pixels> {
     find(cx, fx, SharedString::from(id.to_string())).unwrap_or_else(|| panic!("{id} drawn"))
 }
 
-/// `soft-cards.css` (#2137): the tabs are one segmented control. Headless
-/// WebKit (DEVSYNC-7, `devsync7-notes.md`) at 100%: a 34px bar; the track
-/// at x6 y6, 28 tall with 8px corners and a 1px edge, 3px past the first and
-/// last tab; every tab a 22px segment 3px inside it (y9), the active one a
-/// card with 5px corners; 30px window controls. An inactive tab's hover is
-/// a 6% wash. A selected row is a 4px accent wash without the side bar.
-#[gpui_kit::test]
-fn soft_cards_draws_segmented_tabs_and_washed_rows(cx: &mut TestAppContext) {
-    use common::paint::{same, top_paint, Paint};
-    use gpui_kit::point;
-    let fx = fixture_with(cx, 1200., "soft-cards", |s| {
-        s.show_window_controls = true;
-        s.zoom_level = 100.;
-        s.theme = "dark".into();
-    });
-    run(cx, &fx, CommandId::NewTab);
-    run(cx, &fx, CommandId::NewTab);
-    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
-    let lt = cx
-        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
-        .unwrap();
-    assert!((height(cx, &fx, "title-bar") - 34.).abs() <= 0.5);
-    assert!((height(cx, &fx, "window-close") - 30.).abs() <= 0.5);
-    let track = get(cx, &fx, "tab-track");
-    assert!(
-        near(track.left(), 6.) && near(track.top(), 6.) && near(track.size.height, 28.),
-        "the track lines up with the cards: {track:?}"
-    );
-    let tabs: Vec<_> = (0..3).map(|i| get_tab(cx, &fx, i)).collect();
-    for tab in &tabs {
-        assert!(
-            near(tab.top(), 9.) && near(tab.size.height, 22.),
-            "a segment 3px inside the track: {tab:?}"
-        );
-        assert!(near(track.bottom() - tab.bottom(), 3.), "{tab:?}");
-    }
-    assert!(near(tabs[0].left(), 9.), "{:?}", tabs[0]);
-    assert!(near(track.right() - tabs[2].right(), 3.), "{track:?}");
-    let (painted, scale) = quads(cx, &fx);
-    let groove = fill_of(&painted, scale, track).expect("the track paints");
-    assert!(same(
-        groove.background.as_solid().expect("a solid track"),
-        ui::theme::hsla(lt.tab.track.clone().expect("a track").fill)
-    ));
-    let edge = ui::theme::hsla(lt.tab.active_border.expect("a card border").color);
-    assert_eq!(
-        island_box(&painted, scale, track),
-        Some((8.0, 1.0, true)),
-        "8px corners and a 1px edge"
-    );
-    let tab = tabs[2];
-    let card = fill_of(&painted, scale, tab).expect("the active tab is a card");
-    assert!((card.corner_radii.bottom_left.0 / scale - 5.0).abs() < 0.01);
-    // `.tab.active`'s 2px top outranks Soft Cards' 1px tab border; its
-    // colour is the card edge's, not the accent. Read what paints down the
-    // tab's middle and in from its left side.
-    let is_edge = |p: Point<f32>| matches!(top_paint(&painted, scale, p), Some(Paint::Solid(c)) if same(c, edge));
-    let (x, y) = (f32::from(tab.center().x), f32::from(tab.top()));
-    assert!(
-        is_edge(Point::new(x, y + 0.5)) && is_edge(Point::new(x, y + 1.5)),
-        "a 2px top in the edge colour"
-    );
-    assert!(!is_edge(Point::new(x, y + 2.5)), "and no more");
-    let (lx, my) = (f32::from(tab.left()), f32::from(tab.center().y));
-    assert!(
-        is_edge(Point::new(lx + 0.5, my)) && !is_edge(Point::new(lx + 1.5, my)),
-        "1px sides"
-    );
-    assert!(!same(edge, ui::theme::hsla(t.accent)), "not the accent");
-    // The track's rounded corners show the backdrop, at 100% and 140%:
-    // no segment or child paints into them.
-    for zoom in [100, 140] {
-        set_zoom(cx, &fx, zoom);
-        let b = get(cx, &fx, "tab-track");
-        let (painted, scale) = quads(cx, &fx);
-        let at = |x: Pixels, y: Pixels| seen_at(&painted, scale, point(f32::from(x), f32::from(y)));
-        let d = px(1.5);
-        for (corner, inside, outside) in [
-            (
-                "top-left",
-                (b.left() + d, b.top() + d),
-                (b.left() - d, b.top() + d),
-            ),
-            (
-                "top-right",
-                (b.right() - d, b.top() + d),
-                (b.right() + d, b.top() + d),
-            ),
-            (
-                "bottom-left",
-                (b.left() + d, b.bottom() - d),
-                (b.left() - d, b.bottom() - d),
-            ),
-            (
-                "bottom-right",
-                (b.right() - d, b.bottom() - d),
-                (b.right() + d, b.bottom() - d),
-            ),
-        ] {
-            let (a, o) = (at(inside.0, inside.1), at(outside.0, outside.1));
-            assert!(
-                a.iter().zip(&o).all(|(x, y)| (x - y).abs() < 0.01),
-                "{zoom}%: the track's {corner} corner is clear: {a:?} vs {o:?}"
-            );
-        }
-    }
-    set_zoom(cx, &fx, 100);
-    // An inactive segment's hover wash (`--text-primary` at 6%).
-    cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", 0usize), cx))
-        .unwrap();
-    settle(cx, &fx);
-    let (painted, scale) = quads(cx, &fx);
-    let wash = fill_of(&painted, scale, get_tab(cx, &fx, 0)).expect("the hovered tab's wash");
-    assert!(same(
-        wash.background.as_solid().expect("a solid wash"),
-        ui::theme::hsla(lt.tab.hover_fill.expect("a hover fill"))
-    ));
-    let row = entry(&fx, "notes.md");
-    click(cx, &fx, SharedString::from(row.clone()));
-    let (painted, scale) = quads(cx, &fx);
-    let sel = fill_of(&painted, scale, get_id(cx, &fx, &row)).expect("the selected row's fill");
-    assert!((sel.corner_radii.top_left.0 / scale - 4.0).abs() < 0.01);
-    assert!(
-        sel.border_widths.left.0 == 0.0 || sel.border_color.is_transparent(),
-        "no side bar"
-    );
-}
-
 /// An inactive tab's title fade: its bounds and the gradient quad it paints
 /// (the topmost gradient with its left edge and width), by its index in
 /// paint order.
@@ -1431,20 +1302,12 @@ fn title_fade(
 /// `.tab-title` fades out as a mask on its text (`window-tab-bar.css`), so
 /// where the title has no ink an inactive tab shows exactly what lies under
 /// it. The shell ramps into a colour instead, so that colour must be the
-/// one painted beneath: on Soft Cards' segmented track, the track over the
-/// backdrop, not the backdrop alone, which drew a lighter block at the end
-/// of every inactive title (`softcards-tabs-3`, run 2026-12-14-095856);
-/// under a hovered tab, its pill. At rest and hovered, regular and compact,
-/// in the layouts whose strip paints as quads.
+/// one painted beneath: the strip's, or under a hovered tab its pill's. At
+/// rest and hovered, regular and compact.
 #[gpui_kit::test]
 fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppContext) {
     use gpui_kit::point;
-    for (layout, compact) in [
-        (DEFAULT_ID, false),
-        (DEFAULT_ID, true),
-        ("soft-cards", false),
-        ("soft-cards", true),
-    ] {
+    for (layout, compact) in [(DEFAULT_ID, false), (DEFAULT_ID, true)] {
         let fx = fixture_with(cx, 1200., layout, move |s| {
             s.show_window_controls = true;
             s.zoom_level = 100.;
@@ -1466,9 +1329,8 @@ fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppC
             let y = f32::from(b.center().y);
             // Default draws its rest strip in the seam raster (not a quad), so
             // compare the fade's end against the composited strip colour there;
-            // under a hover pill or Soft Cards' quad track, compare against the
-            // quads beneath.
-            if layout == DEFAULT_ID && !hovered {
+            // under a hover pill, compare against the quads beneath.
+            if !hovered {
                 let lt = outline_tokens(cx, &fx);
                 let body = ui::layout::body_at(&lt, 600., 19., 1200., 720.);
                 let under = lt.tab.titlebar.map_or(body, |t| t.over(body));
@@ -1493,21 +1355,6 @@ fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppC
                         "{ctx}: {k} into the fade shows {seen:?}, beneath it is {under:?}"
                     );
                 }
-            }
-            if layout == "soft-cards" && !hovered {
-                // What the user sees: the track's colour, as on its overhang
-                // before the first tab.
-                let track = get(cx, &fx, "tab-track");
-                let end = point(f32::from(b.right()) - 0.5, y);
-                let groove = point(f32::from(track.left()) + 1.5, y);
-                let (a, g) = (
-                    seen_at(&painted, scale, end),
-                    seen_at(&painted, scale, groove),
-                );
-                assert!(
-                    a.iter().zip(&g).all(|(a, b)| (a - b).abs() < 0.006),
-                    "{ctx}: the fade's end {a:?} is the track's {g:?}"
-                );
             }
         }
     }
@@ -2074,55 +1921,6 @@ fn an_overflowing_strip_keeps_the_seam_under_the_selected_tab(cx: &mut TestAppCo
     );
 }
 
-/// `283eb119a` (#1848): Soft Cards keeps its card gap below the tab strip:
-/// the sidebar and pane cards sit at least 6px under the selected tab, not
-/// flush against it.
-#[gpui_kit::test]
-fn soft_cards_keep_their_gap_below_the_tab_strip(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, 1200., "soft-cards", |s| s.zoom_level = 100.);
-    run(cx, &fx, CommandId::NewTab);
-    let tab = get_tab(cx, &fx, 1);
-    for card in ["sidebar-container", "pane-column"] {
-        let top = get(cx, &fx, card).top();
-        assert!(
-            f32::from(top - tab.bottom()) >= 5.5,
-            "{card} at {top:?}, tab bottom {:?}",
-            tab.bottom()
-        );
-    }
-}
-
-/// Soft Cards' cards are painted by their children (`sidebar-body`, the
-/// pane) inside a border on a region with no background of its own, so the
-/// WebView's 1px edge lies over the window body. GPUI blends a border over
-/// its quad's fill, which read 13 levels brighter (parity `softcards-main`).
-#[gpui_kit::test]
-fn soft_cards_card_edges_lie_over_the_window_body(cx: &mut TestAppContext) {
-    use common::paint::{same, top_paint, Paint};
-    use explorer_gpui::domain::layout::over_any;
-    let fx = fixture_with(cx, 1200., "soft-cards", |s| {
-        s.zoom_level = 100.;
-        s.theme = "dark".into();
-    });
-    let lt = cx
-        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
-        .unwrap();
-    let (painted, scale) = quads(cx, &fx);
-    for (name, panel, b) in [
-        ("sidebar", &lt.sidebar, get(cx, &fx, "sidebar-container")),
-        ("pane", &lt.panes, get(cx, &fx, "pane-column")),
-    ] {
-        let border = panel.border.expect("a card has a border").color;
-        let edge = panel.edge_fill.expect("a child paints the card");
-        let want = ui::theme::hsla(over_any(border, over_any(edge, lt.app.color)));
-        let at = Point::new(f32::from(b.left()) + 0.5, f32::from(b.center().y));
-        match top_paint(&painted, scale, at) {
-            Some(Paint::Solid(c)) => assert!(same(c, want), "{name} edge {c:?}, want {want:?}"),
-            other => panic!("{name}: edge paints {other:?}"),
-        }
-    }
-}
-
 /// Terminal hides `[data-region="tab"]::before`, which is the hover
 /// pill: hovering an inactive tab paints nothing more there. Default's
 /// pill shows, with `--radius-sm` corners.
@@ -2177,17 +1975,13 @@ fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
 /// Review round 4: the section stop's ring is `:focus-visible`'s inset
 /// outline on the pane's box (`outline-offset: -2px`), so it follows the
 /// box's corners: a split pane's own radius (`--layout-radius`: 14px in
-/// Floating Islands, 8px in Soft Cards, none in Default), and a lone
+/// Floating Islands, none in Default), and a lone
 /// pane's square corners as the pane container's rounded clip cuts them
 /// (its radius less its 1px border). The ring covers the box to its outer
 /// edge, border included.
 #[gpui_kit::test]
 fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
-    for (layout, lone, split) in [
-        (DEFAULT_ID, 0.0, 0.0),
-        (FLOATING_ISLANDS_ID, 13.0, 14.0),
-        ("soft-cards", 7.0, 8.0),
-    ] {
+    for (layout, lone, split) in [(DEFAULT_ID, 0.0, 0.0), (FLOATING_ISLANDS_ID, 13.0, 14.0)] {
         for is_split in [false, true] {
             let tag = format!("{layout}, split {is_split}");
             let fx = fixture(cx, 1200., layout);

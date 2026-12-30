@@ -71,7 +71,7 @@ export interface Settings {
   /** @deprecated Superseded by `layoutTheme` (#1306): read by the migration,
    *  mirrored from built-in layout choices for downgraded builds. */
   floatingIslands: boolean;
-  layoutTheme: string; // layout theme id: a built-in ("default", "floating-islands", "hairline-ledger", "soft-cards") or a `<config>/layouts/*.css` file name (#1306)
+  layoutTheme: string; // layout theme id: a built-in ("default", "floating-islands", "hairline-ledger") or a `<config>/layouts/*.css` file name (#1306)
   compact: boolean; // compact density on any layout: tighter title bar, toolbar, status bar, rows and tile spacing (#1878; was the Compact layout, #1548)
   translucencyOpacity: number; // how much of the window material surfaces hide, 20-100 (%), see domain/vibrancy-opacity
   yaziNavigation: boolean; // left/right arrows navigate up/into folders in Details view (and List when folderPeek is off)

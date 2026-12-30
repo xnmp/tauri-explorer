@@ -152,6 +152,7 @@ pub fn folder_preview(path: String) -> impl Future<Output = Arc<FolderImages>> {
             FolderImages {
                 shown,
                 count: preview.image_count,
+                subfolder: preview.subfolder,
             }
         })
         .await

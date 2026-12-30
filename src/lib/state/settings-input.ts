@@ -7,7 +7,7 @@
 
 import { isFileViewId } from "$lib/domain/file-view-id";
 import { NUMERIC_SETTINGS, isValidNumericSetting, type NumericSettingRule } from "$lib/domain/settings-numbers";
-import { foldLegacyCompactLayout } from "$lib/domain/layout-theme-ids";
+import { foldRetiredLayout } from "$lib/domain/layout-theme-ids";
 import { migrateSettings, type SettingsMigration } from "$lib/domain/settings-migration";
 import type { Settings } from "./settings-types";
 
@@ -126,7 +126,7 @@ export function parseSettingsBlob(
     const { settings: migrated, changed } = migrateSettings(loaded, defaults, migrations, parsed);
     // The Compact layout became the compact setting (#1878). Not a ledger
     // entry: a downgraded build can write the old id under a newer stamp.
-    const settings = foldLegacyCompactLayout(migrated);
+    const settings = foldRetiredLayout(migrated);
     const extras = persistedExtras(parsed, defaults);
     return {
       settings,

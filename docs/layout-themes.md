@@ -15,11 +15,13 @@ These layouts are built in:
 | Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted Details row selection (List entries, peek cards included, and tiles are ruled instead: inverted, separate List cells read as black blocks). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
 | Terminal | `terminal` | The native app only, where it replaces Hairline Ledger (a saved `hairline-ledger` loads as Terminal; the browser demo keeps the old layout, #2362). Panels are 1px frames with their titles set in the border, the focused pane's in the accent; everything is in the system's monospace, icons are outlines, a selection is a solid accent bar, and the status bar shows key hints. A Background Image shows behind every panel. |
 | Bevel | `bevel` | The native app only (#2388): a 90s desktop. Every panel, button, field, menu, tab and scrollbar has a two-pixel lit and shaded edge mixed from the colour theme's own surfaces, panels have title bars (the focused one's in the accent), scrollbars have arrow buttons, and nothing is rounded, translucent or shadowed, so a Background Image does not show. Suggests the Pixel icons while Icon Theme follows the colour theme. Works with any colour theme; **Classic** is the grey and navy it was drawn for. |
-| Soft Cards | `soft-cards` | 8px-rounded cards (opaque, or translucent under a window material, #2225) with 1px borders and no shadows on a slightly darker backdrop (a cool light grey on light themes). Every gap is 6px, the tab included; split panes, the preview, terminal and source-control panel become separate cards, and selected rows sit inset inside them (#1548, #1854). Loaded on demand. |
 
 Choose one in **Settings → Appearance → Layout**, with **Switch Layout...** in the
 command palette (live preview while you move through the list), or with
 **Toggle Floating Islands Layout**.
+
+Soft Cards is retired (#2629): a saved `soft-cards` loads as Floating Islands, and so
+does a user layout's `@extends soft-cards`.
 
 **Compact** (Settings → Appearance → Compact, or **Toggle Compact Mode** in
 the command palette) is a density, not a layout (#1878): it tightens
@@ -57,7 +59,7 @@ An optional leading comment names the layout:
 /*
  * @name Roomy Cards
  * @description Roomy rounded cards on a quiet backdrop.
- * @extends soft-cards
+ * @extends floating-islands
  */
 ```
 
@@ -65,7 +67,7 @@ An optional leading comment names the layout:
 | --- | --- |
 | `@name` | Name shown in the selector. Defaults to the file name in title case (`dense-grid.css` → "Dense Grid"). |
 | `@description` | Shown in the layout picker. |
-| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), `terminal` or `bevel` (native app only) or `soft-cards`. The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
+| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), or `terminal` or `bevel` (native app only). The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
 
 `@extends floating-islands` also takes the Floating Islands *arrangement*:
 with the sidebar hidden, Miller columns move into their own island, and split
@@ -75,8 +77,8 @@ dividers widen into 8px gaps.
 
 Every resize handle (sidebar, source control, preview, terminal, file
 inspector) is one component, and split dividers draw the same line, so the
-`--resize-*` variables restyle them together (#1925). In Default, Hairline
-Ledger and Soft Cards panels, a `--resize-line-width` hairline is always
+`--resize-*` variables restyle them together (#1925). In Default and Hairline
+Ledger panels, a `--resize-line-width` hairline is always
 drawn on the panel edge; hover or keyboard focus grows it to a
 `--resize-active-width` accent bar after `--resize-hover-delay`, and a drag
 shows the bar at once. Floating Islands draws no line: the gutter between
@@ -133,7 +135,7 @@ keeps a layout working with every palette.
 Scrollbars belong to the colour theme: the thumb and track read the
 `--scrollbar-*` tokens documented beside the global rule in
 `src/routes/+page.svelte` (#1920). A layout may inset the track with
-`margin` on `::-webkit-scrollbar-track` (Soft Cards does) but should leave the
+`margin` on `::-webkit-scrollbar-track` but should leave the
 thumb's colours alone, and must not set `scrollbar-width` or `scrollbar-color`,
 which in WebView2 replace the styled scrollbar with the native one.
 
@@ -148,7 +150,7 @@ names are internal and change without notice; `data-region` names do not.
 | `app` | The whole window surface | |
 | `titlebar` | Title bar containing the tab strip | Floating Islands: `data-tab-hole="left right"` (the active tab's opening, CSS px) |
 | `tab-strip` | Window tab strip | |
-| `tab-list` | The row holding the tabs, exactly as wide as they are (Soft Cards draws its segmented-control track on it, #2137) | |
+| `tab-list` | The row holding the tabs, exactly as wide as they are | |
 | `tab` | One window tab | `aria-selected="true"` on the active tab |
 | `tab-fillet` | Curves joining the active tab to the content | `data-side="left\|right"` |
 | `tab-key-shadow` | Layouts whose active tab owns the window (Floating Islands, Default, Hairline Ledger): inline SVG under the tab strip holding the strip shade (with the active tab's hole and the shade pockets outside the surface's rounded top corners) and the tab's key shadow | |
@@ -165,7 +167,7 @@ names are internal and change without notice; `data-region` names do not.
 | `pane` | One explorer pane | `data-active` on the focused pane of a split |
 | `resize-handle` | Resize handle of the sidebar, source control panel, preview, terminal and file inspector (#1925). Its `::before` is the drawn line | `aria-orientation`; `data-edge="left\|right\|top\|bottom"` (the panel edge it sits on); `data-inset` when its hit area lies inside a clipping panel; `data-dragging` while it is being dragged |
 | `split-divider` | Divider between split panes. Its `::before` draws the same line as `resize-handle`, from the same variables | `aria-orientation`; `data-dragging` while it is being dragged |
-| `split-grip` | The grip on a split divider: hidden in Default, the gutter capsule in Floating Islands and Soft Cards | |
+| `split-grip` | The grip on a split divider: hidden in Default, the gutter capsule in Floating Islands | |
 | `toolbar` | Pane navigation bar | |
 | `address-bar` | Breadcrumb / path field | |
 | `file-list` | File list of any view | `data-view="details\|list\|tiles"` |
@@ -319,8 +321,7 @@ A layout honours Compact by setting no fixed size that the density sheet
 does not override, and tunes its compact sizes with the
 `--layout-compact-*` variables above rather than by fighting the sheet:
 Floating Islands sets `--layout-compact-status-bar-height: 16px` (its status
-bar is already 18px) and Soft Cards `--layout-compact-tab-height: 24px` (its
-tab stays 6px below the top of the 30px bar). To restyle something else at
+bar is already 18px). To restyle something else at
 compact density, scope a rule to `:root[data-density="compact"]` and give it
 one more attribute or class than the density rule (for example
 `:root[data-density="compact"][data-layout] [data-region="toolbar"]`).
@@ -331,18 +332,14 @@ The tab seam (`tab-key-shadow`, `tab-edge`) measures the rendered tab, so
 it follows compact heights with no extra rules. Tiles spacing is not CSS:
 the virtualized grid computes it (`domain/tile-layout.ts`).
 
-### Soft Cards and Hairline Ledger under a material
+### Hairline Ledger under a material
 
-Both fade with the flat layouts' `--material-surface-coverage` (#2224,
-#2225), from the theme's cards composited over its base
-(`--material-card-opaque`, `--material-card-secondary-opaque`,
-`layouts/window-surfaces.css`). Hairline Ledger is gapless, so it fades like
-Default: the window body paints nothing, its content surface and paper are
-their colours at that coverage, and the navigation bar and column header on
-the pane paint nothing. Soft Cards has a backdrop between its cards, which is
-the page's window tint; each card is its colour at
-`1 - (1 - surface) / (1 - tint)`, so a card hides the surface coverage in
-total, as Floating Islands' islands do. A user layout that sets an opaque
+It fades with the flat layouts' `--material-surface-coverage` (#2224), from the
+theme's cards composited over its base (`--material-card-opaque`,
+`--material-card-secondary-opaque`, `layouts/window-surfaces.css`). It is
+gapless, so it fades like Default: the window body paints nothing, its content
+surface and paper are their colours at that coverage, and the navigation bar
+and column header on the pane paint nothing. A user layout that sets an opaque
 `--layout-surface` without a `[data-material]` branch hides the material.
 
 ### Native window material
@@ -360,7 +357,7 @@ is created, so the setting reaches new windows and the next launch.
 
 1. Application styles (component CSS, colour theme).
 2. Floating Islands and Default rules, scoped to `:root[data-layout-base="floating-islands"]` and `:root[data-layout-base="default"]`.
-3. The base stylesheet of a lazily loaded built-in (Hairline Ledger, Soft Cards).
+3. The base stylesheet of a lazily loaded built-in (Hairline Ledger).
 4. Your layout file.
 5. The compact density stylesheet, while the Compact setting is on (#1878).
 
@@ -387,9 +384,8 @@ change, and vice versa.
 
 A full example covering spacing, borders/radii, surfaces, split panes and
 native material is in [`docs/examples/layouts/roomy-cards.css`](examples/layouts/roomy-cards.css).
-Hairline Ledger (`src/lib/layouts/hairline-ledger.css`) and Soft Cards
-(`soft-cards.css`) are written against the same contract and are larger
-references; `compact-density.css` shows the compact density rules.
+Hairline Ledger (`src/lib/layouts/hairline-ledger.css`) is written against the
+same contract and is a larger reference; `compact-density.css` shows the compact density rules.
 
 ## Fallback and recovery
 

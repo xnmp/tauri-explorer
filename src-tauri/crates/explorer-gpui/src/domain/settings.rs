@@ -14,6 +14,7 @@ use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 use crate::domain::row_thumbnails::RowMetrics;
+use crate::domain::setting_choices::*;
 use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::thumbnails::{ThumbnailSize, TileLayout};
 
@@ -107,7 +108,7 @@ pub struct Settings {
     /// Wallpaper).
     pub background_image: String,
     /// The layout theme (#1306, `domain::layout`): a built-in id
-    /// (`default`, `floating-islands`, `terminal`, `soft-cards`) or a
+    /// (`default`, `floating-islands`, `terminal`, `bevel`) or a
     /// `<config>/layouts/*.css` file's name, `.css` included, as the
     /// WebView's (`domain::layout::user_layout_id`). A file written before layout
     /// themes has none: the field then reads empty (the field-level
@@ -205,6 +206,9 @@ pub struct Settings {
     /// Download updates in the background (`autoUpdate`, #1679); off, a new
     /// release is only announced.
     pub auto_update: bool,
+    /// What a double click on a file does: `open` it, or `preview` it in the
+    /// large preview. This shell only.
+    pub double_click_file: String,
     /// How "New Pane" places a pane: `dwindle`, `right` or `down`
     /// (`defaultPaneLayout`, #228).
     pub default_pane_layout: String,
@@ -304,6 +308,7 @@ impl Default for Settings {
             app_icon: crate::domain::app_icon::AppIcon::default().id().into(),
             auto_enter_single_subdir: false,
             auto_update: true,
+            double_click_file: "open".into(),
             default_pane_layout: "dwindle".into(),
             warm_window: true,
             background_opacity: 100.0,
@@ -353,6 +358,7 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         "showFolderTitle",
         "newTabHome",
         "dimUnfocusedPanes",
+        "doubleClickFile",
     ] {
         map.remove(gpui_only);
     }
@@ -381,6 +387,10 @@ pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     map.insert(
         "dimUnfocusedPanes".into(),
         Settings::default().dim_unfocused_panes.into(),
+    );
+    map.insert(
+        "doubleClickFile".into(),
+        Settings::default().double_click_file.into(),
     );
     map
 }
@@ -603,6 +613,12 @@ impl Settings {
             .any(|(v, _)| *v == self.default_pane_layout)
         {
             self.default_pane_layout = "dwindle".into();
+        }
+        if !DOUBLE_CLICK_OPTIONS
+            .iter()
+            .any(|(v, _)| *v == self.double_click_file)
+        {
+            self.double_click_file = "open".into();
         }
         if self.theme.trim().is_empty() {
             self.theme = "light".into();
@@ -869,6 +885,7 @@ define_setting_keys! {
         IconTheme("icon-theme") => icon_theme,
         AppIcon("app-icon") => app_icon,
         DefaultPaneLayout("default-pane-layout") => default_pane_layout,
+        DoubleClickFile("double-click-file") => double_click_file,
         TerminalApp("terminal-app") => terminal_app,
     ],
     texts: [
@@ -1056,55 +1073,6 @@ impl SettingRow {
         self.key.id()
     }
 }
-
-/// The theme dropdown's last choice after the catalog's themes: this shell
-/// also follows the OS appearance.
-pub const SYSTEM_THEME: (&str, &str) = ("system", "System");
-/// `ICON_THEMES` (`domain/icon-theme-options.ts`).
-pub const ICON_THEME_OPTIONS: &[(&str, &str)] = &[
-    ("material", "Material"),
-    ("classic", "Classic"),
-    ("minimal", "Minimal"),
-    ("catppuccin", "Catppuccin"),
-    ("default", "Follow Color Theme"),
-];
-/// The New Pane Layout dropdown (`PaneLayoutMode`).
-pub const PANE_LAYOUT_OPTIONS: &[(&str, &str)] = &[
-    ("dwindle", "Dwindle"),
-    ("right", "Split Right"),
-    ("down", "Split Down"),
-];
-/// The built-in layouts (`BUILTIN_LAYOUTS`); a user layout is picked with
-/// Switch Layout… and shown by name in the row's description.
-pub const LAYOUT_OPTIONS: &[(&str, &str)] = &[
-    ("default", "Default"),
-    ("floating-islands", "Floating Islands"),
-    ("terminal", "Terminal"),
-    ("soft-cards", "Soft Cards"),
-];
-pub const SIDEBAR_STYLE_OPTIONS: &[(&str, &str)] = &[
-    ("full", "Full"),
-    ("names", "Icons with Names"),
-    ("icons", "Icons Only"),
-];
-pub const VIEW_OPTIONS: &[(&str, &str)] = &[
-    ("details", "Details"),
-    ("list", "List"),
-    ("tiles", "Tiles"),
-    ("images", "Images"),
-];
-pub const THUMBNAIL_SIZE_OPTIONS: &[(&str, &str)] = &[
-    ("small", "Small"),
-    ("medium", "Medium"),
-    ("large", "Large"),
-    ("xlarge", "Extra Large"),
-];
-pub const DOCK_OPTIONS: &[(&str, &str)] = &[
-    ("right", "Right"),
-    ("bottom", "Bottom"),
-    ("top", "Top"),
-    ("auto", "Auto"),
-];
 
 macro_rules! row {
     ($key:ident, $section:ident, $group:expr, $label:literal, $desc:expr, [$($kw:literal),*], $control:expr) => {
@@ -1497,6 +1465,15 @@ pub const ROWS: &[SettingRow] = &[
         search: "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)",
         [],
         TOGGLE
+    ),
+    row!(
+        DoubleClickFile,
+        Behavior,
+        Some("Navigation"),
+        "Double-Click a File",
+        "Open it in its app, or show it in the large preview. Enter always opens it",
+        ["double click", "open", "popup", "quick look", "mouse"],
+        Control::Select(DOUBLE_CLICK_OPTIONS)
     ),
     row!(
         AutoEnterSingleSubdir,
@@ -1973,6 +1950,8 @@ mod tests {
                     "Folder Peek",
                     "Show Folder Peek Carets",
                     "Yazi-style Navigation",
+                    // This shell's own (#2626).
+                    "Double-Click a File",
                     "Auto-Enter Single Subfolder",
                     "Miller Columns",
                     "Hide Empty Folders in Miller View",
@@ -2453,8 +2432,8 @@ mod tests {
         );
         // An explicit layout wins over the retired toggle.
         assert_eq!(
-            load(r#"{"floatingIslands":true,"layoutTheme":"soft-cards"}"#).layout_theme,
-            "soft-cards"
+            load(r#"{"floatingIslands":true,"layoutTheme":"terminal"}"#).layout_theme,
+            "terminal"
         );
         // Terminal replaced Hairline Ledger (#2362).
         assert_eq!(

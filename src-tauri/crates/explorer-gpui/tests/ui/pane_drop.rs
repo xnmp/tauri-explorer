@@ -878,13 +878,7 @@ fn whole_box(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> Bounds<Pixe
 /// that was lit.
 #[gpui_kit::test]
 fn a_pane_moves_beside_another_by_its_bar_or_title(cx: &mut TestAppContext) {
-    let layouts = [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        "soft-cards",
-        TERMINAL_ID,
-        "bevel",
-    ];
+    let layouts = [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, "bevel"];
     for layout in layouts {
         for grip in [Grip::Bar, Grip::Crumb, Grip::Title] {
             for side in [Side::Right, Side::Up, Side::Down] {
@@ -1432,13 +1426,7 @@ fn assert_docks(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip, case: 
 
 #[gpui_kit::test]
 fn the_preview_docks_at_the_edge_it_is_dragged_to(cx: &mut TestAppContext) {
-    let layouts = [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        "soft-cards",
-        TERMINAL_ID,
-        "bevel",
-    ];
+    let layouts = [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, "bevel"];
     for layout in layouts {
         let framed = [TERMINAL_ID, "bevel"].contains(&layout);
         let grips = [PreviewGrip::Handle, PreviewGrip::Header, PreviewGrip::Empty];
@@ -1757,12 +1745,7 @@ fn the_previews_scroll_bar_keeps_its_press(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
     let all = [(100., true), (100., false), (125., true), (80., true)];
-    let layouts = [
-        (DEFAULT_ID, 4),
-        (FLOATING_ISLANDS_ID, 4),
-        ("soft-cards", 1),
-        (TERMINAL_ID, 1),
-    ];
+    let layouts = [(DEFAULT_ID, 4), (FLOATING_ISLANDS_ID, 4), (TERMINAL_ID, 1)];
     for (layout, kinds) in layouts {
         for (zoom, sidebar) in all.into_iter().take(kinds) {
             for side in SIDES {

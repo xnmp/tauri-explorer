@@ -17,6 +17,7 @@ use gpui_kit::*;
 use super::tiles::{GRID_TOP, GRID_X};
 use super::{clipboard_badge, git_chip, link_badge, PaneView};
 use crate::domain::file_view::Rect;
+use crate::domain::folder_tile::RADIUS;
 use crate::domain::navigation::{NavKey, NavModifiers};
 use crate::domain::photo_rows::{self, Frame, Heading, Layout};
 use crate::domain::selection::{ClickModifiers, VisibleRows as _};
@@ -369,18 +370,20 @@ impl PaneView {
             .child(picture);
         let tick = (!self.single_select() && (selected || hovered))
             .then(|| self.photo_tick(pos, &texts.path, selected, tk, cx));
+        let round = tk.radius(RADIUS);
         let outline = selected.then(|| {
-            let line = |width: f32, color: Hsla| {
+            let line = |width: f32, radius: f32, color: Hsla| {
                 div()
                     .size_full()
                     .border(tk.px(width).max(px(1.)))
+                    .rounded(tk.radius(radius))
                     .border_color(color)
             };
-            line(OUTLINE, tk.c(|t| t.accent))
+            line(OUTLINE, RADIUS, tk.c(|t| t.accent))
                 .absolute()
                 .top_0()
                 .left_0()
-                .child(line(OUTLINE_GAP, tk.c(|t| t.background)))
+                .child(line(OUTLINE_GAP, RADIUS - OUTLINE, tk.c(|t| t.background)))
         });
         let clipboard = &AppState::get(cx).clipboard;
         let cut = clipboard.is_cut(&texts.path);
@@ -402,17 +405,18 @@ impl PaneView {
                     self.row_shell(pos, &texts, selected, tk, cx)
                         .size_full()
                         .cursor_pointer()
+                        .rounded(round)
                         .bg(tk.c(|t| t.hover.over(t.card)))
                         .child(ghost)
                         .when(hovered && !selected, |d| {
                             // For the tick to show on a bright photo.
-                            d.child(div().absolute().top_0().left_0().w_full().h(tk.px(46.)).bg(
-                                linear_gradient(
-                                    180.,
-                                    linear_color_stop(black().opacity(0.35), 0.),
-                                    linear_color_stop(black().opacity(0.), 1.),
-                                ),
-                            ))
+                            let shade = linear_gradient(
+                                180.,
+                                linear_color_stop(black().opacity(0.35), 0.),
+                                linear_color_stop(black().opacity(0.), 1.),
+                            );
+                            let shade = div().h(tk.px(46.)).rounded_t(round).bg(shade);
+                            d.child(shade.absolute().top_0().left_0().w_full())
                         })
                         .children(outline)
                         .children(git_chip(&texts, selected, None, tk).map(|chip| {
@@ -462,8 +466,9 @@ impl PaneView {
             .flatten();
         let none = (key.as_ref())
             .is_none_or(|key| matches!(crate::ui::thumbnails::settled(key, cx), Some(None)));
+        let round = tk.radius(RADIUS);
         let picture =
-            key.and_then(|key| self.covering_thumbnail(key, &texts.name, drawn, px(0.), tk, cx));
+            key.and_then(|key| self.covering_thumbnail(key, &texts.name, drawn, round, tk, cx));
         div()
             .w(tk.px(width))
             .h(tk.px(height))

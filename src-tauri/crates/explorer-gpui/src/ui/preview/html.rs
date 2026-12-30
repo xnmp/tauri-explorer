@@ -1263,10 +1263,7 @@ impl PreviewView {
             }
             HtmlControl::Fit => self.zoom_html(Zoom::Fit, cx),
             HtmlControl::Actual => self.zoom_html(Zoom::Scale(1.0), cx),
-            HtmlControl::Fullscreen => {
-                let on = !self.fullscreen;
-                self.set_fullscreen(on, window, cx);
-            }
+            HtmlControl::Fullscreen => self.toggle_fill(window, cx),
         }
     }
 

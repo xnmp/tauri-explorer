@@ -24,6 +24,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::button;
 use crate::ui::field::{Field, TextField, NORMAL_LINE};
 use crate::ui::frac_rows;
+use crate::ui::key_chips::{key_chips, unseen_text};
 use crate::ui::settings::{error_banner, RADIUS_SM};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -639,73 +640,24 @@ fn action_button(
     .child(label.test_text(label))
 }
 
-/// `.shortcut-btn`: each key a `kbd` chip, `+` between keys of a step and
-/// "then" between chord steps; "Not set" when unbound. Keys read as the
-/// WebView shows them (`getDisplayShortcut` → `formatShortcut`'s
-/// `DISPLAY_NAMES`: arrows as glyphs, "Esc", "Del"; `PX2-N15`). The full
-/// display string is tagged for tests.
+/// `.shortcut-btn`: the keys as chips, or "Not set" when unbound. Keys read
+/// as the WebView shows them (`getDisplayShortcut` → `formatShortcut`'s
+/// `DISPLAY_NAMES`: arrows as glyphs, "Esc", "Del"; `PX2-N15`).
 fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Stateful<Div> {
     let accent = tk.c(|t| t.accent);
-    let tertiary = tk.c(|t| t.text_tertiary);
-    let shown = keys.map(shortcut_label);
-    let chip = |part: String| {
-        div()
-            .min_w(tk.px(20.))
-            .h(tk.px(20.))
-            .px(tk.px(6.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(tk.radius(3.))
-            .border_1()
-            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .bg(tk.c(|t| t.background))
-            .text_size(tk.text_px(11.))
-            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-            .text_color(tk.c(|t| t.text_secondary))
-            .child(part)
-    };
-    let sep = |text: &'static str| {
-        div()
-            .text_size(tk.text_px(10.))
-            .text_color(tertiary)
-            .child(text)
-    };
-    let mut parts: Vec<AnyElement> = Vec::new();
-    match &shown {
-        Some(display) => {
-            for (step_ix, step) in display.split(' ').enumerate() {
-                if step_ix > 0 {
-                    parts.push(sep("then").into_any_element());
-                }
-                // "Ctrl++" ends in the plus key itself.
-                let keys: Vec<String> = match step.strip_suffix("++") {
-                    Some(mods) => mods
-                        .split('+')
-                        .map(str::to_string)
-                        .chain(["+".to_string()])
-                        .collect(),
-                    None => step.split('+').map(str::to_string).collect(),
-                };
-                for (i, k) in keys.into_iter().enumerate() {
-                    if i > 0 {
-                        parts.push(sep("+").into_any_element());
-                    }
-                    parts.push(chip(k).into_any_element());
-                }
-            }
-        }
-        None => parts.push(
+    let parts = match keys.map(shortcut_label) {
+        Some(display) => key_chips(&display, tk),
+        None => vec![
             div()
                 .text_size(tk.text_px(11.))
                 .line_height(tk.px(11. * NORMAL_LINE))
                 .italic()
-                .text_color(tertiary)
+                .text_color(tk.c(|t| t.text_tertiary))
                 .child("Not set")
                 .into_any_element(),
-        ),
-    }
-    let label = shown.unwrap_or_else(|| "Not set".to_string());
+            unseen_text("Not set".to_string()),
+        ],
+    };
     div()
         .id(id)
         .flex_none()
@@ -723,14 +675,6 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
         .cursor_pointer()
         .hover(move |s| s.border_color(accent))
         .children(parts)
-        // Invisible to the eye (same chips), visible to tests.
-        .child(
-            div()
-                .absolute()
-                .size_0()
-                .overflow_hidden()
-                .child(label.clone().test_text(label)),
-        )
 }
 
 impl Render for KeybindingsView {

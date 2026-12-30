@@ -1,9 +1,7 @@
 /**
  * E2E: the lazily loaded flat layouts under a window material (#2224, #2225).
- * On Windows, Soft Cards painted opaque cards over a bare material ("the
- * islands are opaque while the outer container is translucent") and Hairline
- * Ledger painted every surface opaque, so translucency showed only in
- * Floating Islands. Each layout's panes and sidebar must hide the flat
+ * On Windows, Hairline Ledger painted every surface opaque, so translucency
+ * showed only in Floating Islands. Each layout's panes and sidebar must hide the flat
  * layouts' surface coverage (0.82 at the default slider), as Default does,
  * and stay opaque on an opaque window. Measured from pixels over a black and
  * a white backdrop (e2e/material-pixels.ts): computed styles cannot show
@@ -29,7 +27,7 @@ async function open(page: Page, layoutTheme: string, theme: string, translucency
 }
 
 /** Share of the material hidden by the pane card, the sidebar and the gap
- *  left of the sidebar (the window body in Soft Cards). */
+ *  left of the sidebar. */
 async function surfaces(page: Page) {
   const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
   const panes = await box('[data-region="panes"]');
@@ -43,7 +41,7 @@ async function surfaces(page: Page) {
 }
 
 test.describe("flat layouts under a window material (#2224, #2225)", () => {
-  for (const layoutTheme of ["soft-cards", "hairline-ledger"]) {
+  for (const layoutTheme of ["hairline-ledger"]) {
     for (const theme of ["dark", "light"]) {
       test(`${layoutTheme} (${theme}): panes and sidebar show the material`, async ({ page }) => {
         await open(page, layoutTheme, theme, true);
@@ -53,12 +51,6 @@ test.describe("flat layouts under a window material (#2224, #2225)", () => {
         expect(glass.pane).toBeLessThan(0.85);
         expect(glass.sidebar).toBeGreaterThan(0.79);
         expect(glass.sidebar).toBeLessThan(0.85);
-        if (layoutTheme === "soft-cards") {
-          // The backdrop between the cards is the window tint, not bare
-          // material (0 before #2225), and the cards hide more than it.
-          expect(glass.gap).toBeGreaterThan(0.1);
-          expect(glass.gap).toBeLessThan(glass.pane - 0.05);
-        }
       });
     }
 

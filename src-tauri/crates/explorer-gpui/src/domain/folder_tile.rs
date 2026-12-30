@@ -16,7 +16,8 @@ use super::tile_outline::Seg;
 const GAP: f32 = 3.0;
 /// The share of the width the first picture takes beside others.
 const FIRST: f32 = 0.64;
-const RADIUS: f32 = 5.0;
+/// The corners of the Images view's tiles, folders and photos.
+pub const RADIUS: f32 = 5.0;
 /// What of a pixel of the pictures the front keeps, at most.
 const FRONT_LIGHT: f32 = 0.72;
 /// The front is no lighter than this (relative luminance), so that white

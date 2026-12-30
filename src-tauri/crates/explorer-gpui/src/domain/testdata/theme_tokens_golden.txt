@@ -705,7 +705,7 @@ spellings dark=true
   system-success #69db7cff
   system-caution #ffd43bff
   icon-folder #ffc83dff
-  icon-git-badge #f05033ff
+  icon-git-badge #ffc83dff
   icon-git-badge-glyph #141e28ff
   address-bar-bg #ffffff1f
   address-bar-stroke #ffffff2e
@@ -752,7 +752,7 @@ twin dark=true
   system-success #69db7cff
   system-caution #ffd43bff
   icon-folder #ffc83dff
-  icon-git-badge #f05033ff
+  icon-git-badge #ffc83dff
   icon-git-badge-glyph #141e28ff
   address-bar-bg #ffffff1f
   address-bar-stroke #ffffff2e

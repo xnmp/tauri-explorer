@@ -1186,7 +1186,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "help.shortcuts",
         "Keyboard Shortcut Reference",
         General,
-        "ctrl-/",
+        "?",
         ["cheatsheet", "keybindings", "hotkeys", "help"]
     ),
     cmd!(

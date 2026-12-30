@@ -14,7 +14,6 @@ use crate::domain::file_icons::pixel::whole_size;
 use crate::domain::file_icons::IconPack;
 use crate::domain::layout::{AddressBar, SidebarStyle};
 use crate::domain::quick_open::{match_folders, Hit, RecentEntry};
-use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TILE_ICON_GAP, TILE_NAME_LINE};
 use crate::ui::icons::{artwork_image, entry_icon, glyph, picture};
 use crate::ui::sidebar::{press_row, Row};
@@ -40,8 +39,6 @@ const HEADING: f32 = 24.;
 const ROW: f32 = 32.;
 /// Past 24, for the icon packs' large art: a badge on the small is a blur.
 const ROW_ICON: f32 = 25.;
-/// The drives' and the Recycle Bin's colour, the grey of a plain file's icon.
-const SLATE: Rgba = Rgba::hex(0x7d8aa3);
 /// The least column with room for two things side by side: the two lists,
 /// or a folder's name and where it is.
 const BESIDE: f32 = 320.;
@@ -626,7 +623,6 @@ impl Rows<'_> {
         let size = tile_layout(ThumbnailSize::Small).icon();
         let folder = |name: &str| entry_icon(tk, name, true, false, false, size, cx);
         let solid = !tk.icon_pack.outlines_folders() && tk.icon_pack != IconPack::Pixel;
-        let slate = tk.t.icons.file_tint.unwrap_or(SLATE);
         let boxed = |art, side: f32| {
             let art = artwork_image(art, side);
             let el = div().flex().items_center().justify_center();
@@ -642,8 +638,8 @@ impl Rows<'_> {
             }
         }
         let (name, color) = match row.glyph {
-            "drive" | "cloud" if solid => ("drive-solid", slate),
-            "recycle-bin" if solid => ("recycle-bin-solid", slate),
+            "drive" | "cloud" if solid => ("drive-solid", tk.t.folder),
+            "recycle-bin" if solid => ("recycle-bin-solid", tk.t.folder),
             "bookmark-group" if solid => ("bookmark-group-solid", tk.t.folder),
             name @ ("drive" | "cloud" | "recycle-bin" | "bookmark-group" | "tux") => {
                 (name, row.color.unwrap_or(tk.t.folder))

@@ -799,6 +799,37 @@ fn folder_previews_follow_changes_inside_the_folder(cx: &mut TestAppContext) {
     });
 }
 
+/// #2631: a folder that only wraps another shows that one's images, and
+/// follows changes in it, which its own listing never shows.
+#[gpui_kit::test]
+fn a_folder_previews_its_only_subfolder_and_follows_it(cx: &mut TestAppContext) {
+    let prepare = |root: &Path| {
+        fs::create_dir_all(root.join("candidates/dawn")).unwrap();
+        png(&root.join("candidates/dawn/a.png"), 64, [20, 120, 230]);
+    };
+    let fx = fixture_with(cx, prepare, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let inner = path(&fx, "candidates/dawn/a.png");
+    let shows = |cx: &mut TestAppContext, rgb: [u8; 3]| {
+        (thumbs(cx, &inner).iter()).any(|i| near_rgb(centre_rgb(i), rgb))
+    };
+    wait_for(cx, &fx, "the inner photo", |cx| shows(cx, [20, 120, 230]));
+    let dawn = fx.root.join("candidates/dawn");
+    let mtime = fs::metadata(&dawn).unwrap().modified().unwrap();
+    png(&dawn.join("a.png"), 64, [20, 200, 40]);
+    common::set_dir_mtime(&dawn, mtime);
+    assert_eq!(fx.watcher.changed(&dawn), 1, "the subfolder is watched");
+    wait_for(cx, &fx, "the green rewrite", |cx| shows(cx, [20, 200, 40]));
+
+    // With a second subfolder neither stands for the folder.
+    fs::create_dir(fx.root.join("candidates/moon")).unwrap();
+    fx.watcher.changed(&fx.root.join("candidates"));
+    wait_for(cx, &fx, "the plain folder", |cx| {
+        folder_part(cx, &fx, "thumb", "candidates").is_none()
+    });
+    assert_eq!(fx.watcher.changed(&dawn), 0, "no longer watched");
+}
+
 #[gpui_kit::test]
 fn small_and_medium_tiles_never_show_folder_previews(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});

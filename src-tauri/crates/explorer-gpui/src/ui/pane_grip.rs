@@ -72,9 +72,22 @@ impl PaneGrip {
     }
 
     /// `el`, a title, drags what it names and says so under the pointer. A
-    /// press on it makes its pane the active one, as one in the pane does.
+    /// press on it makes its pane the active one, as one in the pane does,
+    /// and a right press opens the title's menu.
     pub fn title<E: StatefulInteractiveElement + Styled>(self, el: E) -> E {
         let (moves, source) = (self.moves, self.source.clone());
+        let el = match moves {
+            Moves::Pane(id) => {
+                let source = source.clone();
+                el.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    let _ =
+                        source.update(cx, |ws, cx| ws.open_title_menu(id, e.position, window, cx));
+                })
+            }
+            Moves::Preview => el,
+        };
         let el = el.cursor(CursorStyle::OpenHand);
         self.on(el)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {

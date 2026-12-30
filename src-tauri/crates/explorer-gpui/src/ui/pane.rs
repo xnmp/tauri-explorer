@@ -21,7 +21,7 @@ use gpui_kit::*;
 
 use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
-use crate::domain::commands::CommandId;
+use crate::domain::commands::{CommandId, Origin};
 use crate::domain::details_columns::{width_from_key, COLUMN_MAX_WIDTH, PLUGIN_COLUMN_MIN};
 pub use crate::domain::details_columns::{Column, COLUMN_COUNT};
 use crate::domain::focus_ring::RowFocusRing;
@@ -70,6 +70,7 @@ mod list;
 mod luggage;
 mod marquee;
 mod miller;
+mod open;
 mod peek;
 mod photos;
 mod plugin_sort;
@@ -287,6 +288,8 @@ pub enum PaneEvent {
     CloseDiff,
     /// The SCM panel re-read repository `root`.
     ScmLoaded(String),
+    /// Show the selected file in the large preview.
+    Preview,
     /// A file picker's file was opened (double click, Enter, Quick Open):
     /// the picker answers or takes its name instead of launching it.
     Choose(String),
@@ -1557,62 +1560,6 @@ impl PaneView {
             self.pending_select = vec![from];
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.start_load(r, cx);
-        }
-    }
-
-    // ── Opening ───────────────────────────────────────────────────────────
-
-    fn open_position(&mut self, pos: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.state.row(pos) else {
-            return;
-        };
-        let (path, is_dir) = (row.path_wire(), row.is_dir());
-        if self.bin_entry(&path).is_some() {
-            self.explain_trashed_open(cx);
-        } else if is_dir {
-            self.navigate(&path, cx);
-        } else {
-            self.open_file(path, cx);
-        }
-    }
-
-    pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.state.picking().is_some() {
-            return cx.emit(PaneEvent::Choose(path));
-        }
-        AppState::update_history(cx, crate::model::history::opened(&path, false));
-        let launch = AppState::get(cx).launcher.clone();
-        let task = AppState::spawn_blocking(cx, {
-            let path = path.clone();
-            move || launch(&native(&path), None)
-        });
-        cx.spawn(async move |this, cx| match task.await {
-            // A successful launch is an open (`onFileLaunched`, #1525).
-            Ok(()) => cx.update(|cx| crate::ui::opened::record(&path, cx)),
-            Err(e) => {
-                this.update(cx, |_, cx| {
-                    cx.emit(PaneEvent::Toast(
-                        ToastKind::Error,
-                        format!("Failed to open: {e}"),
-                    ))
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
-    pub fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let first = self
-            .state
-            .selection
-            .ordered(&self.state.rows())
-            .into_iter()
-            .next();
-        if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
-            self.open_position(pos, cx);
-        } else {
-            self.open_loose_selection(cx);
         }
     }
 
@@ -3665,7 +3612,7 @@ impl PaneView {
                     if owns {
                         self.toggle_peek(&path, cx);
                         self.caretless_notice(cx);
-                    } else {
+                    } else if !self.previews_on_double_click(&path, is_dir, cx) {
                         self.open_position(pos, cx);
                     }
                     cx.notify();
@@ -4897,7 +4844,7 @@ impl PaneView {
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
             .rounded(tk.radius(if self.state.shows_images() {
-                0.0
+                crate::domain::folder_tile::RADIUS
             } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
@@ -6945,16 +6892,16 @@ impl Render for PaneView {
             }))
             .on_action(cx.listener(Self::tab_from_list))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                // Space continues a type-ahead ("my file") instead of
-                // toggling the preview.
-                if a.0 == CommandId::TogglePreviewPane
-                    && this.state.type_ahead_active(cx.background_executor().now())
-                {
-                    if this
-                        .state
-                        .type_ahead(' ', cx.background_executor().now())
-                        .is_some()
-                    {
+                // Space and "?" continue a type-ahead ("my file") instead of
+                // toggling the preview and listing the shortcuts.
+                let typed = match a.0 {
+                    CommandId::TogglePreviewPane => Some(' '),
+                    CommandId::ShortcutCheatsheet if a.1 == Origin::Keys => Some('?'),
+                    _ => None,
+                };
+                let now = cx.background_executor().now();
+                if let Some(ch) = typed.filter(|_| this.state.type_ahead_active(now)) {
+                    if this.state.type_ahead(ch, now).is_some() {
                         this.reveal_cursor();
                     }
                     cx.notify();

@@ -362,7 +362,24 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
             let body = if large { (10.0, 30.0) } else { (4.0, 11.0) };
             let node = nodes[1];
             let repo_body = pixel(&repo_img, px(body.0), px(body.1));
-            assert_eq!(repo_body, tk.t.git_badge, "{at}: the Git colour");
+            // The front panel is the Git colour lit from above: one shade on
+            // a small folder, a run down to the colour itself on a large one.
+            let git = tk.t.git_badge;
+            if large {
+                let lit = git.shade(0.07, 1.0);
+                for (got, a, b) in [
+                    (repo_body.0, git.0, lit.0),
+                    (repo_body.1, git.1, lit.1),
+                    (repo_body.2, git.2, lit.2),
+                ] {
+                    assert!(
+                        (a.min(b).saturating_sub(1)..=a.max(b).saturating_add(1)).contains(&got),
+                        "{at}: {repo_body:?} is the Git colour {git:?} up to {lit:?}"
+                    );
+                }
+            } else {
+                assert_eq!(repo_body, git.shade(0.035, 1.0), "{at}: the Git colour");
+            }
             assert_ne!(repo_body, pixel(&plain_img, px(body.0), px(body.1)), "{at}");
             assert_eq!(
                 pixel(&repo_img, px(node.0), px(node.1)),

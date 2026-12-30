@@ -3006,7 +3006,7 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
 /// `PS-2`: page text takes the body's `letter-spacing: -0.01em` (14px:
 /// -0.14px a glyph, whatever the text's own size, `+page.svelte`), and a
 /// rule of a component's own replaces it (a `<button>`'s `normal`, such as the
-/// cheatsheet's link). Each text is as
+/// cheatsheet's button). Each text is as
 /// wide as the text system lays it out with that spacing, at 200% where a
 /// line's spacing is several pixels.
 #[gpui_kit::test]
@@ -3062,7 +3062,7 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
         "{text:?}: {got}px, the body's tracking gives {body} (none: {plain})"
     );
     press(cx, &fx, "escape");
-    // The cheatsheet's link, a `<button>`, has none of the body's.
+    // The cheatsheet's button has none of the body's.
     run(cx, &fx, CommandId::ShortcutCheatsheet);
     let link = "Edit Keyboard Shortcuts";
     let width = cx
@@ -3075,8 +3075,9 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
         .unwrap()
         .expect("the link");
     let ui = SharedString::from(explorer_gpui::ui::theme::UI_FONT);
-    let own = shaped(cx, link, ui.clone(), 12. * zoom, normal, 0.);
-    let body = shaped(cx, link, ui, 12. * zoom, normal, -0.14 * zoom);
+    let medium = gpui_kit::FontWeight::MEDIUM;
+    let own = shaped(cx, link, ui.clone(), 13. * zoom, medium, 0.);
+    let body = shaped(cx, link, ui, 13. * zoom, medium, -0.14 * zoom);
     assert!(own - body > 2.0);
     assert!(
         (width - own).abs() <= 1.0,

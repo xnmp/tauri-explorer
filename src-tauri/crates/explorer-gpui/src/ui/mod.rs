@@ -27,6 +27,7 @@ pub mod icons;
 pub mod image_editor;
 pub mod jobs;
 pub mod jobs_panel;
+mod key_chips;
 pub mod keybindings;
 pub mod keyed;
 pub mod layout;

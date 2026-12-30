@@ -573,10 +573,7 @@ impl PaneView {
                     .size(tk.px(14.))
                     .text_color(tk.c(|t| t.text_secondary)),
             );
-        Self::own_press(el, cx, move |this, cx| {
-            this.navigate_with(&target, crate::domain::miller::NavKind::Browse, cx)
-        })
-        .into_any_element()
+        Self::own_press(el, cx, move |this, cx| this.browse(&target, cx)).into_any_element()
     }
 
     /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the

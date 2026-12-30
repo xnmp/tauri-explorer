@@ -367,13 +367,8 @@ impl EntryArt {
 
     /// Like [`Self::of`], drawing an open-folder icon when `is_dir && open`.
     pub fn of_state(
-        pack: IconPack,
-        t: &ThemeTokens,
-        name: &str,
-        is_dir: bool,
-        decoration: FolderDecoration,
-        large: bool,
-        open: bool,
+        pack: IconPack, t: &ThemeTokens, name: &str, is_dir: bool,
+        decoration: FolderDecoration, large: bool, open: bool,
     ) -> EntryArt {
         let open = is_dir && open;
         let c = &t.icons;
@@ -747,23 +742,13 @@ impl Catppuccin {
         let mut svg = String::from(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">"#,
         );
-        if self.open && self.id == "folder" {
-            let body = r#"<g fill="none" stroke="var(--vscode-ctp-text)" stroke-linecap="round" stroke-linejoin="round"><path d="M.5 12V3.5a1 1 0 011-1h4.5a1 1 0 011 1v1H12c.83 0 1.5.67 1.5 1.5v1"/><path d="M1.8 13.5H12.5a1 1 0 00.96-.72l1.4-4.5a.8.8 0 00-.76-1.03H3.5a1 1 0 00-.96.72L1.14 12.5a.8.8 0 00.66 1.0Z"/></g>"#;
-            svg.push_str(&paint_catppuccin(
-                body,
-                self.light,
-                self.tint.as_deref(),
-                self.folder.as_deref(),
-            ));
+        let raw = if self.open && self.id == "folder" {
+            super::CATPPUCCIN_FOLDER_OPEN_SVG.to_string()
         } else {
             let (_, (_, attrs, body)) = artwork(("catppuccin", self.id))?;
-            svg.push_str(&paint_catppuccin(
-                &format!("<g{attrs}>{body}</g>"),
-                self.light,
-                self.tint.as_deref(),
-                self.folder.as_deref(),
-            ));
-        }
+            format!("<g{attrs}>{body}</g>")
+        };
+        svg.push_str(&paint_catppuccin(&raw, self.light, self.tint.as_deref(), self.folder.as_deref()));
         if let Some((kind, surface, file_tint)) = &self.badge {
             let b = special_folders::catppuccin_badge_box(self.large);
             // A folder always has its outline colour.

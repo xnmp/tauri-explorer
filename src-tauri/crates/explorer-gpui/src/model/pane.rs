@@ -3,6 +3,7 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
+mod miller;
 mod moved;
 
 use std::cell::{Cell, OnceCell};
@@ -20,7 +21,7 @@ use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
 use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow, SortValue};
-use crate::domain::miller::{self, NavKind};
+use crate::domain::miller::NavKind;
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::photo_rows::Photo;
@@ -469,28 +470,6 @@ impl PaneState {
         self.history.current()
     }
 
-    /// The Miller tree root active for the current history slot (#2625).
-    pub fn miller_root(&self) -> Option<&str> {
-        self.history.current_root()
-    }
-
-    /// Updates the current history slot's Miller tree root in place (#2625).
-    pub fn set_miller_root(&mut self, root: Option<String>) {
-        self.history.set_current_root(root);
-        self.expand_miller_ancestors();
-    }
-
-    /// Expands the current folder's parents inside the active Miller tree root
-    /// so it is visible in the tree.
-    pub fn expand_miller_ancestors(&mut self) {
-        let Some(root) = self.history.current_root() else {
-            return;
-        };
-        for ancestor in miller::ancestors_in_root(root, self.history.current()) {
-            self.miller_expanded.open(&ancestor);
-        }
-    }
-
     pub fn can_go_back(&self) -> bool {
         self.history.can_go_back()
     }
@@ -531,25 +510,6 @@ impl PaneState {
     /// Navigates as a jump (rebuilding the Miller tree root around `path`).
     pub fn navigate(&mut self, path: &str) -> LoadRequest {
         self.navigate_with(path, NavKind::Jump)
-    }
-
-    /// Navigates to `path` with explicit [`NavKind`] for Miller tree root rules.
-    pub fn navigate_with(&mut self, path: &str, kind: NavKind) -> LoadRequest {
-        let root = miller::next_root(self.history.current_root(), path, kind);
-        if path != self.path() || self.history.at_home().is_some() {
-            self.history.push_with_root(path, root);
-            self.expand_miller_ancestors();
-            self.leave_location();
-            return self.reload();
-        }
-        // The folder already shown: update the root in place (e.g. clicking the
-        // current breadcrumb) and take a fresh look at it, unfiltered.
-        self.history.set_current_root(root);
-        self.expand_miller_ancestors();
-        self.close_filter();
-        let request = self.reload();
-        self.reselect = Some((request.ticket, self.selection.clone()));
-        request
     }
 
     pub fn back(&mut self) -> Option<LoadRequest> {

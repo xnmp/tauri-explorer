@@ -491,6 +491,8 @@ pub fn hex(rgb: (u8, u8, u8)) -> String {
 /// The large folder's back panel and front panel (`FolderIcon.svelte`).
 pub(crate) const FOLDER_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
 const FOLDER_FRONT: &str = "M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z";
+/// Open-folder outline in Catppuccin's 16x16 stroke style (#2625).
+pub(super) const CATPPUCCIN_FOLDER_OPEN_SVG: &str = r#"<g fill="none" stroke="var(--vscode-ctp-text)" stroke-linecap="round" stroke-linejoin="round"><path d="M.5 12V3.5a1 1 0 011-1h4.5a1 1 0 011 1v1H12c.83 0 1.5.67 1.5 1.5v1"/><path d="M1.8 13.5H12.5a1 1 0 00.96-.72l1.4-4.5a.8.8 0 00-.76-1.03H3.5a1 1 0 00-.96.72L1.14 12.5a.8.8 0 00.66 1.0Z"/></g>"#;
 
 /// A pack's folder (`FolderIcon.svelte`) in `fill`. Material and Classic
 /// draw it filled: a body and a tab at 60% (small, 18-unit box) or a back

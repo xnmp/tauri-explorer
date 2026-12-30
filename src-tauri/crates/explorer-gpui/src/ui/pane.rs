@@ -70,6 +70,7 @@ mod list;
 mod luggage;
 mod marquee;
 mod miller;
+mod miller_tree;
 mod peek;
 mod photos;
 mod plugin_sort;
@@ -1459,67 +1460,15 @@ impl PaneView {
 
     /// Goes to `path` as a jump (rebuilding the Miller tree root around it),
     /// or, with Auto-Enter Single Subfolder on, past the chain of lone
-    /// subfolders under it (`navigateTo`): the descent is read first, so the
-    /// view moves once and Back undoes the whole jump.
+    /// subfolders under it (`navigateTo`).
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
         self.navigate_with(path, crate::domain::miller::NavKind::Jump, cx);
-    }
-
-    /// Goes to `path` with explicit [`crate::domain::miller::NavKind`].
-    pub fn navigate_with(
-        &mut self,
-        path: &str,
-        kind: crate::domain::miller::NavKind,
-        cx: &mut Context<Self>,
-    ) {
-        let wanted =
-            AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
-        if !wanted {
-            self.commit_navigation_with(path, kind, cx);
-            return;
-        }
-        let visibility = self.state.entry_visibility();
-        let start = path.to_string();
-        let read = AppState::spawn_blocking(cx, move || {
-            auto_enter::descend(&start, |dir| lone_subfolder(dir, &visibility))
-        });
-        // A later navigation replaces this task, dropping the descent.
-        self.descent = Some(cx.spawn(async move |this, cx| {
-            let descent = read.await;
-            this.update(cx, |this, cx| {
-                let ticket = this.commit_navigation_with(&descent.path, kind, cx);
-                this.on_landing = auto_enter::entered_toast(&descent)
-                    .map(|text| (ticket, OnLanding::Entered(text)));
-            })
-            .ok();
-        }));
     }
 
     /// Goes to exactly `path`: breadcrumbs and the anchor, which jump to an
     /// ancestor only to look at it (`autoEnterSingleSubdir: false`).
     pub fn navigate_exact(&mut self, path: &str, cx: &mut Context<Self>) {
         self.commit_navigation_with(path, crate::domain::miller::NavKind::Jump, cx);
-    }
-
-    pub(super) fn commit_navigation_with(
-        &mut self,
-        path: &str,
-        kind: crate::domain::miller::NavKind,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        self.leave_home(cx);
-        self.descent = None;
-        self.on_landing = None;
-        // The kind of navigation, never its path (#1688).
-        explorer_platform::recent_actions::record("nav:navigate");
-        FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
-        self.cancel_edit();
-        let request = self.state.navigate_with(path, kind);
-        let ticket = request.ticket;
-        self.request_miller_reveal(request.path.clone());
-        cx.emit(PaneEvent::Navigated(path.to_string()));
-        self.start_load(request, cx);
-        ticket
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -1634,17 +1583,7 @@ impl PaneView {
         if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
             self.open_position(pos, cx);
         } else if let Some(folder) = self.state.context_folder() {
-            let kind = if self.miller_tree_enabled(cx)
-                && self
-                    .state
-                    .miller_root()
-                    .is_some_and(|root| folder != root && paths::is_within(&folder, root))
-            {
-                crate::domain::miller::NavKind::Browse
-            } else {
-                crate::domain::miller::NavKind::Jump
-            };
-            self.navigate_with(&folder, kind, cx);
+            self.open_miller_context_folder(&folder, cx);
         } else {
             self.open_loose_selection(cx);
         }

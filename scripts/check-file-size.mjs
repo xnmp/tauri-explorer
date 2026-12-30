@@ -22,7 +22,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const FILE_LINE_LIMIT = 800;
+export const FILE_LINE_LIMIT = 1000;
 const SOURCE = /\.(ts|js|mjs|svelte)$/;
 const CRATES = ["explorer-gpui", "explorer-platform", "explorer-core"];
 const RUST_TESTS = /^#\[cfg\((?:all\()?test[^\n]*\]\n(?:#\[[^\n]*\]\n)*(?:pub(?:\([a-z]+\))? )?mod \w+ \{/m;

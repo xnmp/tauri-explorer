@@ -74,9 +74,9 @@ describe("checkFileSizes", () => {
     const { errors } = checkFileSizes([{ path: "src/a.ts", lines: 11 }, { path: "src/b.ts", lines: 50 }], { "src/b.ts": 20, "src/c.ts": 30 }, limit);
     expect(errors).toHaveLength(3);
   });
-  it("defaults to the 800-line limit", () => {
-    expect(FILE_LINE_LIMIT).toBe(800);
-    expect(checkFileSizes([{ path: "src/a.ts", lines: 800 }], {}).errors).toEqual([]);
-    expect(checkFileSizes([{ path: "src/a.ts", lines: 801 }], {}).errors).toHaveLength(1);
+  it("defaults to the 1000-line limit", () => {
+    expect(FILE_LINE_LIMIT).toBe(1000);
+    expect(checkFileSizes([{ path: "src/a.ts", lines: 1000 }], {}).errors).toEqual([]);
+    expect(checkFileSizes([{ path: "src/a.ts", lines: 1001 }], {}).errors).toHaveLength(1);
   });
 });

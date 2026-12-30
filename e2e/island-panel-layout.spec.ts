@@ -7,7 +7,7 @@
  *     floating hover card — even under island (vibrancy) mode.
  *  2. The SCM panel toggle is per-pane: toggling it in one pane must not
  *     affect sibling panes.
- *  3. With no sidebar in island mode, miller columns must render exactly once
+ *  3. In island mode, a lone pane's miller columns must render exactly once
  *     (they used to double-mount: once inline in the pane AND once as the
  *     left island).
  */
@@ -51,7 +51,7 @@ test.describe("Island / panel layout (#434)", () => {
     await expect(panel).toBeVisible();
 
     // ...yet the in-pane SCM panel stays flat: no rounded card corners and no
-    // drop shadow (the hover-card chrome). The sidebar island, by contrast,
+    // drop shadow (the hover-card chrome). The pane island, by contrast,
     // is rounded — proving the attribute is present and only the panel opts out.
     const panelRadius = await panel.evaluate((el) => parseFloat(getComputedStyle(el).borderRadius));
     expect(panelRadius).toBe(0);
@@ -82,10 +82,10 @@ test.describe("Island / panel layout (#434)", () => {
     await expect(right.locator(".scm-panel")).toHaveCount(0);
   });
 
-  test("miller columns render exactly once in island mode with no sidebar", async ({ page }) => {
+  for (const showSidebar of [true, false]) test(`miller columns render exactly once in island mode (sidebar: ${showSidebar})`, async ({ page }) => {
     await page.goto(HOME_URL);
     await waitForEntries(page);
-    await withSettings(page, { layoutTheme: "floating-islands", showSidebar: false, millerLayers: 1 });
+    await withSettings(page, { layoutTheme: "floating-islands", showSidebar, millerLayers: 1 });
 
     // Descend one level so ancestor columns exist.
     await page.locator(".entry-item").first().dblclick();

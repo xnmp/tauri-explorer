@@ -70,8 +70,8 @@ An optional leading comment names the layout:
 | `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), or `terminal` or `bevel` (native app only). The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
 
 `@extends floating-islands` also takes the Floating Islands *arrangement*:
-with the sidebar hidden, Miller columns move into their own island, and split
-dividers widen into 8px gaps.
+the sidebar lies on the window body, the active tab's surface; a lone pane's
+Miller columns have their own island; and split dividers widen into 8px gaps.
 
 ### Resize handles
 
@@ -209,7 +209,7 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 | --- | --- | --- |
 | `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30% (#1953); dark: `--background-card` over `--background-solid`, composited into one opaque colour | Colour of every island, painted as one layer at the island's alpha (#1789). Light themes give a translucent colour on purpose; its own alpha then scales the island's share (see below). |
 | `--island-body-coverage` / `-dark` | `0.15` / `0.3` | Share of the material the window body hides. |
-| `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share an island (sidebar, panes, preview, Miller) hides, body included. |
+| `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share an island (panes, preview, Miller) hides, body included. |
 
 The "Translucency Opacity" setting (Appearance, shown while Translucency is
 on, default 55%) overrides all four values inline on the root, so it beats a

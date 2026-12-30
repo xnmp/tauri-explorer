@@ -1759,7 +1759,12 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
                 let from = miller_entry(cx, &fx, "work/assets").center();
                 let area = find(cx, &fx, "miller-island")
                     .map_or(pane_column(cx, &fx), |i| i.union(&pane_column(cx, &fx)));
-                let to = edge(area, side, 12.);
+                let mut to = edge(area, side, 12.);
+                if side == Side::Up {
+                    // Clear of the breadcrumbs, which take a drop themselves.
+                    let pane = pane_column(cx, &fx);
+                    to.x = pane.right() - pane.size.width * 0.25;
+                }
                 hold(cx, &fx, from, to);
                 let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
                 let painted = glow(cx, &fx).unwrap();

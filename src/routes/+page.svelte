@@ -57,7 +57,6 @@
   const millerAsLeftIsland = $derived(
     millerHoistedToIsland({
       islands: layoutStore.islands,
-      showSidebar: settingsStore.showSidebar,
       multiPane: windowTabsManager.dualPaneEnabled,
     }) && (leftExplorer?.millerLayers ?? 0) > 0
   );

@@ -573,7 +573,7 @@ impl PaneView {
                     .size(tk.px(14.))
                     .text_color(tk.c(|t| t.text_secondary)),
             );
-        Self::own_press(el, cx, move |this, cx| this.navigate(&target, cx)).into_any_element()
+        Self::own_press(el, cx, move |this, cx| this.browse_to(&target, cx)).into_any_element()
     }
 
     /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the

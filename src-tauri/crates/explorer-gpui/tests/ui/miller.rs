@@ -28,6 +28,8 @@ use gpui_kit::{
 };
 use tempfile::TempDir;
 
+mod tree;
+
 struct Fixture {
     _dir: TempDir,
     root: PathBuf,
@@ -46,6 +48,11 @@ fn s(p: &Path) -> String {
 /// file.txt}, top.txt}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     fixture_with(cx, |_| {})
+}
+
+/// With Folder Peek off, where every column is a plain one (#2625).
+fn plain_columns(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |s| s.folder_peek = false)
 }
 
 fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
@@ -905,7 +912,7 @@ fn a_column_folders_menu_cuts_it_and_paste_moves_it_out_of_its_column(cx: &mut T
 #[gpui_kit::test]
 fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &mut TestAppContext) {
     for key in ["enter", "space"] {
-        let fx = fixture(cx);
+        let fx = plain_columns(cx);
         run(cx, &fx, CommandId::MillerLayers1);
         let leaf = fx.root.join("a/b/c/leaf.txt");
         with_window(cx, &fx, |w, cx| w.click(list_entry_id(&leaf), cx));
@@ -1003,7 +1010,7 @@ fn a_folder_made_while_a_columns_watch_registers_shows(cx: &mut TestAppContext) 
 /// to whatever follows the panel.
 #[gpui_kit::test]
 fn tab_walks_through_the_column_entries_and_out(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = plain_columns(cx);
     run(cx, &fx, CommandId::MillerLayers1);
     let (c, empty) = (s(&fx.root.join("a/b/c")), s(&fx.root.join("a/b/empty")));
     let focused = |cx: &mut TestAppContext, path: &str| {
@@ -1069,7 +1076,7 @@ fn a_column_shown_while_its_read_is_in_flight_hears_what_that_read_missed(cx: &m
 /// (`resizeSizeFromKey`), saved as the preference.
 #[gpui_kit::test]
 fn tab_reaches_the_columns_separator_and_its_keys_resize_the_panel(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = plain_columns(cx);
     run(cx, &fx, CommandId::MillerLayers1);
     let pane = pane_id(cx, &fx);
     let empty = s(&fx.root.join("a/b/empty"));

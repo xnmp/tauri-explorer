@@ -44,9 +44,9 @@ const SIMULATED_MATERIAL = `
   }`;
 const OTHER_BACKDROP = `html { background: linear-gradient(90deg, #ff0040, #00ff90) !important; background-attachment: fixed !important; }`;
 /** Every island: each draws its own outline, radius and shadow. */
-const ISLANDS = '[data-region="sidebar"], [data-region="panes"]:not([data-split]), [data-region="panes"][data-split] [data-region="pane"], [data-region="preview"], [data-region="miller-island"]';
-/** The islands hidden: only the window body (the tab's surface) and the strip paint. */
-const NO_ISLANDS = `${ISLANDS}, [data-region="status-bar"] { visibility: hidden !important; }`;
+const ISLANDS = '[data-region="panes"]:not([data-split]), [data-region="panes"][data-split] [data-region="pane"], [data-region="preview"], [data-region="miller-island"]';
+/** The islands hidden, and the sidebar on the body: only the window body (the tab's surface) and the strip paint. */
+const NO_ISLANDS = `${ISLANDS}, [data-region="sidebar"], [data-region="status-bar"] { visibility: hidden !important; }`;
 /**
  * Default: the sidebar, panes and status bar are the surface itself (#1856),
  * so they stay; their contents (and the sidebar's divider, now also drawn as
@@ -90,6 +90,8 @@ async function openCell(page: Page, cell: Cell, { count = 3, active = Math.min(c
     compact: cell.compact,
     theme: cell.theme,
     showWindowControls: true,
+    // A second island beside the pane's (#2634).
+    ...(cell.layout === "floating-islands" ? { millerLayers: 1 } : {}),
     // As on the real Mac capture: the integrated row holds the lone tab, since
     // the custom controls never render on macOS (#1756).
     integratedTitleBar: cell.platform !== "opaque",

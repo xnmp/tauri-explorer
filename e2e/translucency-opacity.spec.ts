@@ -33,7 +33,7 @@ test.describe("Translucency Opacity (#1735)", () => {
 
   /**
    * What the islands paint, from pixels (#1789 review): the share of the
-   * material the content island, the sidebar island and the window body hide
+   * material the content island, the sidebar and the window body hide
    * in total, and their colours. Points sit near each island's bottom, away
    * from rows; the body point is left of the sidebar, where no island shadow
    * falls (they fall right and down).
@@ -157,7 +157,8 @@ test.describe("Translucency Opacity (#1735)", () => {
         const glass = await islands(glassPage);
         await glassPage.close();
         expect(Math.abs(glass.island.alpha - island), `${value}%: island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-        expect(Math.abs(glass.sidebar.alpha - island), `${value}%: sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+        // The sidebar lies on the body (#2634).
+        expect(Math.abs(glass.sidebar.alpha - glass.body.alpha), `${value}%: sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
         if (value >= 55) {
           // Over the body's tint the island's colour moves a little toward it.
           expect(colourDistance(glass.island.rgb, opaque.island.rgb), `${value}%: island colour`).toBeLessThanOrEqual(6);
@@ -166,13 +167,13 @@ test.describe("Translucency Opacity (#1735)", () => {
     });
   }
 
-  /** The default share (the sidebar's too since #2503); light islands are their themes' translucent colour (#1789 review). */
+  /** The default share; light islands are their themes' translucent colour (#1789 review). */
   for (const [theme, island] of [["light", 0.396], ["tahoe", 0.549], ["solarized-light", 0.396]] as const) {
     test(`light islands hide their theme colour's share (${theme})`, async ({ page }) => {
       await open(page, { theme });
       const glass = await islands(page);
       expect(Math.abs(glass.island.alpha - island), `island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-      expect(Math.abs(glass.sidebar.alpha - island), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+      expect(Math.abs(glass.sidebar.alpha - glass.body.alpha), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
     });
   }
 
@@ -201,7 +202,7 @@ test.describe("Translucency Opacity (#1735)", () => {
     await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
     const glass = await islands(page);
     expect(Math.abs(glass.island.alpha - 0.808), `island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-    expect(Math.abs(glass.sidebar.alpha - 0.808), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+    expect(Math.abs(glass.sidebar.alpha - glass.body.alpha), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
   });
 
   test("macOS vibrancy is not compensated (#1966)", async ({ page }) => {

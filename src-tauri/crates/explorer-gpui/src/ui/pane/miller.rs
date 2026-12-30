@@ -1,7 +1,8 @@
 //! Miller columns: the ancestor folders of the browsed one, as columns left
 //! of the file list (`MillerColumns.svelte`, #229). The layer count is the
 //! pane's own choice or the Settings count ([`miller::effective_layers`]);
-//! the listings and their freshness live in [`MillerListings`].
+//! the listings and their freshness live in [`MillerListings`]. With Folder
+//! Peek on, the last column is a tree (`super::miller_tree`).
 
 use std::collections::HashMap;
 
@@ -12,15 +13,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::inline_panel::Panel;
+use super::miller_entry::Place;
+use super::miller_tree::Tree;
 use super::spring::Zone;
 use super::{EntryDrag, PaneEvent, PaneView};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
+use crate::domain::miller_tree::{self, Here};
 use crate::domain::wire::native;
 use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
-use crate::ui::icons::entry_icon;
-use crate::ui::keyed;
 use crate::ui::theme::Tokens;
 
 /// How much of the first column's left edge a dragged folder splits the pane
@@ -40,6 +42,8 @@ pub(super) struct PaneMiller {
     focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
     /// Each shown column's scroll, by its folder (`.col-entries`).
     scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
+    /// The last column, while it is a tree.
+    pub(super) tree: Tree,
     /// The separator after the columns (`ResizeHandle.svelte`).
     pub(super) resize: super::inline_panel::PanelResize,
 }
@@ -51,12 +55,13 @@ impl PaneMiller {
             changes_seen,
             focus: Default::default(),
             scrolls: Default::default(),
+            tree: Tree::new(cx),
             resize: super::inline_panel::PanelResize::new(cx),
         }
     }
 
     /// `path`'s entry focus, made on first use.
-    fn entry_focus(&self, path: &str, cx: &mut App) -> FocusHandle {
+    pub(super) fn entry_focus(&self, path: &str, cx: &mut App) -> FocusHandle {
         self.focus
             .borrow_mut()
             .entry(path.to_string())
@@ -70,7 +75,7 @@ impl PaneMiller {
         let entries = self.focus.borrow().values().cloned().collect::<Vec<_>>();
         entries
             .into_iter()
-            .chain([self.resize.focus.clone()])
+            .chain([self.tree.focus.clone(), self.resize.focus.clone()])
             .collect()
     }
 }
@@ -78,7 +83,13 @@ impl PaneMiller {
 /// A column as drawn: its spec and the folders it shows.
 struct Column {
     spec: ColumnSpec,
-    entries: Option<Vec<ColumnEntry>>,
+    body: Body,
+}
+
+enum Body {
+    Unread,
+    Folders(Vec<ColumnEntry>),
+    Tree,
 }
 
 impl PaneView {
@@ -127,13 +138,30 @@ impl PaneView {
         if self.graph().is_some() {
             return Vec::new();
         }
-        miller::columns(self.state.path(), self.miller_layers(cx))
+        let layers = self.miller_layers(cx);
+        match self
+            .state
+            .miller_root()
+            .filter(|_| self.has_miller_tree(cx))
+        {
+            Some(root) => miller_tree::columns(&root, self.state.path(), layers),
+            None => miller::columns(self.state.path(), layers),
+        }
+    }
+
+    /// Whether the last column is a tree (#2625).
+    fn has_miller_tree(&self, cx: &App) -> bool {
+        self.miller_layers(cx) > 0 && AppState::get(cx).settings.folder_peek
     }
 
     /// Brings the listings, watches and emptiness answers in line with the
     /// columns the pane should show. Cheap when nothing changed.
     pub(super) fn sync_miller(&mut self, cx: &mut Context<Self>) {
-        let paths: Vec<String> = self.miller_specs(cx).into_iter().map(|c| c.path).collect();
+        let mut paths: Vec<String> = self.miller_specs(cx).into_iter().map(|c| c.path).collect();
+        self.state.miller_tree = self.has_miller_tree(cx);
+        if let Some(root) = paths.pop_if(|_| self.state.miller_tree) {
+            paths.extend(miller_tree::levels(&root, self.state.miller_open.paths()));
+        }
         if paths.as_slice() != self.miller.listings.shown() {
             let now = cx.background_executor().now();
             let loads = self
@@ -152,6 +180,10 @@ impl PaneView {
     /// takes its folders, and asks about their emptiness.
     pub(super) fn miller_landed(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.miller.listings.landed(path, &self.state.folders) {
+            // What went from the disk is open no more.
+            let folders = self.miller.listings.entries(path).unwrap_or_default();
+            let listed = |folder: &str| folders.iter().any(|e| e.path == folder);
+            self.state.miller_open.prune(path, listed);
             self.probe_miller(cx);
         }
     }
@@ -264,6 +296,10 @@ impl PaneView {
         if specs.is_empty() {
             return None;
         }
+        let tree = (specs.last().cloned()).filter(|_| self.state.miller_tree);
+        if let Some(spec) = &tree {
+            self.refresh_miller_tree(spec, cx);
+        }
         let state = AppState::get(cx);
         let settings = &state.settings;
         let (show_hidden, hide_empty) = (self.state.show_hidden(), settings.miller_hide_empty);
@@ -272,7 +308,19 @@ impl PaneView {
         let columns: Vec<Column> = specs
             .into_iter()
             .map(|spec| {
-                let entries = listings.entries(&spec.path).map(|all| {
+                let Some(all) = listings.entries(&spec.path) else {
+                    return Column {
+                        spec,
+                        body: Body::Unread,
+                    };
+                };
+                if tree.as_ref() == Some(&spec) {
+                    return Column {
+                        spec,
+                        body: Body::Tree,
+                    };
+                }
+                let entries = {
                     miller::visible(
                         all,
                         show_hidden,
@@ -284,14 +332,20 @@ impl PaneView {
                     .into_iter()
                     .cloned()
                     .collect()
-                });
-                Column { spec, entries }
+                };
+                Column {
+                    spec,
+                    body: Body::Folders(entries),
+                }
             })
             .collect();
         {
             let shown: std::collections::HashSet<&str> = columns
                 .iter()
-                .flat_map(|c| c.entries.iter().flatten())
+                .flat_map(|c| match &c.body {
+                    Body::Folders(entries) => entries.as_slice(),
+                    Body::Unread | Body::Tree => &[],
+                })
                 .map(|e| e.path.as_str())
                 .collect();
             self.miller
@@ -356,7 +410,9 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Column { spec, entries } = column;
+        let Column { spec, body } = column;
+        // The pane is in the tree's root, which has no row.
+        let lit = matches!(body, Body::Tree) && self.miller.tree.here == Here::Root;
         let id = self.id;
         let full_path = spec.path.clone();
         let header = div()
@@ -386,6 +442,10 @@ impl PaneView {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(crate::ui::theme::hsla(b.idle_ink))
             })
+            .when(lit, |d| {
+                d.bg(tk.c(|t| t.accent.mix_transparent(14.0)))
+                    .text_color(tk.c(|t| t.text_primary))
+            })
             .child({
                 let name = match tk.bevel {
                     Some(_) => spec.name.clone(),
@@ -393,8 +453,9 @@ impl PaneView {
                 };
                 name.clone().test_text(name)
             });
-        let body = match entries {
-            None => div()
+        let body = match body {
+            Body::Tree => self.render_miller_tree(i, tk, cx),
+            Body::Unread => div()
                 .p(tk.px(8.))
                 .flex()
                 .justify_center()
@@ -404,7 +465,7 @@ impl PaneView {
                 .into_any_element(),
             // `.col-entries { overflow-y: auto; padding: 0 4px 4px }`: the
             // thin bar, and its 8px gutter once the entries overflow.
-            Some(entries) => {
+            Body::Folders(entries) => {
                 let scroll = self
                     .miller
                     .scrolls
@@ -412,24 +473,24 @@ impl PaneView {
                     .entry(spec.path.clone())
                     .or_default()
                     .clone();
-                let list =
-                    div()
-                        .id(SharedString::from(format!("miller-entries-{id}-{i}")))
-                        .test_support()
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .px(tk.px(4.))
-                        .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-                            d.pr(tk.px(4. + tk.scrollbar().gutter))
-                        })
-                        .pb(tk.px(4.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .children(entries.into_iter().map(|e| {
-                            self.render_miller_entry(e, &spec.active_child, tk, window, cx)
-                        }));
+                let list = div()
+                    .id(SharedString::from(format!("miller-entries-{id}-{i}")))
+                    .test_support()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .px(tk.px(4.))
+                    .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
+                        d.pr(tk.px(4. + tk.scrollbar().gutter))
+                    })
+                    .pb(tk.px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .children(entries.into_iter().map(|e| {
+                        let active = e.path == spec.active_child;
+                        self.render_miller_entry(e, active, Place::Column, tk, window, cx)
+                    }));
                 div()
                     .flex_1()
                     .min_h_0()
@@ -475,201 +536,6 @@ impl PaneView {
         // (A:024, `miller-background`).
         self.drop_into(column, spec.path, cx).into_any_element()
     }
-
-    fn render_miller_entry(
-        &self,
-        entry: ColumnEntry,
-        active_child: &str,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let active = entry.path == active_child;
-        // The layout's solid bar (Terminal), or an accent wash.
-        let wash = tk.c(|t| t.accent.mix_transparent(14.0));
-        let bar = self
-            .layout
-            .as_ref()
-            .and_then(|lt| lt.row_style.other_selected.fg)
-            .filter(|_| active)
-            .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));
-        let tk = &bar.map_or(*tk, |(_, on)| on);
-        let fill = bar.map_or(wash, |(fill, _)| fill);
-        let radius = tk.px(if bar.is_some() { 0. } else { 8. });
-        // Ghosted as in the file list: hidden, known empty, or cut.
-        let look = super::Ghost::of(
-            miller::is_hidden(&entry.name),
-            self.miller
-                .listings
-                .is_empty(&entry.path, self.state.show_hidden())
-                == Some(true),
-            AppState::get(cx).clipboard.is_cut(&entry.path),
-        );
-        let hover = tk.c(|t| t.hover);
-        let ghost = entry.name.clone();
-        // `.col-icon`: the folder glyph, 16px (drawn below as the column
-        // draws it).
-        let picture = super::drag_ghost::GhostPicture {
-            name: entry.name.clone(),
-            is_dir: true,
-            is_git: false,
-            is_symlink: false,
-            box_size: 16.,
-            glyph: 16.,
-            thumb: None,
-            folder: None,
-        };
-        let target = entry.path.clone();
-        let focus = self.miller.entry_focus(&entry.path, cx);
-        // `:focus-visible`'s 2px focus-stroke outline, 2px inset.
-        let ring = self.miller_ring.as_deref() == Some(entry.path.as_str());
-        let row = div()
-            .id(SharedString::from(format!("miller-entry-{}", entry.path)))
-            .test_support()
-            .relative()
-            .children(ring.then(|| {
-                div()
-                    .id("miller-focus-ring")
-                    .test_support()
-                    .absolute()
-                    .inset_0()
-                    .rounded(tk.radius(8.))
-                    .border(tk.px(2.))
-                    .border_color(tk.c(|t| t.focus_stroke))
-            }))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(tk.px(8.))
-            .w_full()
-            .px(tk.px(8.))
-            .py(tk.px(4.))
-            .border_1()
-            .border_color(transparent_black())
-            .rounded(radius)
-            .text_size(tk.text_px(13.))
-            // `.col-entry` is a `<button>`.
-            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-            .line_height(relative(1.2))
-            .text_color(tk.c(|t| t.text_primary))
-            .cursor_pointer()
-            .map(|d| {
-                if active {
-                    d.bg(fill).font_weight(FontWeight::MEDIUM)
-                } else {
-                    d.hover(move |s| s.bg(hover))
-                }
-            })
-            .child(
-                super::ghost_icon(&entry.path, look, active)
-                    .test_support()
-                    .flex_none()
-                    .size(tk.px(16.))
-                    .flex()
-                    .items_center()
-                    .child(entry_icon(
-                        tk,
-                        &entry.name,
-                        true,
-                        entry.is_git_repo,
-                        entry.is_symlink,
-                        16.,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .when(look.quiet_name, |d| {
-                        d.text_color(tk.c(|t| t.text_secondary))
-                    })
-                    .child(super::distinct_text::name(&entry.name, entry.diff_at)),
-            )
-            // `.col-chevron`: the WebView's thin 7px chevron, tertiary at
-            // half strength, the accent at full on the path.
-            .child(
-                div()
-                    .id(SharedString::from(format!("miller-chevron-{}", entry.path)))
-                    .test_support()
-                    .flex_none()
-                    .opacity(if active { 1.0 } else { 0.5 })
-                    .child(crate::ui::icons::artwork_image(
-                        crate::ui::icons::glyph(
-                            "miller-chevron",
-                            if active {
-                                tk.t.accent
-                            } else {
-                                tk.t.text_tertiary
-                            },
-                        ),
-                        f32::from(tk.px(7.)),
-                    )),
-            )
-            // `handleContextMenu`: the folder alone is selected (unless it
-            // already is) and the pane's file menu opens on it.
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let target = target.clone();
-                    move |this, e: &MouseDownEvent, w, cx| {
-                        cx.stop_propagation();
-                        this.focus.focus(w, cx);
-                        cx.emit(PaneEvent::Activated);
-                        this.state.select_context_folder(&target);
-                        this.open_file_menu(e.position, false, w, cx);
-                        w.prevent_default();
-                    }
-                }),
-            )
-            .on_drag(
-                EntryDrag::new(
-                    true,
-                    self.client,
-                    super::DragSource {
-                        pane: cx.entity_id(),
-                        miller: true,
-                    },
-                ),
-                {
-                    let (ghost, picture) = (ghost.clone(), picture.clone());
-                    let dragged = native(&entry.path);
-                    move |d: &EntryDrag, pointer, _, cx| {
-                        d.begin(vec![dragged.clone()], cx);
-                        let picture = Some(picture.clone());
-                        cx.new(|_| {
-                            super::drag_ghost::DragGhost::new(
-                                d.paths().len(),
-                                &ghost,
-                                picture,
-                                pointer,
-                            )
-                        })
-                    }
-                },
-            )
-            .external_drag_payload::<EntryDrag>(move |d, w, cx| {
-                let viewer = d.source.pane;
-                let payload =
-                    super::drag_ghost::os_payload(d.paths(), &ghost, Some(&picture), viewer, w, cx);
-                Some(payload)
-            });
-        // Pressed, it goes into its folder. The pane's Enter (Open) and
-        // Space (Preview) leave a keyed control its keys.
-        let press = keyed::press(cx, move |this, _, cx| this.navigate(&target, cx));
-        let stop = keyed::Stop {
-            id: format!("miller-entry-{}-{}", self.id, entry.path).into(),
-            radius: tk.px(8.),
-            keys: keyed::Keys::Button,
-            click: true,
-        };
-        let unringed = super::unringed(tk);
-        let row = keyed::control_on(row, Some(&focus), stop, press, &unringed, window, cx);
-        self.drop_into(row, entry.path, cx).into_any_element()
-    }
 }
 
 impl PaneView {
@@ -702,6 +568,10 @@ impl PaneView {
             .iter()
             .find(|(_, h)| super::FocusRing::focus_visible(h, window, cx))
             .map(|(p, _)| p.clone());
+        let tree = &self.miller.tree;
+        if super::FocusRing::focus_visible(&tree.focus, window, cx) {
+            self.miller_ring = tree.cursor_path().map(str::to_string);
+        }
     }
 
     /// The focused entry's folder, if an entry holds the keyboard.

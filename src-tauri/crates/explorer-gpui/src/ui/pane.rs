@@ -29,6 +29,7 @@ use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
 use crate::domain::meta_sort::{MetaField, SortValue};
+use crate::domain::miller_tree::Move;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
@@ -70,6 +71,8 @@ mod list;
 mod luggage;
 mod marquee;
 mod miller;
+mod miller_entry;
+mod miller_tree;
 mod open;
 mod peek;
 mod photos;
@@ -1463,10 +1466,16 @@ impl PaneView {
     /// chain of lone subfolders under it (`navigateTo`): the descent is read
     /// first, so the view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.navigate_as(path, Move::Jump, cx);
+    }
+
+    /// [`Self::navigate`] the way `how` says: from the Miller tree and the
+    /// file list the tree keeps its root (#2625).
+    pub(super) fn navigate_as(&mut self, path: &str, how: Move, cx: &mut Context<Self>) {
         let wanted =
             AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
         if !wanted {
-            self.navigate_exact(path, cx);
+            self.commit_navigation(path, how, cx);
             return;
         }
         let visibility = self.state.entry_visibility();
@@ -1478,7 +1487,7 @@ impl PaneView {
         self.descent = Some(cx.spawn(async move |this, cx| {
             let descent = read.await;
             this.update(cx, |this, cx| {
-                let ticket = this.commit_navigation(&descent.path, cx);
+                let ticket = this.commit_navigation(&descent.path, how, cx);
                 this.on_landing = auto_enter::entered_toast(&descent)
                     .map(|text| (ticket, OnLanding::Entered(text)));
             })
@@ -1489,10 +1498,10 @@ impl PaneView {
     /// Goes to exactly `path`: breadcrumbs and the anchor, which jump to an
     /// ancestor only to look at it (`autoEnterSingleSubdir: false`).
     pub fn navigate_exact(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.commit_navigation(path, cx);
+        self.commit_navigation(path, Move::Jump, cx);
     }
 
-    fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+    fn commit_navigation(&mut self, path: &str, how: Move, cx: &mut Context<Self>) -> u64 {
         self.leave_home(cx);
         self.descent = None;
         self.on_landing = None;
@@ -1500,7 +1509,7 @@ impl PaneView {
         explorer_platform::recent_actions::record("nav:navigate");
         FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
         self.cancel_edit();
-        let request = self.state.navigate(path);
+        let request = self.state.go(path, how);
         let ticket = request.ticket;
         cx.emit(PaneEvent::Navigated(path.to_string()));
         self.start_load(request, cx);
@@ -3495,7 +3504,7 @@ impl PaneView {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {
-            self.commit_navigation(&parent, cx)
+            self.commit_navigation(&parent, Move::Jump, cx)
         };
         self.on_landing = Some((ticket, OnLanding::Revealed(path)));
         cx.notify();
@@ -3688,11 +3697,27 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_file_menu_on(at, from_keyboard, None, window, cx);
+    }
+
+    /// The file menu, on a Miller folder that could be the tree's `root`.
+    fn open_file_menu_on(
+        &mut self,
+        at: Point<Pixels>,
+        from_keyboard: bool,
+        root: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A file picker's list has no file menu (`disableContextMenu`).
         if self.state.picking().is_some() || self.open_loose_menu(at, window, cx) {
             return;
         }
-        let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        let mut entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        // Under the tiles.
+        let under = |e: &_| matches!(e, crate::domain::menu::MenuEntry::Separator);
+        let tiles = entries.iter().position(under).map_or(0, |end| end + 1);
+        entries.splice(tiles..tiles, root.map(miller_tree::open_as_root_item));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
         let menu = cx.new(|cx| FileMenu::new(entries, target, ring, window, cx));
@@ -7048,6 +7073,9 @@ impl Render for PaneView {
                     let folder = this.state.path().to_string();
                     AppState::set_folder_tile_size(cx, &folder, a.0);
                 }),
+            )
+            .on_action(
+                cx.listener(|this, a: &miller_tree::OpenAsRoot, _, cx| this.open_as_root(&a.0, cx)),
             )
             .on_action(
                 cx.listener(|this, a: &crate::ui::menus::ShowFileView, _, cx| {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { millerHoistedToIsland } from "$lib/domain/miller-placement";
 
-describe("millerHoistedToIsland (#434, #1699)", () => {
-  const base = { islands: true, showSidebar: false, multiPane: false };
+describe("millerHoistedToIsland (#434, #1699, #2634)", () => {
+  const base = { islands: true, multiPane: false };
 
-  it("hoists a single pane's columns in island mode without a sidebar", () => {
+  it("hoists a single pane's columns in island mode", () => {
     expect(millerHoistedToIsland(base)).toBe(true);
   });
 
@@ -12,12 +12,8 @@ describe("millerHoistedToIsland (#434, #1699)", () => {
     expect(millerHoistedToIsland({ ...base, multiPane: true })).toBe(false);
   });
 
-  it("keeps columns inline when the sidebar occupies the left island", () => {
-    expect(millerHoistedToIsland({ ...base, showSidebar: true })).toBe(false);
-  });
-
   it("keeps columns inline outside the island arrangement", () => {
     expect(millerHoistedToIsland({ ...base, islands: false })).toBe(false);
-    expect(millerHoistedToIsland({ islands: false, showSidebar: true, multiPane: true })).toBe(false);
+    expect(millerHoistedToIsland({ islands: false, multiPane: true })).toBe(false);
   });
 });

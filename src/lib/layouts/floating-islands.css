@@ -333,10 +333,13 @@
   visibility: hidden;
 }
 
-/* The sidebar, in the panes' material (#2503). Radius, border and shadow come from the
-   --layout-* variables above; its painted body steps aside. */
+/* The sidebar is no island: it lies on the window body, the active tab's
+   surface (#2634). */
 :root[data-layout-base="floating-islands"] [data-region="sidebar"] {
-  background: var(--islands-surface);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 :root[data-layout-base="floating-islands"] [data-region="sidebar-body"] {

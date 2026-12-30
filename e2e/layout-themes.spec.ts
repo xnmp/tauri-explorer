@@ -100,7 +100,7 @@ test.describe("Layout themes (#1306)", () => {
 
     await select.selectOption("floating-islands");
     await expect(html).toHaveAttribute("data-layout-base", "floating-islands");
-    expect(parseFloat(await css(page, ".sidebar-container", "border-radius"))).toBe(14);
+    expect(parseFloat(await css(page, '[data-region="panes"]', "border-radius"))).toBe(14);
 
     await select.selectOption("hairline-ledger");
     await expect(html).toHaveAttribute("data-layout", "hairline-ledger");

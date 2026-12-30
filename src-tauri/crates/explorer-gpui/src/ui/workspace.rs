@@ -5199,10 +5199,10 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // Floating Islands without the sidebar hoists a lone pane's Miller
-        // columns into their own left island (`millerHoistedToIsland`,
-        // #434); a split keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !self.at_home(cx);
+        // Floating Islands hoists a lone pane's Miller columns into their
+        // own left island (`millerHoistedToIsland`, #434, #2634); a split
+        // keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
         let mut hoisted = None;
         for id in &pane_ids {
             let pane = self.panes[id].clone();
@@ -5217,6 +5217,8 @@ impl Render for WorkspaceView {
         let miller_island = hoisted.map(|columns| {
             let island = div()
                 .id("miller-island")
+                // Beside the pane, its file commands work from here too.
+                .key_context(actions::PANE)
                 .test_support()
                 .flex()
                 .flex_none()

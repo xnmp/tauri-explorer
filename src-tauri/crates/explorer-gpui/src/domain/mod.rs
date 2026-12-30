@@ -91,6 +91,7 @@ pub mod removable_drive;
 pub mod row_thumbnails;
 pub mod row_window;
 pub mod selection;
+pub mod setting_choices;
 pub mod settings;
 pub mod sidebar_mode;
 pub mod sort_prefs;

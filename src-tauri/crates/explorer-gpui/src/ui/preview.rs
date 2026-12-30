@@ -62,6 +62,7 @@ pub mod picture;
 pub mod video;
 
 pub(super) use card::large_card;
+use card::{opens_large_preview, spinner, CARD_EXIT};
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {
@@ -79,17 +80,6 @@ const FRAME_GROUP: &str = "preview-frame";
 
 /// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
 const FOLDER_ROW: f32 = 24.0;
-
-/// The large card's close button's column, unzoomed as the button is.
-const CARD_EXIT: f32 = 44.;
-
-/// The height of [`PreviewView::render_info`]'s rows side by side with the
-/// header: `rows` lines of 11px text, 2px apart, in 8px of padding.
-fn info_height(rows: usize, tk: &Tokens) -> f32 {
-    let line = f32::from(tk.text_px(11. * 1.5)).ceil();
-    let rows = rows.max(2) as f32;
-    rows * line + (rows - 1.) * f32::from(tk.px(2.)) + 2. * f32::from(tk.px(8.)) + 2.
-}
 
 /// `--preview-info-inset`: the horizontal inset of the Preview chrome, its
 /// info rows and the plugins' Preview-info sections, so they line up
@@ -497,25 +487,9 @@ impl PreviewView {
         self.state.is_loading() || self.rendition_task.is_some()
     }
 
-    /// Whether the preview is a large card over the window.
-    pub fn is_modal(&self) -> bool {
-        self.modal
-    }
-
-    /// Whether it is drawn as a card, and has not been made to fill the window.
-    pub fn is_card(&self) -> bool {
-        self.modal && !self.expanded
-    }
-
     /// Fullscreen, or about to be: the card's file loads before it opens.
     fn is_large(&self) -> bool {
         self.fullscreen || self.modal
-    }
-
-    pub(super) fn set_modal(&mut self, on: bool) {
-        self.modal = on;
-        self.expanded = false;
-        self.revealed.set(false);
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -1018,39 +992,6 @@ impl PreviewView {
             self.fetch_missing_rendition(cx);
         }
         cx.notify();
-    }
-
-    /// Fills the window with what is previewed, from the pane or the large
-    /// card.
-    fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.modal {
-            return self.set_fullscreen(true, window, cx);
-        }
-        self.expanded = true;
-        self.zoom = ZoomView::default();
-        self.drag = None;
-        cx.notify();
-    }
-
-    /// Goes back to where [`Self::fill_window`] was asked for; from the card
-    /// itself, closes it.
-    pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.expanded {
-            return self.set_fullscreen(false, window, cx);
-        }
-        self.expanded = false;
-        self.zoom = ZoomView::default();
-        self.drag = None;
-        cx.notify();
-    }
-
-    /// What a viewer's own full screen button or double click does.
-    fn toggle_fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fullscreen && !self.is_card() {
-            self.step_back(window, cx);
-        } else {
-            self.fill_window(window, cx);
-        }
     }
 
     /// Fetches the docked picture's rendition when its load ran fullscreen
@@ -2981,21 +2922,6 @@ impl PreviewView {
         self.measure_images(cx);
         self.retired.drop_now(window, cx);
     }
-}
-
-/// `.spinner`: 20px, in the accent (`PreviewPane.svelte`).
-fn spinner(tk: &Tokens) -> impl IntoElement {
-    crate::ui::spinner::spinner("preview-loading", crate::ui::spinner::Size::Preview, tk)
-}
-
-/// Whether `key` is a shortcut of Open Large Preview, which acts elsewhere:
-/// in the file list.
-fn opens_large_preview(key: &Keystroke, cx: &App) -> bool {
-    let open = Run::keys(CommandId::OpenLargePreview);
-    let (keymap, key) = (cx.key_bindings(), std::slice::from_ref(key));
-    let keymap = keymap.borrow();
-    let mut bindings = keymap.bindings_for_action(&open);
-    bindings.any(|binding| binding.match_keystrokes(key) == Some(false))
 }
 
 /// The version a remembered picture is keyed by.

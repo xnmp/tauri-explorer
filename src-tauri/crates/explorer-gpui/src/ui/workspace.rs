@@ -22,7 +22,6 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
-use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::option_picker::PickerOption;
 use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
@@ -51,7 +50,6 @@ use crate::ui::image_editor::ImageEditorView;
 use crate::ui::jobs_panel::JobsView;
 use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
-use crate::ui::menus::{Dispatch, MenuCommand, MenuHost, MenuStyle};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, Luggage, PaneEvent, PaneView};
 use crate::ui::pane_grip::{Moves, PaneGrip};
@@ -73,10 +71,12 @@ mod caret_picker;
 mod file_picker;
 mod history_menu;
 mod home;
+mod large_preview;
 mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
+mod title_menu;
 pub mod transfer;
 pub use transfer::{Arrival, Transfer};
 
@@ -187,11 +187,6 @@ impl OpenOverlay {
         }
     }
 }
-
-/// Copies a folder's path (a pane title's menu).
-#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
-#[action(namespace = explorer, no_json)]
-struct CopyFolderPath(String);
 
 /// Navigate the active pane (sidebar rows, breadcrumbs).
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -349,7 +344,7 @@ pub struct WorkspaceView {
     /// The breadcrumb caret picker.
     caret: caret_picker::CaretPicker,
     /// The menu of a pane's title.
-    title_menu: Entity<MenuHost>,
+    title_menu: Entity<crate::ui::menus::MenuHost>,
     /// The window's content size when its bounds observer last ran: the
     /// menus close when it changes, not on every bounds notification.
     viewport: Size<Pixels>,
@@ -585,7 +580,7 @@ impl WorkspaceView {
             toasts: Default::default(),
             history_menu: None,
             caret: caret_picker::CaretPicker::new(cx),
-            title_menu: cx.new(|_| MenuHost::default()),
+            title_menu: cx.new(|_| Default::default()),
             viewport: window.viewport_size(),
             frame: crate::ui::window_frame(
                 window,
@@ -1151,24 +1146,6 @@ impl WorkspaceView {
     /// Whether the preview is on screen: docked, or a large card (#2435).
     fn shows_preview(&self, cx: &App) -> bool {
         self.effective_settings(cx).show_preview_pane || self.preview.read(cx).is_modal()
-    }
-
-    /// Previews the selected entry in a large card over the window, whether
-    /// or not the preview pane shows (#2435).
-    fn open_large_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let preview = self.preview.clone();
-        preview.update(cx, |p, _| p.set_modal(true));
-        self.sync_preview(cx);
-        preview.update(cx, |p, cx| p.set_fullscreen(true, window, cx));
-        if !preview.read(cx).is_fullscreen() {
-            preview.update(cx, |p, _| p.set_modal(false));
-            self.sync_preview(cx);
-            self.show_toast(
-                crate::domain::toast::ToastKind::Info,
-                "Select one file to preview it".into(),
-                cx,
-            );
-        }
     }
 
     fn sync_preview(&self, cx: &mut Context<Self>) {
@@ -3185,29 +3162,6 @@ impl WorkspaceView {
     /// it, and its address bar does not name the folder (#2402).
     fn titles_itself(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> bool {
         lt.frame.is_none() && self.titles_pane(id, cx) && !self.shows_address_bar(id, cx)
-    }
-
-    /// The menu of pane `id`'s title, which becomes the active pane. A home
-    /// screen has no folder to copy.
-    pub(super) fn open_title_menu(
-        &mut self,
-        id: PaneId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.activate_pane(id, window, cx);
-        if self.pane_at_home(id, cx) {
-            return;
-        }
-        let path = self.panes[&id].read(cx).state.path().to_string();
-        let copy = MenuCommand::Dispatch(Dispatch::new(CopyFolderPath(path)));
-        let entries = vec![MenuEntry::Item(
-            MenuItem::new("Copy path", copy).icon("menu-copy-path"),
-        )];
-        self.title_menu.update(cx, |host, cx| {
-            host.show(entries, MenuStyle::Context, at, false, window, cx)
-        });
     }
 
     /// The title raised on pane `id`'s edge, where the layout has them so.
@@ -5532,11 +5486,7 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
                 this.open_with(a.0.clone(), w, cx)
             }))
-            .on_action(cx.listener(|this, a: &CopyFolderPath, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(wire::display(&a.0)));
-                let kind = crate::domain::toast::ToastKind::Clipboard { cut: false };
-                this.show_toast(kind, "Copied path".into(), cx);
-            }))
+            .on_action(cx.listener(Self::copy_folder_path))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.sidebar_card.close();
                 this.navigate_active(&a.0, cx);

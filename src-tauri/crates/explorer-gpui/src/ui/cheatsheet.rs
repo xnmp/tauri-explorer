@@ -10,7 +10,7 @@ use gpui_kit::*;
 use crate::domain::commands::{available, Availability};
 use crate::domain::keybindings::{cheatsheet, cheatsheet_columns, CheatGroup};
 use crate::ui::app_state::AppState;
-use crate::ui::keybindings::key_chips;
+use crate::ui::key_chips::key_chips;
 use crate::ui::modal::DialogFrame;
 use crate::ui::settings::{text_button, DialogEvent};
 use crate::ui::theme::Tokens;

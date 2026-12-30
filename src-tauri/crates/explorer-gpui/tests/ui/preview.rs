@@ -2284,7 +2284,8 @@ fn the_large_preview_is_as_large_as_its_content(cx: &mut TestAppContext) {
         assert!(centre.x.abs() < px(1.) && centre.y.abs() < px(1.), "{name}");
         card.size
     };
-    let least = |s: gpui_kit::Size<gpui_kit::Pixels>| s.width < px(520.) && s.height < px(360.);
+    // The least size, under the row with the file's details.
+    let least = |s: gpui_kit::Size<gpui_kit::Pixels>| s.width < px(520.) && s.height < px(420.);
 
     let note = card(cx, "notes");
     assert!(least(note), "a two-line note: {note:?}");
@@ -2310,7 +2311,7 @@ fn the_large_preview_is_as_large_as_its_content(cx: &mut TestAppContext) {
     let shown = bounds(cx, &fx, "preview-image");
     assert_eq!(shown.size, size(px(600.), px(400.)));
     assert!(picture.width > px(650.) && picture.width < px(760.));
-    assert!(picture.height > px(450.) && picture.height < px(560.));
+    assert!(picture.height > px(520.) && picture.height < px(630.));
     keys(cx, &fx, "=");
     let zoomed = bounds(cx, &fx, "preview-card").size;
     assert!(zoomed.width > picture.width && zoomed.height > picture.height);

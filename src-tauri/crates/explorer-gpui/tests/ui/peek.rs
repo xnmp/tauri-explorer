@@ -2579,10 +2579,11 @@ fn a_tiles_spring_from_a_scrolled_grid_keeps_the_hovered_tile_in_place(cx: &mut 
     release(cx, &fx, point(px(5.), px(5.)));
 }
 
-/// A layout of the user's that keeps its rows 3px off the list's sides.
+/// A layout of the user's that keeps its rows 3px off the list's sides, on
+/// Floating Islands: in Default the sidebar's separator reaches over them.
 fn inset_rows(cx: &mut TestAppContext, fx: &Fixture) {
-    let css = ":root { --layout-row-inset: 3px; }".to_string();
-    let layouts = LayoutCatalog::new(&[("inset.css".to_string(), css)]);
+    let css = "/*\n * @extends floating-islands\n */\n:root { --layout-row-inset: 3px; }";
+    let layouts = LayoutCatalog::new(&[("inset.css".into(), css.into())]);
     cx.update(|cx| cx.global_mut::<AppState>().layouts = layouts);
     settings(cx, fx, |s| s.layout_theme = "inset.css".into());
 }

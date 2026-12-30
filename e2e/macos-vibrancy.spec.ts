@@ -43,7 +43,7 @@ test.describe("macOS vibrancy", () => {
   test("native backdrop works under every layout, including Default", async ({ page }) => {
     await page.goto(HOME_URL);
     // Compact is a density on any layout (#1878), so it rides on Default here.
-    for (const [layoutTheme, compact] of [["default", false], ["floating-islands", false], ["hairline-ledger", false], ["soft-cards", false], ["default", true]] as const) {
+    for (const [layoutTheme, compact] of [["default", false], ["floating-islands", false], ["hairline-ledger", false], ["default", true]] as const) {
       await applySettingsAndReload(page, { translucency: true, layoutTheme, compact });
       await waitForEntries(page);
       const html = page.locator("html");

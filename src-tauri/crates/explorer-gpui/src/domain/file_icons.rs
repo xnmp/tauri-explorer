@@ -5,7 +5,9 @@
 //! (`ui/icons.rs`).
 
 use crate::domain::file_types::{self, IconCategory};
+use crate::domain::theme::Rgba;
 
+mod open_folder;
 mod packs;
 pub mod pixel;
 pub use packs::*;
@@ -412,9 +414,9 @@ impl RepositoryGlyph {
     /// 18-unit (Details/List) folder.
     pub fn of(large: bool) -> Self {
         if large {
-            emblem(24.0, 30.6, 1.05, 3.0, 1.8, false)
+            emblem(24.0, 29.7, 1.0, 3.0, 1.8, false)
         } else {
-            emblem(9.0, 10.5, 0.37, 1.05, 0.72, false)
+            emblem(9.0, 10.9, 0.37, 1.05, 0.72, false)
         }
     }
 
@@ -437,11 +439,12 @@ impl RepositoryGlyph {
     }
 
     /// The glyph on a photo folder's front flap, below its photos
-    /// (`thumbnail` surface), in every pack.
-    pub fn thumbnail() -> Self {
+    /// (`thumbnail` surface): the filled folder's or the outlined one's.
+    pub fn thumbnail(outlined: bool) -> Self {
+        let cy = if outlined { 41.6 } else { 39.6 };
         RepositoryGlyph {
             turned: true,
-            ..emblem(24.0, 41.6, 0.33, 1.15, 0.72, false)
+            ..emblem(24.0, cy, 0.33, 1.15, 0.72, false)
         }
     }
 
@@ -488,14 +491,45 @@ pub fn hex(rgb: (u8, u8, u8)) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
 }
 
-/// The large folder's back panel and front panel (`FolderIcon.svelte`).
-pub(crate) const FOLDER_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
-const FOLDER_FRONT: &str = "M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z";
+/// The large filled folder's back panel, with its tab, and its front panel,
+/// which the highlight shows a unit of above (#2623).
+pub(crate) const FOLDER_BACK: &str = "M2 10.8C2 8.15 4.15 6 6.8 6H15.9C17.3 6 18.6 6.55 19.6 7.5L21.2 9C22 9.75 23.05 10.2 24.2 10.2H41.2C43.85 10.2 46 12.35 46 15V38.2C46 40.85 43.85 43 41.2 43H6.8C4.15 43 2 40.85 2 38.2Z";
+const FOLDER_HIGHLIGHT: &str = "M2 20.3C2 17.65 4.15 15.5 6.8 15.5H41.2C43.85 15.5 46 17.65 46 20.3V38.2C46 40.85 43.85 43 41.2 43H6.8C4.15 43 2 40.85 2 38.2Z";
+const FOLDER_FRONT: &str = "M2 21.3C2 18.65 4.15 16.5 6.8 16.5H41.2C43.85 16.5 46 18.65 46 21.3V38.2C46 40.85 43.85 43 41.2 43H6.8C4.15 43 2 40.85 2 38.2Z";
+/// The small one's, on a 16-unit grid: straight edges fall on whole pixels
+/// where it is drawn 16 of them wide.
+const SMALL_BACK: &str = "M1 3.4C1 2.6 1.6 2 2.4 2H5.3C5.75 2 6.2 2.2 6.5 2.5L7.1 3.1C7.4 3.4 7.75 3.5 8.1 3.5H13.6C14.4 3.5 15 4.1 15 4.9V12.6C15 13.4 14.4 14 13.6 14H2.4C1.6 14 1 13.4 1 12.6Z";
+const SMALL_FRONT: &str = "M1 6.4C1 5.6 1.6 5 2.4 5H13.6C14.4 5 15 5.6 15 6.4V12.6C15 13.4 14.4 14 13.6 14H2.4C1.6 14 1 13.4 1 12.6Z";
+
+/// The back panel of a folder of colour `folder`.
+pub fn folder_back(folder: Rgba) -> Rgba {
+    folder.shade(-0.115, 1.0)
+}
+
+/// The filled folder's panels in shades of `fill`.
+fn filled_folder(large: bool, fill: &str) -> String {
+    let color = Rgba::parse(fill).unwrap_or(Rgba::hex(0));
+    let shade = |lighter, chroma| {
+        let c = color.shade(lighter, chroma);
+        hex((c.0, c.1, c.2))
+    };
+    let back = folder_back(color);
+    let back = hex((back.0, back.1, back.2));
+    if !large {
+        let front = shade(0.035, 1.0);
+        return format!(
+            r#"<g transform="scale(1.125)"><path fill="{back}" d="{SMALL_BACK}"/><path fill="{front}" d="{SMALL_FRONT}"/></g>"#
+        );
+    }
+    let (highlight, top) = (shade(0.17, 0.8), shade(0.07, 1.0));
+    format!(
+        r##"<defs><linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{fill}"/></linearGradient></defs><path fill="{back}" d="{FOLDER_BACK}"/><path fill="{highlight}" d="{FOLDER_HIGHLIGHT}"/><path fill="url(#front)" d="{FOLDER_FRONT}"/>"##
+    )
+}
 
 /// A pack's folder (`FolderIcon.svelte`) in `fill`. Material and Classic
-/// draw it filled: a body and a tab at 60% (small, 18-unit box) or a back
-/// panel at 85% and a front panel (large, 48-unit box); Classic's large one
-/// adds its baked shadow and a white highlight on the front's top edge.
+/// draw it filled, a back panel and a front one in an 18-unit box (small) or
+/// a 48-unit one (large); Classic's large one adds its baked shadow.
 /// Minimal draws its outline (the `folder*` symbols). A linked folder
 /// carries the arrow and a repository folder the branch glyph, both in
 /// `ink` ([`Folder::ink`]).
@@ -519,22 +553,13 @@ pub fn folder_svg(
         if let Some((_, attrs, body)) = symbol(Sprite::Minimal, file) {
             svg.push_str(&format!("<g{attrs}>{body}</g>").replace("currentColor", fill));
         }
-    } else if large {
-        if pack == IconPack::Classic {
+    } else {
+        if large && pack == IconPack::Classic {
             svg.push_str(&format!(
-                r##"<g transform="translate(0 1.5)" opacity="0.2"><path d="{FOLDER_BACK}" fill="#000"/><path d="{FOLDER_FRONT}" fill="#000"/></g>"##
+                r##"<path transform="translate(0 1.5)" opacity="0.2" d="{FOLDER_BACK}" fill="#000"/>"##
             ));
         }
-        svg.push_str(&format!(
-            r#"<path d="{FOLDER_BACK}" fill="{fill}" opacity="0.85"/>"#
-        ));
-        svg.push_str(&format!(r#"<path d="{FOLDER_FRONT}" fill="{fill}"/>"#));
-        if pack == IconPack::Classic {
-            svg.push_str(r##"<path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V21.25H2V20Z" fill="#fff" opacity="0.25"/>"##);
-        }
-    } else {
-        svg.push_str(&format!(r#"<path d="M2.5 7.5C2.5 6.94772 2.94772 6.5 3.5 6.5H14.5C15.0523 6.5 15.5 6.94772 15.5 7.5V12.5C15.5 13.6046 14.6046 14.5 13.5 14.5H4.5C3.39543 14.5 2.5 13.6046 2.5 12.5V7.5Z" fill="{fill}"/>"#));
-        svg.push_str(&format!(r#"<path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 4.29289C8.30886 4.10536 8.56321 4 8.82843 4H13C13.8284 4 14.5 4.67157 14.5 5.5V6.5H2V5.5Z" fill="{fill}" opacity="0.6"/>"#));
+        svg.push_str(&filled_folder(large, fill));
     }
     if let Some(badge) = badge {
         svg.push_str(badge);

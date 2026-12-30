@@ -274,35 +274,16 @@ pub struct Painted {
 pub fn painted(p: &Panel, under: Rgba, tk: &Tokens) -> Painted {
     // Over an opaque window body, composite `p.fill` over `under`; over a
     // translucent native-material body (`under.3 < 255`), paint `p.fill` with
-    // its own alpha so the window material shows through.
-    let fill = if under.3 < 255 {
+    // its own alpha so the window material shows through. A clear panel shows
+    // the body itself, which may be a gradient.
+    let fill = if under.3 < 255 || p.fill.3 == 0 {
         p.fill
     } else {
         over_any(p.fill, under)
     };
-    let (mut inset, outer): (Vec<Shadow>, Vec<Shadow>) =
+    let (inset, outer): (Vec<Shadow>, Vec<Shadow>) =
         p.shadows.iter().cloned().partition(|s| s.inset);
-    if let Some(hi) = p.top_highlight {
-        inset.push(Shadow {
-            inset: true,
-            x: 0.0,
-            y: 1.0,
-            blur: 0.0,
-            spread: 0.0,
-            color: hi,
-        });
-    }
-    let border = p.border.map(|b| {
-        // GPUI blends a border over its quad's own fill. Where a child
-        // paints the card inside the border (`Panel::edge_fill`), the
-        // WebView's edge lies over the container's fill instead: give the
-        // border that composite, opaque, over an opaque body.
-        let color = match p.edge_fill {
-            Some(edge) if under.3 == 255 => over_any(b.color, over_any(edge, under)),
-            _ => b.color,
-        };
-        (len(tk, b.width), color)
-    });
+    let border = p.border.map(|b| (len(tk, b.width), b.color));
     Painted {
         fill,
         radius: len(tk, p.radius),
@@ -841,7 +822,7 @@ pub fn seam(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StripLead {
     /// The layout's explicit `[data-region="tab-strip"]` `padding-left`
-    /// (Soft Cards: 6px, Terminal: 0px), or the stylesheet's 12px
+    /// (Terminal: 0px), or the stylesheet's 12px
     /// where the tab does not own the window.
     Fixed(f32),
     /// `tabStripPadding`: past the surface's top-left corner, so the first
@@ -873,7 +854,7 @@ pub fn strip_lead(t: &LayoutTokens, area_left: f32) -> StripLead {
 /// Whether the seam uses the raster: every layout where the active tab owns
 /// the window (Default, Floating Islands, and user layouts extending them) draws its strip shade, hole, feet and outline as one
 /// continuous path (`default.css` / `floating-islands.css`, `tab-seam-marks.ts`).
-/// Standalone tabs (Soft Cards, Terminal) draw none.
+/// Standalone tabs (Terminal) draw none.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
     t.tab.owns_window
 }

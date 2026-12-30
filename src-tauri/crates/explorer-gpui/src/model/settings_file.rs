@@ -1315,6 +1315,7 @@ mod tests {
         expected.insert("showFolderTitle".into(), json!(true));
         expected.insert("newTabHome".into(), json!(true));
         expected.insert("dimUnfocusedPanes".into(), json!(false));
+        expected.insert("doubleClickFile".into(), json!("open"));
         expected.insert("sidebarStyle".into(), json!("full"));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [
@@ -1510,13 +1511,13 @@ mod tests {
         // Explicit layoutTheme and settingsVersion >= 3 win over legacy keys.
         let explicit = from_json(json!({
             "settingsVersion": 3,
-            "layoutTheme": "soft-cards",
+            "layoutTheme": "terminal",
             "translucency": false,
             "translucencyOpacity": 40,
             "windowsBackdrop": "acrylic",
             "windowsBackdropOpacity": 65
         }));
-        assert_eq!(explicit.layout_theme, "soft-cards");
+        assert_eq!(explicit.layout_theme, "terminal");
         assert!(!explicit.translucency);
         assert_eq!(explicit.translucency_opacity, 40);
     }

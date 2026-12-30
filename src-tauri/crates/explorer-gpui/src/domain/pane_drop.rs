@@ -10,19 +10,41 @@ use super::pane_reveal;
 use super::pane_tree::{Axis, InLine, Node, Side};
 
 /// What the middle of a pane does with the drag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Middle {
     /// Nothing else takes it: the whole pane splits ([`side_over`]).
     Splits,
     /// It has a meaning of its own (a move into the folder, a window), so
     /// only the edges split ([`side_near`]).
-    Keeps,
+    Keeps(Edge),
 }
 
-/// How far in from an edge [`side_near`] still splits: this share of
-/// the pane, and at most this many design px.
-const EDGE_SHARE: f32 = 0.25;
-const EDGE_MAX: f32 = 160.0;
+/// How far in from an edge [`side_near`] still splits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    /// As a share of the pane, and at most in design px.
+    share: f32,
+    most: f32,
+}
+
+impl Edge {
+    /// A tab's: the middle only takes it out of the window.
+    pub const TAB: Self = Self {
+        share: 0.25,
+        most: 160.0,
+    };
+    /// A folder's: the middle is the list it is most often moved in (#2638).
+    pub const FOLDER: Self = Self {
+        share: 0.1,
+        most: 64.0,
+    };
+
+    /// How deep it is in a pane `len` long.
+    fn depth(self, len: f32, scale: f32) -> f32 {
+        (len * self.share).min(self.most * scale)
+    }
+}
+
 /// How deep the bands either side of a `place` are in [`side_over`], as a
 /// share of the pane.
 const BAND: f32 = 0.375;
@@ -108,7 +130,7 @@ pub fn place<T: Copy + PartialEq>(
     let strips = |side: Side| {
         let len = extent(&area, side);
         let zone = match dragged.middle {
-            Middle::Keeps => edge_depth(len, scale),
+            Middle::Keeps(edge) => edge.depth(len, scale),
             Middle::Splits => len / 2.0,
         };
         (on(side).len(), zone / 2.0)
@@ -119,7 +141,7 @@ pub fn place<T: Copy + PartialEq>(
         None => {
             let lit = lit.filter(|(_, b)| b.group.is_none()).map(|(side, _)| side);
             let side = match dragged.middle {
-                Middle::Keeps => side_near(&area, at, lit, scale)?,
+                Middle::Keeps(edge) => side_near(&area, at, edge, lit, scale)?,
                 Middle::Splits => side_over(&area, at, &sides, middle, lit, scale)?,
             };
             (side, if stays(side) { vec![under] } else { there })
@@ -159,11 +181,6 @@ fn extent(area: &Rect, side: Side) -> f32 {
     }
 }
 
-/// How far in from an edge [`side_near`] still splits a pane `len` long.
-fn edge_depth(len: f32, scale: f32) -> f32 {
-    (len * EDGE_SHARE).min(EDGE_MAX * scale)
-}
-
 /// How far the lit side holds past its zone, in a pane `len` long.
 fn hold(len: f32, scale: f32) -> f32 {
     (len * HOLD).min(HOLD_MOST * scale)
@@ -171,7 +188,13 @@ fn hold(len: f32, scale: f32) -> f32 {
 
 /// The side of `area` whose edge a drag at `at` is close to, if any: the
 /// nearest, as in [`side_over`]. `lit` is the side already lit there.
-fn side_near(area: &Rect, at: (f32, f32), lit: Option<Side>, scale: f32) -> Option<Side> {
+fn side_near(
+    area: &Rect,
+    at: (f32, f32),
+    edge: Edge,
+    lit: Option<Side>,
+    scale: f32,
+) -> Option<Side> {
     let side = side_over(area, at, &Side::ALL, None, lit, scale)?;
     let len = extent(area, side);
     let held = if lit == Some(side) {
@@ -179,7 +202,7 @@ fn side_near(area: &Rect, at: (f32, f32), lit: Option<Side>, scale: f32) -> Opti
     } else {
         0.0
     };
-    (share(area, at, side) * len <= edge_depth(len, scale) + held).then_some(side)
+    (share(area, at, side) * len <= edge.depth(len, scale) + held).then_some(side)
 }
 
 /// Which of the `sides` of `area` a drag at `at` is for, wherever on it that
@@ -442,7 +465,7 @@ mod tests {
     };
 
     fn near(at: (f32, f32), lit: Option<Side>) -> Option<Side> {
-        side_near(&PANE, at, lit, 1.0)
+        side_near(&PANE, at, Edge::TAB, lit, 1.0)
     }
 
     fn over(at: (f32, f32), lit: Option<Side>) -> Option<Side> {
@@ -466,11 +489,25 @@ mod tests {
         // 160px in, the most an edge reaches in a large pane, by the zoom.
         assert_eq!(near((259.0, 350.0), None), Some(Side::Left));
         assert_eq!(near((261.0, 350.0), None), None);
-        let zoomed = side_near(&PANE, (261.0, 350.0), None, 1.5);
+        let zoomed = side_near(&PANE, (261.0, 350.0), Edge::TAB, None, 1.5);
         assert_eq!(zoomed, Some(Side::Left));
         // Lit, it holds a little past that.
         assert_eq!(near((265.0, 350.0), Some(Side::Left)), Some(Side::Left));
         assert_eq!(near((280.0, 350.0), Some(Side::Left)), None);
+    }
+
+    /// #2638: a folder moved about in its own list keeps clear of the split:
+    /// only 64px of a large pane, and a tenth of a small one, are for it.
+    #[test]
+    fn a_folder_splits_closer_to_the_edge_than_a_tab() {
+        let folder = |at, scale| side_near(&PANE, at, Edge::FOLDER, None, scale);
+        assert_eq!(folder((163.0, 350.0), 1.0), Some(Side::Left));
+        assert_eq!(folder((165.0, 350.0), 1.0), None);
+        assert_eq!(folder((165.0, 350.0), 1.5), Some(Side::Left));
+        // 600px tall: a tenth is 60.
+        assert_eq!(folder((600.0, 109.0), 1.0), Some(Side::Up));
+        assert_eq!(folder((600.0, 111.0), 1.0), None);
+        assert_eq!(near((600.0, 111.0), None), Some(Side::Up), "a tab");
     }
 
     #[test]
@@ -798,7 +835,11 @@ mod tests {
         for root in (2..=4).flat_map(|n| layouts(n, 0.3)) {
             for under in root.panes() {
                 let area = box_of(&root, &[under]).unwrap();
-                for middle in [Middle::Keeps, Middle::Splits] {
+                for middle in [
+                    Middle::Keeps(Edge::TAB),
+                    Middle::Keeps(Edge::FOLDER),
+                    Middle::Splits,
+                ] {
                     for side in Side::ALL {
                         let dragged = Dragged {
                             moved: None,

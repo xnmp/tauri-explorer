@@ -71,10 +71,13 @@ mod caret_picker;
 mod file_picker;
 mod history_menu;
 mod home;
+mod large_preview;
+mod miller_island;
 mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
+mod title_menu;
 pub mod transfer;
 pub use transfer::{Arrival, Transfer};
 
@@ -341,6 +344,8 @@ pub struct WorkspaceView {
     history_menu: Option<history_menu::HistoryMenu>,
     /// The breadcrumb caret picker.
     caret: caret_picker::CaretPicker,
+    /// The menu of a pane's title.
+    title_menu: Entity<crate::ui::menus::MenuHost>,
     /// The window's content size when its bounds observer last ran: the
     /// menus close when it changes, not on every bounds notification.
     viewport: Size<Pixels>,
@@ -576,6 +581,7 @@ impl WorkspaceView {
             toasts: Default::default(),
             history_menu: None,
             caret: caret_picker::CaretPicker::new(cx),
+            title_menu: cx.new(|_| Default::default()),
             viewport: window.viewport_size(),
             frame: crate::ui::window_frame(
                 window,
@@ -1143,24 +1149,6 @@ impl WorkspaceView {
         self.effective_settings(cx).show_preview_pane || self.preview.read(cx).is_modal()
     }
 
-    /// Previews the selected entry in a large card over the window, whether
-    /// or not the preview pane shows (#2435).
-    fn open_large_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let preview = self.preview.clone();
-        preview.update(cx, |p, _| p.set_modal(true));
-        self.sync_preview(cx);
-        preview.update(cx, |p, cx| p.set_fullscreen(true, window, cx));
-        if !preview.read(cx).is_fullscreen() {
-            preview.update(cx, |p, _| p.set_modal(false));
-            self.sync_preview(cx);
-            self.show_toast(
-                crate::domain::toast::ToastKind::Info,
-                "Select one file to preview it".into(),
-                cx,
-            );
-        }
-    }
-
     fn sync_preview(&self, cx: &mut Context<Self>) {
         // "selecting a file in the explorer clears the diff". The diff
         // also belongs to its Source Control panel, whose reloads keep it
@@ -1457,6 +1445,7 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::BackHome => self.back_home(id, window, cx),
+            PaneEvent::Preview => self.open_large_preview(window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(_) => {
@@ -4144,7 +4133,7 @@ impl WorkspaceView {
                 tk.c(|t| t.text_primary),
             );
             // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
-            // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
+            // 12px pills with Premium Theme Effects, 0px
             // Terminal); the current folder semibold in the accent.
             // A crumb's, the anchor's or a caret's Tab stop: each is a
             // `<button>` (`NavigationBar.svelte`), keyed by its pane.
@@ -4234,7 +4223,7 @@ impl WorkspaceView {
             let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
             // `.breadcrumbs-container`: a 30px pill (24px Compact / Terminal,
-            // 5px radius Soft Cards, 0px Terminal).
+            // 0px radius Terminal).
             let pill_hover = tk.c(|t| t.address_bar_hover);
             let stroke_hover = tk.c(|t| t.address_bar_stroke_hover);
             let bar_bg = ab
@@ -5211,34 +5200,16 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // Floating Islands without the sidebar hoists a lone pane's Miller
-        // columns into their own left island (`millerHoistedToIsland`,
-        // #434); a split keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !self.at_home(cx);
-        let mut hoisted = None;
+        // Floating Islands hoists a lone pane's Miller columns into their
+        // own left island (`millerHoistedToIsland`, #434, #2634); a split
+        // keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
         for id in &pane_ids {
-            let pane = self.panes[id].clone();
-            let el = pane.update(cx, |p, cx| {
+            self.panes[id].update(cx, |p, _| {
                 p.active = *id == active_id;
-                p.hoisted_miller(hoist && *id == active_id, &tk, &lt, window, cx)
+                p.miller_hoisted = hoist && *id == active_id;
             });
-            if *id == active_id {
-                hoisted = el;
-            }
         }
-        let miller_island = hoisted.map(|columns| {
-            let island = div()
-                .id("miller-island")
-                .test_support()
-                .flex()
-                .flex_none()
-                .h_full()
-                .overflow_hidden();
-            let island = (self.pane_drop).record(island, active_id, lt.miller.border, &tk);
-            layout::panel(island, &lt.miller, lt.app.color, &tk)
-                .child(columns)
-                .into_any_element()
-        });
         let status = if settings.show_status_bar {
             Some(self.render_status(&tk, &lt, window, cx))
         } else {
@@ -5344,6 +5315,11 @@ impl Render for WorkspaceView {
         }
         .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
+        let body = div().flex().flex_col().flex_1().min_w_0().child(body);
+        let body = match hoist {
+            true => self.beside_miller_island(active_id, body, &settings, window, cx),
+            false => body,
+        };
         let terminal = self.render_terminal(&tk, &lt, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
@@ -5498,6 +5474,7 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
                 this.open_with(a.0.clone(), w, cx)
             }))
+            .on_action(cx.listener(Self::copy_folder_path))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.sidebar_card.close();
                 this.navigate_active(&a.0, cx);
@@ -5537,8 +5514,7 @@ impl Render for WorkspaceView {
                             .pl(tk.px(lt.inset[3]))
                             .gap(tk.px(lt.gap))
                             .children(sidebar_el)
-                            .children(miller_island)
-                            .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
+                            .child(body),
                     ),
             )
             .children(picker_footer)
@@ -5552,7 +5528,7 @@ impl Render for WorkspaceView {
                     .absolute()
                     .inset_0()
                     .occlude();
-                let overlay = if p.read(cx).is_modal() {
+                let overlay = if p.read(cx).is_card() {
                     preview::large_card(overlay, p, &tk, window, cx)
                 } else {
                     overlay.child(p).into_any_element()
@@ -5581,6 +5557,7 @@ impl Render for WorkspaceView {
             .children(toasts.map(|t| deferred(t).with_priority(4)))
             .children(history_menu)
             .child(self.caret.host())
+            .child(self.title_menu.clone())
             .child(self.pane_drop_layer(cx))
     }
 }

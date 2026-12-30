@@ -878,13 +878,7 @@ fn whole_box(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> Bounds<Pixe
 /// that was lit.
 #[gpui_kit::test]
 fn a_pane_moves_beside_another_by_its_bar_or_title(cx: &mut TestAppContext) {
-    let layouts = [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        "soft-cards",
-        TERMINAL_ID,
-        "bevel",
-    ];
+    let layouts = [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, "bevel"];
     for layout in layouts {
         for grip in [Grip::Bar, Grip::Crumb, Grip::Title] {
             for side in [Side::Right, Side::Up, Side::Down] {
@@ -1432,13 +1426,7 @@ fn assert_docks(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip, case: 
 
 #[gpui_kit::test]
 fn the_preview_docks_at_the_edge_it_is_dragged_to(cx: &mut TestAppContext) {
-    let layouts = [
-        DEFAULT_ID,
-        FLOATING_ISLANDS_ID,
-        "soft-cards",
-        TERMINAL_ID,
-        "bevel",
-    ];
+    let layouts = [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID, "bevel"];
     for layout in layouts {
         let framed = [TERMINAL_ID, "bevel"].contains(&layout);
         let grips = [PreviewGrip::Handle, PreviewGrip::Header, PreviewGrip::Empty];
@@ -1757,12 +1745,7 @@ fn the_previews_scroll_bar_keeps_its_press(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
     let all = [(100., true), (100., false), (125., true), (80., true)];
-    let layouts = [
-        (DEFAULT_ID, 4),
-        (FLOATING_ISLANDS_ID, 4),
-        ("soft-cards", 1),
-        (TERMINAL_ID, 1),
-    ];
+    let layouts = [(DEFAULT_ID, 4), (FLOATING_ISLANDS_ID, 4), (TERMINAL_ID, 1)];
     for (layout, kinds) in layouts {
         for (zoom, sidebar) in all.into_iter().take(kinds) {
             for side in SIDES {
@@ -1776,7 +1759,12 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
                 let from = miller_entry(cx, &fx, "work/assets").center();
                 let area = find(cx, &fx, "miller-island")
                     .map_or(pane_column(cx, &fx), |i| i.union(&pane_column(cx, &fx)));
-                let to = edge(area, side, 12.);
+                let mut to = edge(area, side, 12.);
+                if side == Side::Up {
+                    // Clear of the breadcrumbs, which take a drop themselves.
+                    let pane = pane_column(cx, &fx);
+                    to.x = pane.right() - pane.size.width * 0.25;
+                }
                 hold(cx, &fx, from, to);
                 let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
                 let painted = glow(cx, &fx).unwrap();
@@ -2312,9 +2300,12 @@ fn a_tabs_last_pane_moves_its_tab_between_others(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_pane_beside_an_overflowing_strip_joins_no_hidden_tab(cx: &mut TestAppContext) {
     let (fx, _, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
-    let shown = |cx: &mut TestAppContext| find(cx, &fx, "new-tab").expect("New Tab").center();
+    // macOS shows no strip for a single tab.
+    let shown = |cx: &mut TestAppContext| find(cx, &fx, "new-tab").map(|b| b.center());
     let hidden = |cx: &mut TestAppContext| {
-        let at = shown(cx);
+        let Some(at) = shown(cx) else {
+            return false;
+        };
         (0..60usize)
             .filter_map(|i| find(cx, &fx, ("tab", i)))
             .any(|tab| tab.left() < at.x && at.x < tab.right())
@@ -2326,7 +2317,7 @@ fn a_pane_beside_an_overflowing_strip_joins_no_hidden_tab(cx: &mut TestAppContex
     }
     let tabs = tab_count(cx, &fx);
     let grip = grip_at(cx, &fx, right, Grip::Title);
-    let at = shown(cx);
+    let at = shown(cx).expect("New Tab");
     hold(cx, &fx, grip, at);
     release(cx, &fx, at);
     assert_eq!(tab_count(cx, &fx), tabs + 1);

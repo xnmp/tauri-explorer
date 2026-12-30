@@ -18,9 +18,10 @@ use gpui_kit::*;
 
 use crate::domain::app_icon::AppIcon;
 use crate::domain::commands::CommandId;
+use crate::domain::setting_choices::{LAYOUT_OPTIONS, SYSTEM_THEME};
 use crate::domain::settings::{
     visible_sections_for, Control, RowContext, Section, SettingKey, SettingRow, SettingValue,
-    Settings, LAYOUT_OPTIONS, ROWS, SYSTEM_THEME,
+    Settings, ROWS,
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;

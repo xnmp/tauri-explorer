@@ -404,7 +404,10 @@ test("a lone pane with Miller columns fits a narrow window without a workspace s
   await expect(miller).toBeVisible();
   const port = (await container.boundingBox())!;
   const columns = (await miller.boundingBox())!, files = (await list.boundingBox())!;
-  expect(columns.x).toBeGreaterThanOrEqual(port.x - 0.5);
+  // The columns are an island between the sidebar and the pane (#2634).
+  const sidebar = (await page.locator('[data-region="sidebar"]').boundingBox())!;
+  expect(columns.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width - 0.5);
+  expect(columns.x + columns.width).toBeLessThanOrEqual(port.x + 0.5);
   expect(files.x + files.width).toBeLessThanOrEqual(port.x + port.width + 0.5);
   expect(files.width).toBeGreaterThan(100);
   // The workspace cannot scroll (#2005); WebKit counts clipped overflow in scrollWidth.

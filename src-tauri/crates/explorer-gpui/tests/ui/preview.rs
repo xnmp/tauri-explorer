@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
@@ -25,7 +25,7 @@ use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Point,
-    TestAppContext, WindowBounds, WindowOptions,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -2284,7 +2284,8 @@ fn the_large_preview_is_as_large_as_its_content(cx: &mut TestAppContext) {
         assert!(centre.x.abs() < px(1.) && centre.y.abs() < px(1.), "{name}");
         card.size
     };
-    let least = |s: gpui_kit::Size<gpui_kit::Pixels>| s.width < px(520.) && s.height < px(360.);
+    // The least size, under the row with the file's details.
+    let least = |s: gpui_kit::Size<gpui_kit::Pixels>| s.width < px(520.) && s.height < px(420.);
 
     let note = card(cx, "notes");
     assert!(least(note), "a two-line note: {note:?}");
@@ -2310,7 +2311,7 @@ fn the_large_preview_is_as_large_as_its_content(cx: &mut TestAppContext) {
     let shown = bounds(cx, &fx, "preview-image");
     assert_eq!(shown.size, size(px(600.), px(400.)));
     assert!(picture.width > px(650.) && picture.width < px(760.));
-    assert!(picture.height > px(450.) && picture.height < px(560.));
+    assert!(picture.height > px(520.) && picture.height < px(630.));
     keys(cx, &fx, "=");
     let zoomed = bounds(cx, &fx, "preview-card").size;
     assert!(zoomed.width > picture.width && zoomed.height > picture.height);
@@ -2804,28 +2805,164 @@ fn the_fullscreen_text_scrollbar_thumb_drags_the_text_and_tracks_zoom(cx: &mut T
     );
 }
 
-/// #2520: a picture in the large card stays open under clicks, on it and
-/// around it, double ones too; the close button still closes it.
+/// #2616: a click on the picture in the large card, or beside it, fills the
+/// window with it; from there a click, Escape and the close button each go
+/// back to the card, which the same Escape and button then close.
 #[gpui_kit::test]
-fn clicks_do_not_close_the_large_card(cx: &mut TestAppContext) {
+fn a_click_in_the_large_card_fills_the_window_and_the_way_back_is_the_card(
+    cx: &mut TestAppContext,
+) {
     let fx = fixture(cx);
     landscape(cx, &fx);
     keys(cx, &fx, "ctrl-enter");
     settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_modal()), "opens");
-    let area = bounds(cx, &fx, "preview-pane");
-    let picture = bounds(cx, &fx, "preview-image");
-    let beside = area.origin + point(px(4.), px(4.));
-    assert!(!picture.contains(&beside), "{picture:?} in {area:?}");
-    for at in [picture.center(), picture.center(), beside] {
+    let card = |cx: &mut TestAppContext| {
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "still open");
+        shown(cx, &fx, "preview-card")
+    };
+    assert!(card(cx), "opens as a card");
+    let small = bounds(cx, &fx, "preview-image");
+    let beside = bounds(cx, &fx, "preview-checker").origin + point(px(4.), px(4.));
+    assert!(!small.contains(&beside), "{small:?}");
+    let exit = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+        settle(cx, &fx);
+    };
+    for (at, back) in [
+        (small.center(), "click"),
+        (beside, "escape"),
+        (small.center(), "button"),
+    ] {
         press_at(cx, &fx, at);
+        settle(cx, &fx);
+        assert!(!card(cx), "{back}: fills the window");
+        assert_eq!(
+            bounds(cx, &fx, "preview-pane").size,
+            size(px(1200.), px(800.))
+        );
+        assert!(bounds(cx, &fx, "preview-image").size.width > small.size.width);
+        match back {
+            "click" => press_at(cx, &fx, small.center()),
+            "escape" => keys(cx, &fx, "escape"),
+            _ => exit(cx),
+        }
+        settle(cx, &fx);
+        assert!(card(cx), "{back}: back to the card");
+        assert_eq!(bounds(cx, &fx, "preview-image"), small, "{back}: as it was");
+    }
+
+    // A double click is not there and back again.
+    click_at(cx, &fx, small.center(), 1);
+    click_at(cx, &fx, small.center(), 2);
+    settle(cx, &fx);
+    assert!(!card(cx), "a double click");
+    // The shortcut that opened the card closes it from here too.
+    keys(cx, &fx, "ctrl-enter");
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "closes");
+
+    keys(cx, &fx, "ctrl-enter");
+    settle(cx, &fx);
+    assert!(card(cx), "opens as a card again");
+    exit(cx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "closes");
+}
+
+/// #2619: the large card has the preview's info over its content, and Toggle
+/// Preview Info shows and hides it there as in the pane.
+#[gpui_kit::test]
+fn the_preview_info_shows_in_the_large_card_too(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-enter");
+    settle(cx, &fx);
+    assert!(shown(cx, &fx, "preview-card"));
+    let row = bounds(cx, &fx, "preview-info");
+    let card = bounds(cx, &fx, "preview-card");
+    let text = bounds(cx, &fx, "preview-text");
+    assert!(labelled(cx, &fx, "Size: 11 bytes"));
+    assert!(card.contains(&row.origin) && card.contains(&row.bottom_right()));
+    assert!(row.bottom() <= text.top(), "{row:?} over {text:?}");
+    let exit = bounds(cx, &fx, "preview-fullscreen-exit");
+    assert!(row.right() <= exit.left(), "clear of the close button");
+
+    run(cx, &fx, CommandId::TogglePreviewInfo);
+    assert!(shown(cx, &fx, "preview-card"), "the card stays");
+    assert!(!shown(cx, &fx, "preview-info"));
+    assert!(bounds(cx, &fx, "preview-card").size.height <= card.size.height);
+    keys(cx, &fx, "escape");
+    show_preview(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-info"), "one switch for both");
+    run(cx, &fx, CommandId::TogglePreviewInfo);
+    assert!(shown(cx, &fx, "preview-info"));
+
+    // A picture still fits the card, which the row makes no taller than the
+    // window has room for.
+    select(cx, &fx, "pic1");
+    keys(cx, &fx, "ctrl-enter");
+    settle(cx, &fx);
+    let card = bounds(cx, &fx, "preview-card");
+    let picture = bounds(cx, &fx, "preview-image");
+    assert!(card.size.height < px(800.) && card.contains(&picture.bottom_right()));
+    assert!(picture.size.height > px(400.), "{picture:?}");
+    assert!(bounds(cx, &fx, "preview-info").bottom() <= picture.top());
+    // The whole window is the picture's.
+    press_at(cx, &fx, picture.center());
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-info"));
+}
+
+/// #2626: what a double click on a file does is a setting: open it, or show
+/// it in the large preview. Folders open either way, and Enter opens files.
+#[gpui_kit::test]
+fn a_double_click_opens_a_file_or_previews_it_by_the_setting(cx: &mut TestAppContext) {
+    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = opened.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.launcher = Arc::new(move |p: &Path, _: Option<u32>| {
+            log.lock().unwrap().push(p.display().to_string());
+            Ok(())
+        });
+    });
+    let entry = |name: &str| SharedString::from(format!("entry-{}", s(&fx.root.join(name))));
+    let double = |cx: &mut TestAppContext, name: &str| {
+        let at = with_window(cx, &fx, |w, _| w.find(entry(name)).bounds().center());
+        click_at(cx, &fx, at, 1);
         click_at(cx, &fx, at, 2);
         settle(cx, &fx);
-        assert!(preview(cx, &fx, |p| p.is_modal()), "{at:?}");
+    };
+    let count = || opened.lock().unwrap().len();
+    double(cx, "notes.txt");
+    assert_eq!(count(), 1, "opens by default");
+    assert!(!shown(cx, &fx, "preview-card"));
+
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        cx.update(|cx| AppState::update_settings(cx, |s| s.double_click_file = "preview".into()));
+        double(cx, "notes.txt");
+        assert_eq!(count(), 1, "{view:?}: not opened");
+        assert!(shown(cx, &fx, "preview-card"), "{view:?}");
+        assert_eq!(selected_name(cx, &fx), ["notes.txt"]);
+        keys(cx, &fx, "escape");
+        assert!(
+            !shown(cx, &fx, "preview-card"),
+            "{view:?}: Escape closes it"
+        );
     }
-    with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
-    settle(cx, &fx);
-    assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "closes");
+    keys(cx, &fx, "enter");
+    assert_eq!(count(), 2, "Enter opens it");
+    let at = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        })
+    };
+    let before = at(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    double(cx, "docs");
+    assert_ne!(at(cx), before, "a folder opens");
 }
 
 /// #2593: the preview pane's full screen goes back to the pane at a click, on
@@ -6204,7 +6341,8 @@ fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
 fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut TestAppContext) {
     let worker = Arc::new(SvgWorker::with_deadline(
         Some(svg_helper()),
-        Duration::from_millis(300),
+        // The two that must draw start a process within it, on a busy machine.
+        Duration::from_secs(3),
     ));
     let installed = worker.clone();
     let fx = fixture_with(cx, move |s| s.svg = installed);

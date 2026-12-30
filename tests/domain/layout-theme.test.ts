@@ -16,12 +16,12 @@ import {
   resolveLayoutTheme,
   withLayoutFailure,
 } from "$lib/domain/layout-theme";
-import { foldLegacyCompactLayout, isBuiltinLayoutId, legacyLayoutThemeId, tabOwnsWindow, withLegacyLayoutMirror } from "$lib/domain/layout-theme-ids";
+import { foldRetiredLayout, isBuiltinLayoutId, legacyLayoutThemeId, tabOwnsWindow, withLegacyLayoutMirror } from "$lib/domain/layout-theme-ids";
 import { readFileSync } from "node:fs";
 
 // Vitest stubs CSS imports, so the shipped stylesheets are read from disk.
 const layoutSheet = (name: string) => readFileSync(new URL(`../../src/lib/layouts/${name}`, import.meta.url), "utf8");
-const softCardsCss = layoutSheet("soft-cards.css");
+const hairlineLedgerCss = layoutSheet("hairline-ledger.css");
 import { migrateSettings, CURRENT_SETTINGS_VERSION } from "$lib/domain/settings-migration";
 
 const COMPACT = `/*
@@ -116,7 +116,7 @@ describe("buildLayoutCatalog", () => {
       { css: "no filename" },
     ]);
     expect(catalog.themes.map((theme) => theme.id)).toEqual([
-      "default", "floating-islands", "hairline-ledger", "soft-cards", "zeta.css", "beta.css",
+      "default", "floating-islands", "hairline-ledger", "zeta.css", "beta.css",
     ]);
     expect(catalog.userCss.get("beta.css")).toBe("b{}");
     expect(Object.fromEntries(catalog.failures)).toEqual({ "empty.css": "empty", "big.css": "too-large" });
@@ -124,7 +124,7 @@ describe("buildLayoutCatalog", () => {
 
   it("degrades a malformed listing to the built-ins", () => {
     expect(buildLayoutCatalog({ not: "an array" })).toBe(BUILTIN_LAYOUT_CATALOG);
-    expect(buildLayoutCatalog(undefined).themes).toHaveLength(4);
+    expect(buildLayoutCatalog(undefined).themes).toHaveLength(3);
   });
 });
 
@@ -226,9 +226,8 @@ describe("legacy Floating Islands preference (#277, #434)", () => {
 });
 
 describe("tabOwnsWindow (#1785, #1856, #1858, #1871)", () => {
-  it("draws the tab seam on every built-in base except Soft Cards", () => {
+  it("draws the tab seam on every built-in base", () => {
     for (const base of ["floating-islands", "default", "hairline-ledger"] as const) expect(tabOwnsWindow(base)).toBe(true);
-    expect(tabOwnsWindow("soft-cards")).toBe(false);
   });
 });
 
@@ -260,32 +259,31 @@ describe("layoutNameFromFilename", () => {
   });
 });
 
-describe("Soft Cards built-in (#1548)", () => {
-  it("is its own flat base, so user layouts can extend it", () => {
-    expect(isBuiltinLayoutId("soft-cards")).toBe(true);
-    expect(resolveLayoutTheme(BUILTIN_LAYOUT_CATALOG, "soft-cards")).toMatchObject({
-      theme: { id: "soft-cards", base: "soft-cards", arrangement: "flat", source: "builtin" },
-      fallback: null,
-    });
-    const parsed = parseUserLayout("mine.css", "/* @extends soft-cards */ :root { --layout-gap: 1px; }");
-    expect(parsed).toMatchObject({ ok: true, theme: { base: "soft-cards", arrangement: "flat" } });
-  });
-
+describe("Hairline Ledger built-in", () => {
   it("ships a stylesheet whose metadata matches the catalog", () => {
-    const entry = BUILTIN_LAYOUT_CATALOG.themes.find((theme) => theme.id === "soft-cards")!;
-    expect(parseLayoutMetadata(softCardsCss)).toMatchObject({ name: entry.name, description: entry.description });
+    const entry = BUILTIN_LAYOUT_CATALOG.themes.find((theme) => theme.id === "hairline-ledger")!;
+    expect(parseLayoutMetadata(hairlineLedgerCss)).toMatchObject({ name: entry.name, description: entry.description });
   });
 });
 
-describe("foldLegacyCompactLayout (#1878)", () => {
+describe("the retired Soft Cards layout (#2629)", () => {
+  it("is Floating Islands, saved or extended", () => {
+    expect(isBuiltinLayoutId("soft-cards")).toBe(false);
+    expect(foldRetiredLayout({ layoutTheme: "soft-cards", compact: true })).toEqual({ layoutTheme: "floating-islands", compact: true });
+    const parsed = parseUserLayout("mine.css", "/* @extends soft-cards */ :root { --layout-gap: 1px; }");
+    expect(parsed).toMatchObject({ ok: true, theme: { base: "floating-islands", arrangement: "islands" } });
+  });
+});
+
+describe("foldRetiredLayout (#1878)", () => {
   it("turns the retired Compact layout into Default at compact density", () => {
-    expect(foldLegacyCompactLayout({ layoutTheme: "compact", theme: "dark" })).toEqual({
+    expect(foldRetiredLayout({ layoutTheme: "compact", theme: "dark" })).toEqual({
       layoutTheme: "default",
       compact: true,
       theme: "dark",
     });
     // An explicit compact: false loses to the layout that implied it.
-    expect(foldLegacyCompactLayout({ layoutTheme: "compact", compact: false })).toEqual({ layoutTheme: "default", compact: true });
+    expect(foldRetiredLayout({ layoutTheme: "compact", compact: false })).toEqual({ layoutTheme: "default", compact: true });
   });
 
   it("returns every other blob unchanged, as the same object", () => {
@@ -298,6 +296,6 @@ describe("foldLegacyCompactLayout (#1878)", () => {
       { layoutTheme: null },
       {},
     ];
-    for (const blob of blobs) expect(foldLegacyCompactLayout(blob)).toBe(blob);
+    for (const blob of blobs) expect(foldRetiredLayout(blob)).toBe(blob);
   });
 });

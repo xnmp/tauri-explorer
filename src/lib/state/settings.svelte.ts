@@ -31,7 +31,7 @@ import {
   resolveEffectivePreviewPanePosition,
 } from "$lib/domain/preview-pane-position";
 import { windowSizeStore } from "./window-size.svelte";
-import { DEFAULT_LAYOUT_ID, foldLegacyCompactLayout, legacyLayoutThemeId, withLegacyLayoutMirror } from "$lib/domain/layout-theme-ids";
+import { DEFAULT_LAYOUT_ID, foldRetiredLayout, legacyLayoutThemeId, withLegacyLayoutMirror } from "$lib/domain/layout-theme-ids";
 import { legacyTranslucency } from "$lib/domain/translucency";
 import { CURRENT_SETTINGS_VERSION, SETTINGS_VERSION_KEY } from "$lib/domain/settings-migration";
 
@@ -133,7 +133,7 @@ function createSettingsStore() {
   // A cache written before #1306 has no layoutTheme (nor, before #1757, a
   // translucency); derive them as the ledger will when settings.json loads,
   // so first paint already shows that layout and window material.
-  let settings = $state<Settings>(foldLegacyCompactLayout({
+  let settings = $state<Settings>(foldRetiredLayout({
     ...DEFAULT_SETTINGS,
     layoutTheme: legacyLayoutThemeId(initialPersisted),
     translucency: legacyTranslucency(initialPersisted),

@@ -24,6 +24,7 @@ pub fn whole_size(size: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picture {
     Folder,
+    OpenFolder,
     Text,
     Code,
     Web,
@@ -60,6 +61,24 @@ const ART: &[(Picture, Grid)] = &[
         ".klyyyyyyyyyyYk.",
         ".kYYYYYYYYYYYYk.",
         "..kkkkkkkkkkkk..",
+        "................",
+        "................",
+    ]),
+    (Picture::OpenFolder, [
+        "................",
+        "..kkkkk.........",
+        ".klllllk........",
+        ".kyyyyyykkkkk...",
+        ".klllllllllyYk..",
+        ".klyyyyyyyyyYk..",
+        ".klykkkkkkkkkkkk",
+        ".klkllllllllllYk",
+        ".kyklyyyyyyyyYk.",
+        ".kyklyyyyyyyyYk.",
+        ".kklyyyyyyyyYk..",
+        ".kklyyyyyyyyYk..",
+        ".kYYYYYYYYYYk...",
+        "..kkkkkkkkkkk...",
         "................",
         "................",
     ]),
@@ -374,6 +393,27 @@ const LINK: Grid = [
     "kkkkkkkk........",
 ];
 
+/// The branch on a repository's folder.
+#[rustfmt::skip]
+const BRANCH: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    ".....kk...kk....",
+    ".....kk...kk....",
+    ".....k.....k....",
+    ".....k....k.....",
+    ".....kkkkk......",
+    ".....kk.........",
+    ".....kk.........",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
 /// One-colour glyphs by the name of the artwork they stand in for.
 #[rustfmt::skip]
 const GLYPHS: &[(&str, &[&str])] = &[
@@ -457,7 +497,7 @@ fn document(width: usize, height: usize, body: &str) -> String {
 }
 
 /// What an entry draws in the pack: its picture, the folder's colour and
-/// whether it carries the link arrow.
+/// whether it carries the link arrow or the branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pixel {
     pub picture: Picture,
@@ -465,6 +505,8 @@ pub struct Pixel {
     /// What outlines are drawn in.
     pub line: Rgba,
     pub linked: bool,
+    /// The branch glyph's colour, on a repository.
+    pub branch: Option<Rgba>,
 }
 
 impl Pixel {
@@ -480,6 +522,7 @@ impl Pixel {
                 _ => t.folder,
             },
             linked: decoration == FolderDecoration::Linked,
+            branch: (decoration == FolderDecoration::Repository).then_some(t.git_badge_glyph),
             ..Pixel::picture(t, Picture::Folder)
         }
     }
@@ -500,6 +543,7 @@ impl Pixel {
                 Rgba::hex(0x000000)
             },
             linked: false,
+            branch: None,
         }
     }
 
@@ -508,6 +552,9 @@ impl Pixel {
         let mut body = layer(grid, self.folder, self.line);
         if self.linked {
             body.push_str(&layer(&LINK, self.folder, Rgba::hex(0x000000)));
+        }
+        if let Some(ink) = self.branch {
+            body.push_str(&layer(&BRANCH, self.folder, ink));
         }
         Some(document(SIZE, SIZE, &body))
     }
@@ -579,7 +626,9 @@ mod tests {
             assert!(grid.iter().all(|r| r.len() == SIZE), "{p:?}");
             assert_eq!(ART.iter().filter(|(q, _)| q == p).count(), 1, "{p:?}");
         }
-        assert!(LINK.iter().all(|r| r.len() == SIZE));
+        for mark in [LINK, BRANCH] {
+            assert!(mark.iter().all(|r| r.len() == SIZE));
+        }
     }
 
     #[test]
@@ -610,7 +659,14 @@ mod tests {
             LIGHT.folder.1,
             LIGHT.folder.2
         ))));
-        assert_eq!(of(FolderDecoration::Repository).folder, LIGHT.git_badge);
+        let repository = of(FolderDecoration::Repository);
+        assert_eq!(repository.folder, LIGHT.git_badge);
+        // By its glyph too: a theme can give both folders one colour (#2624).
+        let same_colour = Pixel {
+            folder: plain.folder,
+            ..repository
+        };
+        assert_ne!(same_colour.svg(), plain.svg());
         let linked = of(FolderDecoration::Linked);
         assert!(linked.linked && linked.svg() != plain.svg());
     }

@@ -1,6 +1,6 @@
 /**
  * Layout themes (#1306): built-in Default / Floating Islands / Hairline
- * Ledger / Soft Cards (#1548), user CSS layouts from `<config>/layouts/`, independence from the
+ * Ledger (#1548), user CSS layouts from `<config>/layouts/`, independence from the
  * colour theme, persistence, live reload and fallback to Default; and the
  * compact density setting on every layout (#1878).
  *
@@ -96,11 +96,11 @@ test.describe("Layout themes (#1306)", () => {
 
     const dialog = await openSettings(page);
     const select = dialog.locator(".layout-theme-select");
-    await expect(select.locator("option")).toHaveText(["Default", "Floating Islands", "Hairline Ledger", "Soft Cards"]);
+    await expect(select.locator("option")).toHaveText(["Default", "Floating Islands", "Hairline Ledger"]);
 
     await select.selectOption("floating-islands");
     await expect(html).toHaveAttribute("data-layout-base", "floating-islands");
-    expect(parseFloat(await css(page, ".sidebar-container", "border-radius"))).toBe(14);
+    expect(parseFloat(await css(page, '[data-region="panes"]', "border-radius"))).toBe(14);
 
     await select.selectOption("hairline-ledger");
     await expect(html).toHaveAttribute("data-layout", "hairline-ledger");
@@ -120,7 +120,7 @@ test.describe("Layout themes (#1306)", () => {
   // Compact density (#1878): one setting that tightens whichever layout is
   // applied. Rows at rest per layout, before compact.
   const RESTING_ROW: Record<string, number> = {
-    default: 32, "floating-islands": 32, "hairline-ledger": 28, "soft-cards": 32,
+    default: 32, "floating-islands": 32, "hairline-ledger": 28,
   };
   const chromeSizes = (page: Page) => page.evaluate(() => {
     const visible = (selector: string) =>
@@ -250,269 +250,6 @@ test.describe("Layout themes (#1306)", () => {
 
     await toggleCompact(page);
     await expect.poll(tiles).toEqual(regular);
-  });
-
-  test("Soft Cards spaces the tab and cards evenly, 6px apart (#1548, #1854)", async ({ page }) => {
-    await page.setViewportSize({ width: 1100, height: 700 });
-    await seedSettings(page, { layoutTheme: "soft-cards", theme: "dark" });
-    await page.goto(HOME_URL);
-    await waitForEntries(page);
-    await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
-
-    const app = await rect(page, '[data-region="app"]');
-    const tab = await rect(page, '[data-region="tab"][aria-selected="true"]:visible');
-    const sidebar = await rect(page, ".sidebar-container");
-    const panes = await rect(page, '[data-region="panes"]:visible');
-    // The tabs are one segmented control (#2137): a 28px track, 6px from the
-    // window's top and left edges so it lines up with the sidebar card, with
-    // the active tab a segment inset 3px inside it. The cards sit 6px below
-    // the track, 6px apart and 6px from the window's right edge.
-    const track = await page.locator('[data-region="tab-list"]:visible').evaluate((list) => {
-      const box = list.getBoundingClientRect();
-      const style = getComputedStyle(list, "::before");
-      const height = parseFloat(style.height);
-      const left = box.left + parseFloat(style.left);
-      return {
-        top: box.bottom - height, bottom: box.bottom, left, right: box.right - parseFloat(style.right),
-        height, background: style.backgroundColor, radius: parseFloat(style.borderTopLeftRadius),
-      };
-    });
-    expect(track.height).toBe(28);
-    expect(track.radius).toBe(8);
-    expect(track.background).not.toBe("rgba(0, 0, 0, 0)");
-    expect(track.top - app.top).toBe(6);
-    expect(track.left - app.left).toBe(6);
-    expect(tab.top - track.top).toBe(3);
-    expect(track.bottom - tab.bottom).toBe(3);
-    expect(tab.left - track.left).toBe(3);
-    expect(sidebar.left - app.left).toBe(6);
-    for (const card of [sidebar, panes]) expect(card.top - track.bottom).toBe(6);
-    expect(panes.left - sidebar.right).toBe(6);
-    expect(app.right - panes.right).toBe(6);
-    expect((await rect(page, '[data-region="status-bar"]')).top).toBeGreaterThanOrEqual(panes.bottom);
-
-    for (const card of [".sidebar-container", '[data-region="panes"]']) {
-      expect(parseFloat(await css(page, card, "border-top-left-radius"))).toBe(8);
-      expect(await css(page, card, "border-top-width")).toBe("1px");
-      expect(await css(page, card, "box-shadow")).toBe("none");
-      // Dark themes catch a faint highlight along each card's top edge.
-      expect(await pseudoCss(page, card, "::after", "box-shadow")).toMatch(/rgba\(255, 255, 255, 0\.05\) 0px 1px 0px 0px inset/);
-    }
-    // The address bar is a small rounded field, not a pill.
-    expect(parseFloat(await css(page, '[data-region="address-bar"]:visible', "border-top-left-radius"))).toBeLessThanOrEqual(6);
-    // Title and status bars sit on the backdrop; the sticky column header
-    // stays opaque so scrolled rows never show through it.
-    expect(await css(page, '[data-region="status-bar"]', "background-color")).toBe("rgba(0, 0, 0, 0)");
-    const header = await css(page, '[data-region="column-header"]:visible', "background-color");
-    expect(header).not.toBe("rgba(0, 0, 0, 0)");
-    expect(header).not.toMatch(/rgba\(.*, 0\)$/);
-    await expect(page.locator('[data-region="tab-fillet"]:visible')).toHaveCount(0);
-    await page.locator(".entry-item:visible").nth(1).click();
-    await page.mouse.move(600, 650);
-    await page.screenshot({ path: "screenshots/feat/soft-cards-polish/soft-cards-dark.png" });
-  });
-
-  for (const theme of ["dark", "light"] as const) {
-    test(`Soft Cards draws the tabs as one segmented control (${theme}, #2137)`, async ({ page }) => {
-      await page.setViewportSize({ width: 1100, height: 700 });
-      await seedSettings(page, { layoutTheme: "soft-cards", theme });
-      await page.goto(HOME_URL);
-      await waitForEntries(page);
-      await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
-      const newTab = page.getByRole("button", { name: "New tab", exact: true });
-      await newTab.click();
-      await newTab.click();
-      const tabs = page.locator('[data-region="tab"]:visible');
-      await expect(tabs).toHaveCount(3);
-      await tabs.nth(1).click();
-      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-      // Let the opening slides settle before measuring.
-      await expect.poll(() => tabs.last().evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(60);
-      await page.mouse.move(600, 650);
-
-      const geometry = await page.evaluate(() => {
-        const list = [...document.querySelectorAll<HTMLElement>('[data-region="tab-list"]')].find((el) => el.getClientRects().length)!;
-        const box = list.getBoundingClientRect();
-        const style = getComputedStyle(list, "::before");
-        const track = {
-          top: box.bottom - parseFloat(style.height), bottom: box.bottom,
-          left: box.left + parseFloat(style.left), right: box.right - parseFloat(style.right),
-        };
-        const tabs = [...list.querySelectorAll<HTMLElement>('[data-region="tab"]')].map((tab) => {
-          const r = tab.getBoundingClientRect();
-          const s = getComputedStyle(tab);
-          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, background: s.backgroundColor, selected: tab.getAttribute("aria-selected") === "true" };
-        });
-        // The strip scrolls horizontally, so its scroller clips vertically
-        // too: the track must fit inside it (#2187).
-        let clipper = list.parentElement!;
-        while (getComputedStyle(clipper).overflowY === "visible") clipper = clipper.parentElement!;
-        const clip = clipper.getBoundingClientRect();
-        return { track, tabs, clip: { top: clip.top, bottom: clip.bottom } };
-      });
-      const { track, tabs: segments, clip } = geometry;
-      expect(track.top).toBeGreaterThanOrEqual(clip.top);
-      expect(track.bottom).toBeLessThanOrEqual(clip.bottom);
-      // Every tab is a segment inset 3px from the track's top and bottom, and
-      // the track spans them all, 3px past the first and the last.
-      for (const segment of segments) {
-        expect(segment.top - track.top).toBe(3);
-        expect(track.bottom - segment.bottom).toBe(3);
-      }
-      expect(segments[0].left - track.left).toBe(3);
-      expect(track.right - segments[segments.length - 1].right).toBe(3);
-      // Only the active segment is raised; the others show the track.
-      expect(segments.map((s) => s.selected)).toEqual([false, true, false]);
-      expect(segments[1].background).not.toBe("rgba(0, 0, 0, 0)");
-      expect(segments[0].background).toBe("rgba(0, 0, 0, 0)");
-      expect(segments[2].background).toBe("rgba(0, 0, 0, 0)");
-      await page.screenshot({ path: `screenshots/feat/soft-cards-segmented-tabs/soft-cards-tabs-${theme}.png`, clip: { x: 0, y: 0, width: 1100, height: 120 } });
-    });
-  }
-
-  test("Soft Cards gives light themes a cool light backdrop and no top highlight (#1854)", async ({ page }) => {
-    await page.setViewportSize({ width: 1100, height: 700 });
-    await seedSettings(page, { layoutTheme: "soft-cards", theme: "light" });
-    await page.goto(HOME_URL);
-    await waitForEntries(page);
-    await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
-    const backdrop = rgb(await css(page, '[data-region="app"]', "background-color"));
-    // The backdrop the light theme had before: its base mixed 14% toward black.
-    const base = rgb(await page.evaluate(() => {
-      const probe = document.createElement("div");
-      probe.style.color = "var(--background-solid)";
-      document.body.append(probe);
-      const color = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    }));
-    const blackMix = base.map(channel => channel * 0.86);
-    backdrop.forEach((channel, i) => expect(channel).toBeGreaterThan(blackMix[i] + 10));
-    // Lighter than the black mix, a step below the card, and cool (blue-leaning).
-    expect(backdrop[2]).toBeGreaterThan(backdrop[0]);
-    expect(Math.max(...backdrop)).toBeLessThan(250);
-    expect(await pseudoCss(page, '[data-region="panes"]', "::after", "box-shadow")).toMatch(/^rgba\(0, 0, 0, 0\)/);
-    await page.locator(".entry-item:visible").nth(1).click();
-    await page.mouse.move(600, 650);
-    await page.screenshot({ path: "screenshots/feat/soft-cards-polish/soft-cards-light.png" });
-  });
-
-  for (const variant of VIEW_VARIANTS) {
-    test(`Soft Cards insets the selected row inside the pane card in ${variant.name} view (#1854)`, async ({ page }) => {
-      await page.setViewportSize({ width: 1100, height: 700 });
-      // Details columns that fit the card, so both row ends are in view.
-      await seedSettings(page, {
-        layoutTheme: "soft-cards", theme: "dark", folderPeek: !variant.classic,
-        columnVisibility: { prompt: false, date: true, type: true, size: true, length: false, resolution: false, opened: false },
-      });
-      await page.goto(HOME_URL);
-      await waitForEntries(page);
-      if (variant.viewMode !== "details") await switchViewMode(page, variant.viewMode);
-      await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
-      await page.locator(".entry-item:visible").first().click();
-      const selected = page.locator('[data-region="row"][aria-selected="true"]:visible').first();
-      await expect(selected).toBeVisible();
-      // Keyboard focus draws its ring on the same, inset box.
-      await page.keyboard.press("ArrowDown");
-      await page.keyboard.press("ArrowUp");
-      const focused = page.locator('[data-region="row"][aria-selected="true"]:visible').first();
-      const card = await rect(page, '[data-region="panes"]:visible');
-      const row = await focused.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right }; });
-      expect(row.left - card.left).toBeGreaterThanOrEqual(4);
-      expect(card.right - row.right).toBeGreaterThanOrEqual(4);
-      expect(parseFloat(await focused.evaluate(el => getComputedStyle(el).borderTopLeftRadius))).toBe(4);
-      // Selection is an accent wash with a thin accent frame, not a side bar.
-      expect(await evenFrame(focused)).toBe(true);
-      expect(await focused.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
-      if (variant.viewMode === "details") {
-        // The header text moves with the inset rows: columns keep Default's
-        // alignment.
-        expect(await nameCellOffset(page)).toBe(DEFAULT_NAME_CELL_OFFSET);
-      }
-    });
-  }
-
-  test("Soft Cards draws split panes, preview, terminal and source control as cards (#1548, #1854)", async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 800 });
-    await seedSettings(page, { layoutTheme: "soft-cards", theme: "dark", showPreviewPane: true, showGitStatus: true, showScmPanel: false });
-    await page.goto(HOME_URL);
-    await waitForEntries(page);
-    await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
-
-    // A split turns each pane into its own card, separated by the gap.
-    await runPaletteCommand(page, "Split Pane Right");
-    const panes = page.locator('.pane-tree:not(.retained) [data-region="pane"]');
-    await expect(panes).toHaveCount(2);
-    await expect(page.locator('[data-region="panes"][data-split]:visible')).toHaveCount(1);
-    expect(await css(page, '[data-region="panes"][data-split]:visible', "border-top-width")).toBe("0px");
-    const boxes = await panes.evaluateAll(els => els.map(el => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius), border: getComputedStyle(el).borderTopWidth };
-    }));
-    for (const box of boxes) {
-      expect(box.radius).toBe(8);
-      expect(box.border).toBe("1px");
-    }
-    expect(boxes[1].left - boxes[0].right).toBe(6);
-
-    // The preview is a card of the same kind, a gap beside the panes.
-    const preview = page.locator('[data-region="preview"]:visible');
-    await expect(preview).toHaveCount(1);
-    const previewBox = await rect(page, '[data-region="preview"]:visible');
-    expect(previewBox.left - boxes[1].right).toBe(6);
-    expect(parseFloat(await css(page, '[data-region="preview"]:visible', "border-top-left-radius"))).toBe(8);
-    expect(await css(page, '[data-region="preview"]:visible', "border-top-width")).toBe("1px");
-
-    // The split grip shows only while the pointer is over the divider.
-    const divider = page.locator('[data-region="split-divider"]:visible').first();
-    const grip = divider.locator('[data-region="split-grip"]');
-    await page.mouse.move(600, 650);
-    await expect.poll(() => grip.evaluate(el => getComputedStyle(el).opacity)).toBe("0");
-    await divider.hover();
-    await expect.poll(() => grip.evaluate(el => getComputedStyle(el).opacity)).toBe("1");
-    await page.mouse.move(600, 650);
-    await expect.poll(() => grip.evaluate(el => getComputedStyle(el).opacity)).toBe("0");
-    // Click near the name: a centred click would scroll the narrow pane sideways.
-    await page.locator('.pane-tree:not(.retained) .entry-item:visible').nth(1).click({ position: { x: 80, y: 10 } });
-    await page.mouse.move(600, 690);
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: "screenshots/feat/soft-cards-polish/soft-cards-split.png" });
-
-    // The grip also stays shown while the split is dragged, wherever the pointer is.
-    const dividerBox = (await divider.boundingBox())!;
-    await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerBox.y + dividerBox.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(dividerBox.x - 20, dividerBox.y + dividerBox.height - 40, { steps: 4 });
-    await expect(divider).toHaveAttribute("data-dragging", /.*/);
-    await expect.poll(() => grip.evaluate(el => getComputedStyle(el).opacity)).toBe("1");
-    await page.mouse.up();
-    await expect(divider).not.toHaveAttribute("data-dragging", /.*/);
-    await page.mouse.move(600, 650);
-    await expect.poll(() => grip.evaluate(el => getComputedStyle(el).opacity)).toBe("0");
-
-    // The terminal docks under the panes as its own card, a gap below them.
-    await runPaletteCommand(page, "Toggle Terminal");
-    const terminal = page.locator('[data-region="terminal"]:visible');
-    await expect(terminal).toHaveCount(1);
-    const terminalBox = await rect(page, '[data-region="terminal"]:visible');
-    const main = await rect(page, '[data-region="main"]');
-    expect(terminalBox.top - main.bottom).toBe(6);
-    expect(terminalBox.left).toBe(6);
-    expect(parseFloat(await css(page, '[data-region="terminal"]:visible', "border-top-left-radius"))).toBe(8);
-    expect(await css(page, '[data-region="terminal"]:visible', "border-top-width")).toBe("1px");
-    await runPaletteCommand(page, "Toggle Terminal");
-
-    // Source control sits in the pane as an inset card.
-    await page.getByText("Documents", { exact: true }).first().dblclick();
-    await page.getByText("project", { exact: true }).first().dblclick();
-    await runPaletteCommand(page, "Toggle Source Control Panel");
-    const scm = page.locator('[data-region="scm"]:visible').first();
-    await expect(scm).toBeVisible();
-    const scmBox = await scm.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius), border: getComputedStyle(el).borderTopWidth }; });
-    const scmPane = await scm.evaluate(el => el.closest('[data-region="pane"]')!.getBoundingClientRect().left);
-    expect(scmBox.radius).toBe(8);
-    expect(scmBox.border).toBe("1px");
-    expect(scmBox.left - scmPane).toBeGreaterThanOrEqual(6);
   });
 
   test("Default keeps square, edge-to-edge panels with a hairline split divider (#1854, #1925)", async ({ page }) => {

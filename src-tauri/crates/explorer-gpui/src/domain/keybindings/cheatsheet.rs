@@ -54,3 +54,46 @@ pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) 
     groups.sort_by_key(|g| g.label);
     groups
 }
+
+/// A group's heading and the room round it, counted in rows.
+const HEADING_ROWS: usize = 2;
+
+/// `groups` in up to two columns, read down one and then the other: the
+/// first ends where the taller of the two is least tall.
+pub fn columns(groups: &[CheatGroup], two: bool) -> Vec<&[CheatGroup]> {
+    let rows = |groups: &[CheatGroup]| -> usize {
+        (groups.iter())
+            .map(|g| g.entries.len() + HEADING_ROWS)
+            .sum()
+    };
+    let split = (1..groups.len())
+        .filter(|_| two)
+        .min_by_key(|&at| rows(&groups[..at]).max(rows(&groups[at..])));
+    match split {
+        Some(at) => vec![&groups[..at], &groups[at..]],
+        None => vec![groups],
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::{columns, CheatGroup};
+
+    #[test]
+    fn two_columns_are_as_even_as_whole_groups_allow() {
+        let group = |label, n: usize| CheatGroup {
+            label,
+            entries: vec![(String::new(), String::new()); n],
+        };
+        let groups = [group("A", 12), group("B", 4), group("C", 9), group("D", 2)];
+        let labels = |two| -> Vec<String> {
+            (columns(&groups, two).iter())
+                .map(|c| c.iter().map(|g| g.label).collect())
+                .collect()
+        };
+        assert_eq!(labels(true), ["AB", "CD"]);
+        assert_eq!(labels(false), ["ABCD"]);
+        assert_eq!(columns(&groups[..1], true).len(), 1);
+        assert_eq!(columns(&[], true), [&[] as &[CheatGroup]]);
+    }
+}

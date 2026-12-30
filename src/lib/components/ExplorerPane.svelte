@@ -239,7 +239,6 @@ import { nextRemovableRoot } from "$lib/domain/drives";
   const millerHoisted = $derived(
     isActive && millerHoistedToIsland({
       islands: layoutStore.islands,
-      showSidebar: settingsStore.showSidebar,
       multiPane: dualPaneEnabled,
     }),
   );

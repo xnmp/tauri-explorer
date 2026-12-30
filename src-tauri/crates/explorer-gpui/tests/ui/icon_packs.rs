@@ -650,12 +650,13 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
         "TS badge"
     );
     let folder = art(cx, "plain", true, 64.);
-    let highlight = pixel(cx, &folder, 48., 2., 24., 19.);
-    let body = pixel(cx, &folder, 48., 2., 24., 30.);
-    assert_eq!(body, tk.t.folder, "Classic folder body");
+    // The front panel runs down to the folder colour, under a lit edge.
+    let lit = pixel(cx, &folder, 48., 2., 24., 15.9);
+    let body = pixel(cx, &folder, 48., 2., 24., 42.);
+    assert!(near(body, tk.t.folder, 2), "Classic folder body: {body:?}");
     assert!(
-        near(highlight, Rgba(255, 255, 255, 255).mix(tk.t.folder, 25.), 2),
-        "Classic highlight: {highlight:?}"
+        near(lit, tk.t.folder.shade(0.17, 0.8), 8),
+        "Classic highlight: {lit:?}"
     );
     let src = art(cx, "src", true, 16.);
     let kind_ink = Rgba::hex(0x4caf50).mix(tk.t.text_primary.over(tk.t.background), 70.);
@@ -667,11 +668,8 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
     set(cx, &fx, "light", "material");
     let tk = cx.read(Tokens::get);
     let folder = art(cx, "plain", true, 64.);
-    assert_eq!(
-        pixel(cx, &folder, 48., 2., 24., 19.),
-        tk.t.folder,
-        "no highlight"
-    );
+    let body = pixel(cx, &folder, 48., 2., 24., 42.);
+    assert!(near(body, tk.t.folder, 2), "Material folder body: {body:?}");
     let ts = art(cx, "app.ts", false, 64.);
     assert_ne!(pixel(cx, &ts, 48., 2., 6., 6.), Rgba::hex(0x3178c6));
 
@@ -752,7 +750,7 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
         2
     ));
     assert!(
-        !near(at(cx, front_layer_svg(&filled), 24.0, 38.6), folder, 8),
+        !near(at(cx, front_layer_svg(&filled), 24.0, 36.2), folder, 8),
         "the lip"
     );
 
@@ -781,7 +779,7 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
     );
 
     for outline in [false, true] {
-        let (x, y, _) = RepositoryGlyph::thumbnail().nodes()[2];
+        let (x, y, _) = RepositoryGlyph::thumbnail(outline).nodes()[2];
         let repo = front_layer_svg(&paint(outline, FolderDecoration::Repository));
         assert!(near(at(cx, repo, x, y), glyph, 4), "{outline}: the glyph");
         let link = front_layer_svg(&paint(outline, FolderDecoration::Linked));

@@ -5,7 +5,7 @@
  * - `scrollbar-width` (other than `none`) or `scrollbar-color` on a scroller:
  *   Chromium 121+ (WebView2) then ignores every ::-webkit-scrollbar rule for
  *   that element and draws the native bar (recent WebKit may do the same).
- * - A second thumb rule elsewhere (Soft Cards had one) that outranks the
+ * - A second thumb rule elsewhere (a layout had one) that outranks the
  *   global rule and pins one look for every theme.
  * - Resizing the bar (`::-webkit-scrollbar { width }`) elsewhere: the thumb's
  *   3px transparent border assumes the 8px gutter, so a narrower bar hides it.

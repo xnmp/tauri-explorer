@@ -21,7 +21,7 @@ use gpui_kit::*;
 
 use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
-use crate::domain::commands::CommandId;
+use crate::domain::commands::{CommandId, Origin};
 use crate::domain::details_columns::{width_from_key, COLUMN_MAX_WIDTH, PLUGIN_COLUMN_MIN};
 pub use crate::domain::details_columns::{Column, COLUMN_COUNT};
 use crate::domain::focus_ring::RowFocusRing;
@@ -29,6 +29,7 @@ use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
 use crate::domain::meta_sort::{MetaField, SortValue};
+use crate::domain::miller_tree::Move;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
@@ -70,6 +71,9 @@ mod list;
 mod luggage;
 mod marquee;
 mod miller;
+mod miller_entry;
+mod miller_tree;
+mod open;
 mod peek;
 mod photos;
 mod plugin_sort;
@@ -287,6 +291,8 @@ pub enum PaneEvent {
     CloseDiff,
     /// The SCM panel re-read repository `root`.
     ScmLoaded(String),
+    /// Show the selected file in the large preview.
+    Preview,
     /// A file picker's file was opened (double click, Enter, Quick Open):
     /// the picker answers or takes its name instead of launching it.
     Choose(String),
@@ -455,8 +461,8 @@ pub struct PaneView {
     /// Active layout tokens captured at the start of `PaneView::render`.
     layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
     /// The workspace draws this pane's Miller columns in its left island
-    /// (set each frame by `hoisted_miller`).
-    miller_hoisted: bool,
+    /// (set each frame by the workspace).
+    pub(crate) miller_hoisted: bool,
     /// The SCM panel's separator (`ScmPanel.svelte`).
     scm_resize: inline_panel::PanelResize,
     /// In-flight declarative `entryLineage` query for the current folder (#1431).
@@ -1460,10 +1466,16 @@ impl PaneView {
     /// chain of lone subfolders under it (`navigateTo`): the descent is read
     /// first, so the view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.navigate_as(path, Move::Jump, cx);
+    }
+
+    /// [`Self::navigate`] the way `how` says: from the Miller tree and the
+    /// file list the tree keeps its root (#2625).
+    pub(super) fn navigate_as(&mut self, path: &str, how: Move, cx: &mut Context<Self>) {
         let wanted =
             AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
         if !wanted {
-            self.navigate_exact(path, cx);
+            self.commit_navigation(path, how, cx);
             return;
         }
         let visibility = self.state.entry_visibility();
@@ -1475,7 +1487,7 @@ impl PaneView {
         self.descent = Some(cx.spawn(async move |this, cx| {
             let descent = read.await;
             this.update(cx, |this, cx| {
-                let ticket = this.commit_navigation(&descent.path, cx);
+                let ticket = this.commit_navigation(&descent.path, how, cx);
                 this.on_landing = auto_enter::entered_toast(&descent)
                     .map(|text| (ticket, OnLanding::Entered(text)));
             })
@@ -1486,10 +1498,10 @@ impl PaneView {
     /// Goes to exactly `path`: breadcrumbs and the anchor, which jump to an
     /// ancestor only to look at it (`autoEnterSingleSubdir: false`).
     pub fn navigate_exact(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.commit_navigation(path, cx);
+        self.commit_navigation(path, Move::Jump, cx);
     }
 
-    fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+    fn commit_navigation(&mut self, path: &str, how: Move, cx: &mut Context<Self>) -> u64 {
         self.leave_home(cx);
         self.descent = None;
         self.on_landing = None;
@@ -1497,7 +1509,7 @@ impl PaneView {
         explorer_platform::recent_actions::record("nav:navigate");
         FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
         self.cancel_edit();
-        let request = self.state.navigate(path);
+        let request = self.state.go(path, how);
         let ticket = request.ticket;
         cx.emit(PaneEvent::Navigated(path.to_string()));
         self.start_load(request, cx);
@@ -1557,62 +1569,6 @@ impl PaneView {
             self.pending_select = vec![from];
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.start_load(r, cx);
-        }
-    }
-
-    // ── Opening ───────────────────────────────────────────────────────────
-
-    fn open_position(&mut self, pos: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.state.row(pos) else {
-            return;
-        };
-        let (path, is_dir) = (row.path_wire(), row.is_dir());
-        if self.bin_entry(&path).is_some() {
-            self.explain_trashed_open(cx);
-        } else if is_dir {
-            self.navigate(&path, cx);
-        } else {
-            self.open_file(path, cx);
-        }
-    }
-
-    pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.state.picking().is_some() {
-            return cx.emit(PaneEvent::Choose(path));
-        }
-        AppState::update_history(cx, crate::model::history::opened(&path, false));
-        let launch = AppState::get(cx).launcher.clone();
-        let task = AppState::spawn_blocking(cx, {
-            let path = path.clone();
-            move || launch(&native(&path), None)
-        });
-        cx.spawn(async move |this, cx| match task.await {
-            // A successful launch is an open (`onFileLaunched`, #1525).
-            Ok(()) => cx.update(|cx| crate::ui::opened::record(&path, cx)),
-            Err(e) => {
-                this.update(cx, |_, cx| {
-                    cx.emit(PaneEvent::Toast(
-                        ToastKind::Error,
-                        format!("Failed to open: {e}"),
-                    ))
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
-    pub fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let first = self
-            .state
-            .selection
-            .ordered(&self.state.rows())
-            .into_iter()
-            .next();
-        if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
-            self.open_position(pos, cx);
-        } else {
-            self.open_loose_selection(cx);
         }
     }
 
@@ -3548,7 +3504,7 @@ impl PaneView {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {
-            self.commit_navigation(&parent, cx)
+            self.commit_navigation(&parent, Move::Jump, cx)
         };
         self.on_landing = Some((ticket, OnLanding::Revealed(path)));
         cx.notify();
@@ -3665,7 +3621,7 @@ impl PaneView {
                     if owns {
                         self.toggle_peek(&path, cx);
                         self.caretless_notice(cx);
-                    } else {
+                    } else if !self.previews_on_double_click(&path, is_dir, cx) {
                         self.open_position(pos, cx);
                     }
                     cx.notify();
@@ -3741,11 +3697,27 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_file_menu_on(at, from_keyboard, None, window, cx);
+    }
+
+    /// The file menu, on a Miller folder that could be the tree's `root`.
+    fn open_file_menu_on(
+        &mut self,
+        at: Point<Pixels>,
+        from_keyboard: bool,
+        root: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A file picker's list has no file menu (`disableContextMenu`).
         if self.state.picking().is_some() || self.open_loose_menu(at, window, cx) {
             return;
         }
-        let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        let mut entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        // Under the tiles.
+        let under = |e: &_| matches!(e, crate::domain::menu::MenuEntry::Separator);
+        let tiles = entries.iter().position(under).map_or(0, |end| end + 1);
+        entries.splice(tiles..tiles, root.map(miller_tree::open_as_root_item));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
         let menu = cx.new(|cx| FileMenu::new(entries, target, ring, window, cx));
@@ -4897,7 +4869,7 @@ impl PaneView {
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
             .rounded(tk.radius(if self.state.shows_images() {
-                0.0
+                crate::domain::folder_tile::RADIUS
             } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
@@ -6945,16 +6917,16 @@ impl Render for PaneView {
             }))
             .on_action(cx.listener(Self::tab_from_list))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                // Space continues a type-ahead ("my file") instead of
-                // toggling the preview.
-                if a.0 == CommandId::TogglePreviewPane
-                    && this.state.type_ahead_active(cx.background_executor().now())
-                {
-                    if this
-                        .state
-                        .type_ahead(' ', cx.background_executor().now())
-                        .is_some()
-                    {
+                // Space and "?" continue a type-ahead ("my file") instead of
+                // toggling the preview and listing the shortcuts.
+                let typed = match a.0 {
+                    CommandId::TogglePreviewPane => Some(' '),
+                    CommandId::ShortcutCheatsheet if a.1 == Origin::Keys => Some('?'),
+                    _ => None,
+                };
+                let now = cx.background_executor().now();
+                if let Some(ch) = typed.filter(|_| this.state.type_ahead_active(now)) {
+                    if this.state.type_ahead(ch, now).is_some() {
                         this.reveal_cursor();
                     }
                     cx.notify();
@@ -7101,6 +7073,9 @@ impl Render for PaneView {
                     let folder = this.state.path().to_string();
                     AppState::set_folder_tile_size(cx, &folder, a.0);
                 }),
+            )
+            .on_action(
+                cx.listener(|this, a: &miller_tree::OpenAsRoot, _, cx| this.open_as_root(&a.0, cx)),
             )
             .on_action(
                 cx.listener(|this, a: &crate::ui::menus::ShowFileView, _, cx| {

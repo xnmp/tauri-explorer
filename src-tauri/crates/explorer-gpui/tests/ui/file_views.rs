@@ -4882,13 +4882,15 @@ fn space_on_the_section_stop_toggles_the_preview_and_a_button_keeps_it(cx: &mut 
 /// surface, so `.tile-surface :global(.tile-item)` (0,3,0) beats
 /// `.tile-inline-new-folder` (0,2,0) wherever they conflict: no accent
 /// tint (`background: transparent`), a 1px transparent border with a 3px
-/// bottom (`--selection-indicator-width`, which no layout changes; Soft
-/// Cards' row rules match `[data-region="row"]`, which it is not), and the
+/// bottom (`--selection-indicator-width`, which no layout changes), and the
 /// surface's hover fill (`--subtle-fill-secondary`).
 #[gpui_kit::test]
 fn the_create_tile_takes_the_tile_surfaces_box_and_no_tint(cx: &mut TestAppContext) {
     use common::paint::{same, top_paint, Paint};
-    for layout in [explorer_gpui::domain::layout::DEFAULT_ID, "soft-cards"] {
+    for layout in [
+        explorer_gpui::domain::layout::DEFAULT_ID,
+        explorer_gpui::domain::layout::TERMINAL_ID,
+    ] {
         for zoom in [100., 150.] {
             let tag = format!("{layout}, {zoom}%");
             let fx = fixture(cx, 12, (1100. * zoom as f32 / 100., 700.), move |s| {

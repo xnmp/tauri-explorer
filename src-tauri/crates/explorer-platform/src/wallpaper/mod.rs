@@ -230,25 +230,27 @@ fn hyprctl_reply(exited_ok: bool, stdout: &str, stderr: &str) -> Result<(), Stri
 /// as an invalid request (#2088); before 0.8, `wallpaper` needs the image
 /// preloaded first. The protocol is detected at runtime, never by machine:
 /// send the 0.8 `wallpaper` request first, and only when hyprpaper rejects it
-/// preload and retry, the pre-0.8 sequence.
+/// preload and retry, the pre-0.8 sequence. The 0.8 request names the `fill`
+/// (stretched) fit, as the config fallback does: without one hyprpaper crops
+/// (#2627). Before 0.8 a request has no such field, and no stretched fit.
 #[cfg(not(windows))]
 fn set_hyprpaper_via_ipc(
     hyprctl: &mut impl FnMut(&[&str]) -> Result<(), AppError>,
     abs_path: &str,
     monitors: &[String],
 ) -> Result<(), AppError> {
-    let set_all = |hyprctl: &mut dyn FnMut(&[&str]) -> Result<(), AppError>| {
+    let set_all = |hyprctl: &mut dyn FnMut(&[&str]) -> Result<(), AppError>, fit: &str| {
         monitors
             .iter()
-            .try_for_each(|monitor| hyprctl(&["wallpaper", &format!("{},{}", monitor, abs_path)]))
+            .try_for_each(|monitor| hyprctl(&["wallpaper", &format!("{monitor},{abs_path}{fit}")]))
     };
-    let Err(current) = set_all(hyprctl) else {
+    let Err(current) = set_all(hyprctl, ",fill") else {
         return Ok(());
     };
     hyprctl(&["preload", abs_path]).map_err(|legacy| {
         AppError::Other(format!("{current}; pre-0.8 preload also failed: {legacy}"))
     })?;
-    set_all(hyprctl)
+    set_all(hyprctl, "")
 }
 
 /// Get list of active monitor names from Hyprland.
@@ -616,7 +618,10 @@ mod tests {
         result.unwrap();
         assert_eq!(
             calls,
-            ["wallpaper DP-1,/w/a.png", "wallpaper HDMI-A-1,/w/a.png"]
+            [
+                "wallpaper DP-1,/w/a.png,fill",
+                "wallpaper HDMI-A-1,/w/a.png,fill"
+            ]
         );
     }
 
@@ -630,7 +635,7 @@ mod tests {
         assert_eq!(
             calls,
             [
-                "wallpaper DP-1,/w/a.png",
+                "wallpaper DP-1,/w/a.png,fill",
                 "preload /w/a.png",
                 "wallpaper DP-1,/w/a.png",
                 "wallpaper HDMI-A-1,/w/a.png",
@@ -643,9 +648,12 @@ mod tests {
     fn hyprpaper_ipc_reports_both_protocols_when_neither_is_accepted() {
         let (result, calls) = hyprpaper_ipc(|_, _| true);
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("wallpaper DP-1,/w/a.png failed"), "{error}");
+        assert!(
+            error.contains("wallpaper DP-1,/w/a.png,fill failed"),
+            "{error}"
+        );
         assert!(error.contains("pre-0.8 preload also failed"), "{error}");
-        assert_eq!(calls, ["wallpaper DP-1,/w/a.png", "preload /w/a.png"]);
+        assert_eq!(calls, ["wallpaper DP-1,/w/a.png,fill", "preload /w/a.png"]);
     }
 
     #[test]

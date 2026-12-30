@@ -70,7 +70,7 @@ impl WorkspaceView {
         }
         if self.preview.read(cx).is_fullscreen() {
             if back {
-                (self.preview).update(cx, |p, cx| p.set_fullscreen(false, window, cx));
+                (self.preview).update(cx, |p, cx| p.step_back(window, cx));
             }
             return;
         }

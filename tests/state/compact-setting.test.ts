@@ -88,23 +88,23 @@ describe("compact setting (#1878)", () => {
   // (e2e/layout-themes.spec.ts); the unit suite has no DOM.
   it("sizes List rows from the applied density, which survives a restart", async () => {
     let { layoutStore } = await bootWith(null);
-    layoutStore.commit({ id: "soft-cards", base: "soft-cards", sheets: [], rowHeight: 22, compact: true });
+    layoutStore.commit({ id: "hairline-ledger", base: "hairline-ledger", sheets: [], rowHeight: 22, compact: true });
     expect(layoutStore.compact).toBe(true);
     expect(layoutStore.listRowHeight).toBe(26);
 
     // The applied layout is cached for first paint, density included.
-    ({ layoutStore } = await bootWith(null, { layoutTheme: "soft-cards", compact: true }));
-    expect(layoutStore.applied).toMatchObject({ id: "soft-cards", compact: true, rowHeight: 22 });
+    ({ layoutStore } = await bootWith(null, { layoutTheme: "hairline-ledger", compact: true }));
+    expect(layoutStore.applied).toMatchObject({ id: "hairline-ledger", compact: true, rowHeight: 22 });
 
-    layoutStore.commit({ id: "soft-cards", base: "soft-cards", sheets: [], rowHeight: 28, compact: false });
+    layoutStore.commit({ id: "hairline-ledger", base: "hairline-ledger", sheets: [], rowHeight: 28, compact: false });
     expect(layoutStore.listRowHeight).toBe(30);
   });
 
   it("does not reuse a cached layout painted at the other density", async () => {
     let { layoutStore } = await bootWith(null);
-    layoutStore.commit({ id: "soft-cards", base: "soft-cards", sheets: ["a{}"], rowHeight: 22, compact: true });
-    ({ layoutStore } = await bootWith(null, { layoutTheme: "soft-cards", compact: false }));
-    expect(layoutStore.applied).toMatchObject({ id: "soft-cards", compact: false, sheets: [] });
+    layoutStore.commit({ id: "hairline-ledger", base: "hairline-ledger", sheets: ["a{}"], rowHeight: 22, compact: true });
+    ({ layoutStore } = await bootWith(null, { layoutTheme: "hairline-ledger", compact: false }));
+    expect(layoutStore.applied).toMatchObject({ id: "hairline-ledger", compact: false, sheets: [] });
   });
 
   it("is a palette toggle that flips the setting", async () => {

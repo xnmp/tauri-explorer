@@ -726,11 +726,16 @@ impl Glyph {
 impl Catppuccin {
     fn svg(&self) -> Option<String> {
         let (_, (_, attrs, body)) = artwork(("catppuccin", self.id))?;
+        self.drawn(&format!("<g{attrs}>{body}</g>"))
+    }
+
+    /// `art` in this entry's colours, with what a folder carries on it.
+    pub(super) fn drawn(&self, art: &str) -> Option<String> {
         let mut svg = String::from(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">"#,
         );
         svg.push_str(&paint_catppuccin(
-            &format!("<g{attrs}>{body}</g>"),
+            art,
             self.light,
             self.tint.as_deref(),
             self.folder.as_deref(),

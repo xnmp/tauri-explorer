@@ -65,17 +65,70 @@ impl Rgba {
         )
     }
 
-    /// WCAG 2.1 relative luminance.
-    pub fn luminance(self) -> f64 {
-        let lin = |c: u8| {
+    /// The colour in linear light, each channel 0 to 1.
+    fn linear(self) -> [f64; 3] {
+        [self.0, self.1, self.2].map(|c| {
             let c = c as f64 / 255.0;
             if c <= 0.04045 {
                 c / 12.92
             } else {
                 ((c + 0.055) / 1.055).powf(2.4)
             }
+        })
+    }
+
+    /// WCAG 2.1 relative luminance.
+    pub fn luminance(self) -> f64 {
+        let [r, g, b] = self.linear();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// The colour `lighter` (or darker, below zero) in OKLCH, its chroma
+    /// scaled by `chroma`: the hue stays, where a mix with black turns yellow
+    /// muddy. What sRGB cannot show gives up chroma.
+    pub fn shade(self, lighter: f64, chroma: f64) -> Rgba {
+        let [r, g, b] = self.linear();
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        let lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s + lighter;
+        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        let lightness = lightness.clamp(0.0, 1.0);
+        let linear = |chroma: f64| {
+            let (a, b) = (a * chroma, b * chroma);
+            let l = (lightness + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+            let m = (lightness - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+            let s = (lightness - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+            [
+                4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+            ]
         };
-        0.2126 * lin(self.0) + 0.7152 * lin(self.1) + 0.0722 * lin(self.2)
+        let shown = |c: &[f64; 3]| c.iter().all(|c| (-1e-4..=1.0001).contains(c));
+        // Halving the interval 12 times is finer than 8 bits can tell.
+        let (mut fits, mut past) = (0.0, chroma);
+        if shown(&linear(chroma)) {
+            fits = chroma;
+        } else {
+            for _ in 0..12 {
+                let half = (fits + past) / 2.0;
+                match shown(&linear(half)) {
+                    true => fits = half,
+                    false => past = half,
+                }
+            }
+        }
+        let [r, g, b] = linear(fits).map(|c| {
+            let c = c.clamp(0.0, 1.0);
+            let c = match c <= 0.0031308 {
+                true => 12.92 * c,
+                false => 1.055 * c.powf(1.0 / 2.4) - 0.055,
+            };
+            (c * 255.0).round() as u8
+        });
+        Rgba(r, g, b, self.3)
     }
 
     /// WCAG contrast ratio between two opaque colours.
@@ -236,12 +289,12 @@ color_tokens! {
         folder: "icon-folder", 0xe8a800, 0xffc83d;
         /// `--icon-git-badge`: a repository folder's colour. The bundled
         /// themes set it to their accent; a theme that leaves it unset gets
-        /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
+        /// its own folder colour, and the glyph marks the repository (#2624).
         git_badge: "icon-git-badge", 0x0066cc, 0x4cc2f4;
         /// `--icon-git-badge-glyph`: the branch glyph knocked out of a
         /// repository folder (`FolderDecoration.svelte`'s filled ink). No
-        /// bundled theme sets it, so it is `--background-solid` unless a theme
-        /// overrides it.
+        /// bundled theme sets it, so it is `--background-solid`, or black or
+        /// white where that is too close to the folder's colour.
         git_badge_glyph: "icon-git-badge-glyph", 0xf5f5f7, 0x1c1c1e;
         /// `--address-bar-bg` / `-stroke` and their hover values: the address
         /// field's pill.
@@ -252,6 +305,11 @@ color_tokens! {
         /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
         /// outline, #797).
         focus_stroke: "focus-stroke-outer", 0x000000, 0xffffff;
+        /// `--tree-line`, `--tree-line-active`: the Miller tree's depth
+        /// lines, and the one of the group the pane is in (#2625). Unset,
+        /// they are the text colour let through.
+        tree_line: "tree-line", 0x1d1d1f / 0.16, 0xe8e8ed / 0.16;
+        tree_line_active: "tree-line-active", 0x1d1d1f / 0.5, 0xe8e8ed / 0.5;
     }
     /// `--system-*-text` and `--accent-text`: a status colour's text shade
     /// where a theme sets one, else the status colour itself.
@@ -526,8 +584,18 @@ pub fn ui_font(value: Option<&str>, installed: impl Fn(&str) -> bool) -> UiFont 
     }
 }
 
-/// `var(--icon-git-badge, #f05033)`.
-pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
+/// `ink`, or where it does not stand out on `fill`, black or white.
+fn legible_on(fill: Rgba, ink: Rgba) -> Rgba {
+    if ink.contrast(fill) >= 3.0 {
+        return ink;
+    }
+    let (black, white) = (Rgba::hex(0x000000), Rgba::hex(0xffffff));
+    if white.contrast(fill) >= 3.0 {
+        white
+    } else {
+        black
+    }
+}
 
 impl ThemeTokens {
     /// Resolves one of a theme's variable sets ([`ThemeDef::vars_for`]); any
@@ -542,9 +610,16 @@ impl ThemeTokens {
         let own = |name: &str| theme_css::color(&lookup(name)?, &lookup, def.dark);
         let color = |name: &str, fallback: Rgba| own(name).unwrap_or(fallback);
         let base = tokens(def.dark);
+        let folder = color("icon-folder", base.folder);
+        let text = color("text-primary", base.text_primary);
         ThemeTokens {
-            git_badge: GIT_BADGE_FALLBACK,
-            git_badge_glyph: color("background-solid", base.background),
+            tree_line: text.mix_transparent(16.0),
+            tree_line_active: text.mix_transparent(50.0),
+            git_badge: folder,
+            git_badge_glyph: legible_on(
+                own("icon-git-badge").unwrap_or(folder),
+                color("background-solid", base.background),
+            ),
             status_text: StatusText {
                 critical: color("system-critical", base.critical),
                 success: color("system-success", base.success),
@@ -804,6 +879,21 @@ mod tests {
         );
     }
 
+    /// #2625: the Miller tree's depth lines show in every theme without
+    /// standing out, and the group the pane is in stands out from the rest.
+    #[test]
+    fn the_tree_lines_are_faint_and_the_groups_own_is_not() {
+        let catalog = ThemeCatalog::new(&[]);
+        for def in catalog.themes() {
+            let t = catalog.tokens(&def.id, false);
+            let ground = t.card.over(t.background);
+            let shown = |line: Rgba| line.over(ground).contrast(ground);
+            let (line, active) = (shown(t.tree_line), shown(t.tree_line_active));
+            assert!((1.15..2.0).contains(&line), "{}: {line:.2}", def.id);
+            assert!(active > line * 1.5, "{}: {active:.2}", def.id);
+        }
+    }
+
     /// `FolderIcon.svelte`: a repository folder is `var(--icon-git-badge,
     /// #f05033)`. The bundled themes set it (mostly to their accent); a
     /// user theme such as Everforest leaves it unset, so its repository
@@ -825,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn repository_folders_take_the_git_badge_or_git_red() {
+    fn repository_folders_take_the_git_badge_or_the_folder_colour() {
         let user = vec![(
             "everforest.css".to_string(),
             r#"[data-theme="everforest"] { color-scheme: dark; --theme-name: "Everforest"; --accent: #a7c080; --icon-folder: #a7c080; }"#
@@ -833,8 +923,7 @@ mod tests {
         )];
         let catalog = ThemeCatalog::new(&user);
         let ever = catalog.tokens("everforest", false);
-        assert_eq!(ever.git_badge, Rgba::hex(0xf05033));
-        assert_eq!(ever.git_badge, GIT_BADGE_FALLBACK);
+        assert_eq!(ever.git_badge, Rgba::hex(0xa7c080));
         let dark = catalog.tokens("dark", true);
         assert_eq!(dark.git_badge, dark.accent, "dark.css: var(--accent)");
         assert_eq!(
@@ -863,6 +952,50 @@ mod tests {
         let inked = catalog.tokens("inked", false);
         assert_eq!(inked.git_badge, Rgba::hex(0x336699));
         assert_eq!(inked.git_badge_glyph, Rgba::hex(0xffeedd));
+    }
+
+    /// #2624: on a light theme's own folder colour the background is too
+    /// faint for the glyph (Everforest Light, Rosé Pine Dawn).
+    #[test]
+    fn the_repository_glyph_is_readable_on_any_folder_colour() {
+        for (background, folder) in [
+            ("#fdf6e3", "#8da101"),
+            ("#faf4ed", "#ea9d34"),
+            ("#ffffff", "#ffe08a"),
+            ("#1e1e2e", "#2a2a40"),
+        ] {
+            let css = format!(
+                r#"[data-theme="u"] {{ color-scheme: light; --theme-name: "U"; --background-solid: {background}; --icon-folder: {folder}; }}"#
+            );
+            let t = ThemeCatalog::new(&[("u.css".to_string(), css)]).tokens("u", false);
+            assert_eq!(Some(t.git_badge), Rgba::parse(folder));
+            let contrast = t.git_badge_glyph.contrast(t.git_badge);
+            assert!(contrast >= 3.0, "{folder} on {background}: {contrast:.2}");
+        }
+    }
+
+    /// The folder's shades of `#0072d4` as designed (#2623), and shades of
+    /// colours at the edge of what sRGB shows, which keep their hue.
+    #[test]
+    fn a_shade_keeps_the_hue() {
+        let near = |a: Rgba, b: u32| {
+            let b = Rgba::hex(b);
+            let off = |a: u8, b: u8| a.abs_diff(b) <= 3;
+            assert!(
+                off(a.0, b.0) && off(a.1, b.1) && off(a.2, b.2),
+                "{a:?} {b:?}"
+            );
+        };
+        let blue = Rgba::hex(0x0072d4);
+        near(blue.shade(-0.115, 1.0), 0x03529a);
+        near(blue.shade(0.17, 0.8), 0x63a9fa);
+        near(blue.shade(0.07, 1.0), 0x2888ec);
+        near(blue.shade(0.035, 1.0), 0x187de0);
+        near(blue.shade(0.0, 1.0), 0x0072d4);
+        let yellow = Rgba::hex(0xffc83d).shade(-0.115, 1.0);
+        assert!(yellow.0 > yellow.1 && yellow.1 > yellow.2, "{yellow:?}");
+        assert_eq!(Rgba::hex(0xffffff).shade(0.17, 0.8), Rgba::hex(0xffffff));
+        near(Rgba::hex(0x000000).shade(-0.2, 1.0), 0x000000);
     }
 
     #[test]

@@ -11,6 +11,17 @@ const FOLDER_FONT: f32 = 13.0;
 /// not seen for the first half.
 const WAIT: std::time::Duration = std::time::Duration::from_millis(800);
 
+/// The large card's close button's column, unzoomed as the button is.
+pub(super) const CARD_EXIT: f32 = 44.;
+
+/// The height of [`PreviewView::render_info`]'s rows side by side with the
+/// header: `rows` lines of 11px text, 2px apart, in 8px of padding.
+pub(super) fn info_height(rows: usize, tk: &Tokens) -> f32 {
+    let line = f32::from(tk.text_px(11. * 1.5)).ceil();
+    let rows = rows.max(2) as f32;
+    rows * line + (rows - 1.) * f32::from(tk.px(2.)) + 2. * f32::from(tk.px(8.)) + 2.
+}
+
 /// `overlay`, over the whole window, as the dimmed ground of a large card
 /// that holds the fullscreen `preview`. A press beside it closes it.
 pub(in crate::ui) fn large_card<E>(
@@ -31,8 +42,17 @@ where
     let window_size = window.viewport_size();
     let (w, h) = (f32::from(window_size.width), f32::from(window_size.height));
     let room = (w * 0.88 - frame, h - w * 0.08 - frame);
+    // The info row stands over the content, and leaves the rest of the room
+    // to it.
+    let info = match AppState::get(cx).settings.show_preview_info {
+        true => info_height(preview.read(cx).info().len(), tk),
+        false => 0.,
+    };
+    let room = (room.0, (room.1 - info).max(0.));
     let content = preview.read(cx).card_content(room, tk, window, cx);
     let (w, h) = preview::card_size(content, room);
+    preview.read(cx).card_width.set(px(w));
+    let h = h + info;
     // Until its picture or text is there the card is laid out, which starts
     // the decode and keeps the keyboard, but not seen: it would open small
     // and empty, then full size and empty (#2504).
@@ -79,7 +99,33 @@ where
         .into_any_element()
 }
 
+/// Whether `key` is a shortcut of Open Large Preview, which acts elsewhere:
+/// in the file list.
+pub(super) fn opens_large_preview(key: &Keystroke, cx: &App) -> bool {
+    let open = Run::keys(CommandId::OpenLargePreview);
+    let (keymap, key) = (cx.key_bindings(), std::slice::from_ref(key));
+    let keymap = keymap.borrow();
+    let mut bindings = keymap.bindings_for_action(&open);
+    bindings.any(|binding| binding.match_keystrokes(key) == Some(false))
+}
+
+/// `.spinner`: 20px, in the accent (`PreviewPane.svelte`).
+pub(super) fn spinner(tk: &Tokens) -> impl IntoElement {
+    crate::ui::spinner::spinner("preview-loading", crate::ui::spinner::Size::Preview, tk)
+}
+
 impl PreviewView {
+    /// Whether the preview is a large card over the window.
+    pub fn is_modal(&self) -> bool {
+        self.modal
+    }
+
+    pub(in crate::ui) fn set_modal(&mut self, on: bool) {
+        self.modal = on;
+        self.expanded = false;
+        self.revealed.set(false);
+    }
+
     /// Whether the large card is seen: once what it opened on is there, and
     /// from then on, whichever files are stepped through.
     fn reveals_card(&self, cx: &App) -> bool {
@@ -198,6 +244,46 @@ impl PreviewView {
             | PreviewContent::Html { .. }
             | PreviewContent::Pdf { .. }
             | PreviewContent::Video { .. } => None,
+        }
+    }
+}
+
+impl PreviewView {
+    /// Whether it is drawn as a card, and has not been made to fill the window.
+    pub fn is_card(&self) -> bool {
+        self.modal && !self.expanded
+    }
+
+    /// Fills the window with what is previewed, from the pane or the large
+    /// card.
+    pub(super) fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modal {
+            return self.set_fullscreen(true, window, cx);
+        }
+        self.expanded = true;
+        self.zoom = ZoomView::default();
+        self.drag = None;
+        cx.notify();
+    }
+
+    /// Goes back to where [`Self::fill_window`] was asked for; from the card
+    /// itself, closes it.
+    pub(in crate::ui) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.expanded {
+            return self.set_fullscreen(false, window, cx);
+        }
+        self.expanded = false;
+        self.zoom = ZoomView::default();
+        self.drag = None;
+        cx.notify();
+    }
+
+    /// What a viewer's own full screen button or double click does.
+    pub(super) fn toggle_fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen && !self.is_card() {
+            self.step_back(window, cx);
+        } else {
+            self.fill_window(window, cx);
         }
     }
 }

@@ -2,6 +2,48 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.61.0 — 2026-12-31
+
+A folder tree in the Miller columns, a preview that shows the file's details, and folders
+drawn in your theme's colours.
+
+### Added
+
+- The last Miller column is a folder tree that stays put while you move around in it.
+  Folders open in place, the arrow keys walk it, and Back returns to the tree you had.
+  Right-click a folder there and choose **Open as Root** to start the tree from it.
+  Turn Folder Peek off to keep plain columns (#2625).
+- **Double-Click a File** in Settings can show the large preview instead of opening the
+  file (#2626).
+- Right-click a pane's title to copy its folder's path (#2630).
+- Themes can colour the tree's lines with `--tree-line` and `--tree-line-active` (#2625).
+
+### Changed
+
+- The large preview shows the file's details beside its name. Click to fill the window
+  with it, and `Escape` to go back (#2616, #2619).
+- Keyboard Shortcuts has a new look and opens with `?`, which replaces `Ctrl+/`
+  (#2618).
+- Folders have new artwork in shades of the theme's folder colour. A repository's folder
+  takes that colour too, unless the theme gives it one of its own (#2623, #2624).
+- Floating Islands: the sidebar lies on the window instead of on an island, and a single
+  pane's Miller columns always have an island of their own (#2634).
+- A folder that holds nothing but one other folder previews that folder's pictures (#2631).
+- The Images view and the maximize button have rounded corners (#2633, #2636).
+
+### Removed
+
+- The Soft Cards layout. If you used it, you now have Floating Islands (#2629).
+
+### Fixed
+
+- Dragging a folder within a list no longer offers a new pane until you are close to the
+  pane's edge (#2638).
+- Terminal layout: a selected folder no longer disappears into its highlight (#2637).
+- The drive and Recycle Bin icons on the home screen follow the theme (#2617).
+- Hyprland: a wallpaper set from the app fills the screen (#2627).
+- "Open" on a Miller column folder's right-click menu opens it.
+
 ## v0.60.0 — 2026-12-30
 
 Panes that move into other tabs, drives by name on their tabs, and an app that rests when

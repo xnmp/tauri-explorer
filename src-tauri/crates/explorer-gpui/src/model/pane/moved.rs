@@ -26,6 +26,8 @@ impl PaneState {
     /// is not taken along.
     pub fn moved(&self) -> Self {
         let mut pane = Self::split_from(self);
+        pane.miller = self.miller;
+        pane.address_bar = self.address_bar;
         pane.history = self.history.clone();
         pane.miller_tree = self.miller_tree;
         pane.miller_open = self.miller_open.clone();

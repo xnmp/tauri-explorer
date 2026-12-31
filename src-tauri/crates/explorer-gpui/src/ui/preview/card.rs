@@ -263,6 +263,7 @@ impl PreviewView {
         self.expanded = true;
         self.zoom = ZoomView::default();
         self.drag = None;
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -275,6 +276,7 @@ impl PreviewView {
         self.expanded = false;
         self.zoom = ZoomView::default();
         self.drag = None;
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

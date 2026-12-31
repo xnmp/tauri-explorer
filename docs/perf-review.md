@@ -1,7 +1,7 @@
 # Performance Review — Perceived UX Latency
 
 _Last reviewed: 2026-06-25. Scope: cold start, directory navigation, and per-frame
-input/scroll response. Companion to [perf-window-load.md](perf-window-load.md)
+input/scroll response. Companion to the archived `perf-window-load.md`
 (cold-start deep-dive)._
 
 ## TL;DR

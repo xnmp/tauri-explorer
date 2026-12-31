@@ -26,6 +26,16 @@ updates:
       - dependency-name: "@tauri-apps/api"
         update-types: ["version-update:semver-minor"]
 
+  - package-ecosystem: "bun"
+    directory: "/website"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      routine-dependencies:
+        patterns:
+          - "*"
+
   - package-ecosystem: "cargo"
     directory: "/src-tauri"
     schedule:

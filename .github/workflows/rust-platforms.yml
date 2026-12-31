@@ -40,9 +40,12 @@ concurrency:
 env:
   # Nothing reads the test programs' debug info; writing it slows every link.
   CARGO_PROFILE_DEV_DEBUG: "0"
-  # Dev pushes test the crates the released app is built from; the nightly run
-  # adds the unreleased WebView shell (#2324).
-  PACKAGES: ${{ github.event_name == 'push' && '-p explorer-core -p explorer-platform' || '--workspace' }}
+  # Dev pushes test the crates the released app is built from against its
+  # shipped lockfile (#2554); the nightly run adds the unreleased WebView
+  # shell (#2324).
+  SHARED_MANIFEST: src-tauri/crates/explorer-gpui/Cargo.toml
+  SHARED_PACKAGES: -p explorer-core -p explorer-platform
+  RUN_WEBVIEW: ${{ github.event_name != 'push' }}
 
 jobs:
   rust:
@@ -64,7 +67,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: src-tauri/crates/explorer-gpui
 
       # tauri::generate_context! requires the frontendDist dir to exist.
       - name: Create empty frontend dist
@@ -86,10 +89,16 @@ jobs:
           fi
 
       - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }} --all-targets -- -D warnings
+        run: cargo clippy --manifest-path ${{ env.SHARED_MANIFEST }} ${{ env.SHARED_PACKAGES }} --all-targets -- -D warnings
 
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }}
+        run: cargo test --manifest-path ${{ env.SHARED_MANIFEST }} ${{ env.SHARED_PACKAGES }}
+
+      - name: WebView shell clippy and tests
+        if: env.RUN_WEBVIEW == 'true'
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       # Cut ownership against the real clipboard (#877): Windows' sequence
       # number and macOS' change count. Ignored by default because it replaces
@@ -99,7 +108,7 @@ jobs:
       - name: Native clipboard Cut ownership
         shell: bash
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib native_clipboard_ownership -- --ignored --nocapture 2>&1 | tee clipboard-ownership.log
+          cargo test --manifest-path ${{ env.SHARED_MANIFEST }} -p explorer-platform --lib native_clipboard_ownership -- --ignored --nocapture 2>&1 | tee clipboard-ownership.log
           grep -q 'test result: ok\. 1 passed; 0 failed;' clipboard-ownership.log
 
       # GitHub-hosted Windows jobs own a fresh administrator VM. Temporarily
@@ -123,7 +132,7 @@ jobs:
           try {
             & fsutil.exe 8dot3name set 0
             if ($LASTEXITCODE -ne 0) { throw "Could not enable NTFS 8.3 creation" }
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib ntfs_short_name_alias_keeps_physical_identity -- --ignored --nocapture 2>&1
+            $result = & cargo.exe test --manifest-path $env:SHARED_MANIFEST -p explorer-platform --lib ntfs_short_name_alias_keeps_physical_identity -- --ignored --nocapture 2>&1
             $testExit = $LASTEXITCODE
             $result | Out-Host
             if ($testExit -ne 0) { throw "NTFS 8.3 physical identity test failed" }
@@ -163,7 +172,7 @@ jobs:
             $volume = Get-Volume -DriveLetter $letter -ErrorAction Stop
             if ($volume.FileSystem -ne 'FAT32') { throw "Test volume uses $($volume.FileSystem), not FAT32" }
             $env:TAURI_FAT32_ROOT = "${letter}:\"
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib fat32_volume_enumerates_without_reversible_file_ids -- --ignored --nocapture 2>&1
+            $result = & cargo.exe test --manifest-path $env:SHARED_MANIFEST -p explorer-platform --lib fat32_volume_enumerates_without_reversible_file_ids -- --ignored --nocapture 2>&1
             $testExit = $LASTEXITCODE
             $result | Out-Host
             if ($testExit -ne 0) { throw "FAT32 directory enumeration test failed" }
@@ -171,7 +180,7 @@ jobs:
               throw "FAT32 directory enumeration test did not execute exactly once"
             }
             # Without a Recycle Bin of its own kind, the fast path must decline (#2578).
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib a_drive_that_is_not_ntfs_is_left_to_the_shell -- --ignored --nocapture 2>&1
+            $result = & cargo.exe test --manifest-path $env:SHARED_MANIFEST -p explorer-platform --lib a_drive_that_is_not_ntfs_is_left_to_the_shell -- --ignored --nocapture 2>&1
             $testExit = $LASTEXITCODE
             $result | Out-Host
             if ($testExit -ne 0) { throw "FAT32 recycle test failed" }

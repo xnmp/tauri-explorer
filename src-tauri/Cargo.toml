@@ -1,6 +1,7 @@
-[workspace]
-members = [".", "crates/explorer-core", "crates/explorer-platform"]
-exclude = ["crates/explorer-gpui"]
+# `explorer-core` and `explorer-platform` belong to `crates/explorer-gpui`'s
+# workspace so their CI suites run against the lockfile the released app ships
+# with (#2554, ADR 0032). Keep `tauri-explorer` as a standalone single-package
+# manifest so Cargo does not claim its path dependencies into a second workspace.
 
 [package]
 name = "tauri-explorer"

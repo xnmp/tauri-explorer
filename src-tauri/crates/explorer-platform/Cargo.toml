@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Tauri-free shared backend services (errors, process control, durable fs, service state) for tauri-explorer"
 edition = "2021"
 license = "MIT"
+workspace = "../explorer-gpui"
 
 [lib]
 doctest = false

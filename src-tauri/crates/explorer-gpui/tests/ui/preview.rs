@@ -7108,3 +7108,80 @@ fn enter_in_the_large_preview_opens_what_it_shows(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(names, ["notes.txt"]);
 }
+
+/// #2644: going into full screen from the large card and stepping back to it
+/// both keep the preview focused, so Escape and the card's shortcut still close
+/// it even when a child control (whose ElementState focus handle is dropped as
+/// the card wrapper mounts/unmounts) held focus.
+#[gpui_kit::test]
+fn fullscreen_transitions_from_the_large_card_keep_escape_and_toggle_working(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = false));
+    settle(cx, &fx);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.keybindings
+                .insert("view.openLargePreview".into(), Some("Space".into()));
+            s.keybindings.insert("view.togglePreviewPane".into(), None);
+        });
+        explorer_gpui::ui::actions::rebind(cx);
+    });
+
+    for key in ["escape", "space"] {
+        keys(cx, &fx, "space");
+        settle(cx, &fx);
+        assert!(shown(cx, &fx, "preview-card"), "{key}: opens as card");
+        let small = bounds(cx, &fx, "preview-image");
+        press_at(cx, &fx, small.center());
+        settle(cx, &fx);
+        assert!(!shown(cx, &fx, "preview-card"), "{key}: enters fullscreen");
+        // Focus the exit button (ElementState focus handle), then activate it
+        // to step back to the card: the card wrapper remounts and drops the
+        // old button handle, so PreviewView must reclaim focus.
+        keys(cx, &fx, "tab");
+        settle(cx, &fx);
+        keys(cx, &fx, "enter");
+        settle(cx, &fx);
+        assert!(
+            shown(cx, &fx, "preview-card"),
+            "{key}: stepped back to card"
+        );
+        keys(cx, &fx, key);
+        settle(cx, &fx);
+        assert!(
+            !preview(cx, &fx, |p| p.is_fullscreen()),
+            "{key}: closes card after returning from fullscreen"
+        );
+    }
+
+    // Same on the way into fullscreen: a focused child control in the card
+    // must not leave Escape or Space dead once fullscreen drops its handle.
+    for key in ["escape", "space"] {
+        keys(cx, &fx, "space");
+        settle(cx, &fx);
+        assert!(shown(cx, &fx, "preview-card"), "{key} in: opens as card");
+        keys(cx, &fx, "tab");
+        settle(cx, &fx);
+        let small = bounds(cx, &fx, "preview-image");
+        press_at(cx, &fx, small.center());
+        settle(cx, &fx);
+        assert!(
+            !shown(cx, &fx, "preview-card"),
+            "{key} in: enters fullscreen"
+        );
+        keys(cx, &fx, key);
+        settle(cx, &fx);
+        if key == "escape" {
+            assert!(shown(cx, &fx, "preview-card"), "escape: returns to card");
+            keys(cx, &fx, "escape");
+            settle(cx, &fx);
+        }
+        assert!(
+            !preview(cx, &fx, |p| p.is_fullscreen()),
+            "{key} in: closes preview"
+        );
+    }
+}

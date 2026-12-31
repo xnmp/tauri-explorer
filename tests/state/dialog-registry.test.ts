@@ -17,7 +17,6 @@ const openers: Record<OverlayId, () => void> = {
   keybindings: () => dialogStore.openKeybindings(),
   plugins: () => dialogStore.openPlugins(),
   userReport: () => dialogStore.openUserReport(),
-  fileRecovery: () => dialogStore.openFileRecovery(),
 };
 
 const entry = { path: "/a/b.txt", name: "b.txt" } as FileEntry;

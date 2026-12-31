@@ -24,10 +24,9 @@ import {
 } from "./helpers";
 
 /**
- * Main regions in the order Tab must reach them. The status bar holds the
- * file-recovery notice, which the mock always shows.
+ * Main regions in the order Tab must reach them.
  */
-const REGIONS = ["tabs", "sidebar", "address-bar", "file-list", "preview", "status"] as const;
+const REGIONS = ["tabs", "sidebar", "address-bar", "file-list", "preview"] as const;
 type Region = (typeof REGIONS)[number] | "pane" | "terminal" | "other";
 
 const MIN_INDICATOR_CONTRAST = 3;
@@ -62,8 +61,6 @@ async function openWindow(page: Page, settings: Record<string, unknown> = {}) {
   }, { showPreviewPane: true, ...settings });
   await page.goto(HOME_URL);
   await waitForEntries(page);
-  // The status bar's recovery notice arrives with its own subscription.
-  await expect(page.getByTestId("file-recovery-notice")).toBeVisible();
   // Start from the document so the walk begins at the top of the window.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
@@ -290,7 +287,6 @@ async function reloadInView(page: Page, viewMode: ViewMode, classic = false): Pr
   }, { mode: viewMode, folderPeek: !classic });
   await page.goto(HOME_URL);
   await waitForEntries(page);
-  await expect(page.getByTestId("file-recovery-notice")).toBeVisible();
 }
 
 test.describe("Keyboard traversal", () => {

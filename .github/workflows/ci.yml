@@ -296,8 +296,7 @@ jobs:
   # `shared` covers the crates the released app is built from (explorer-core,
   # explorer-platform). `default` and `opt-in` build the unreleased WebView
   # shell: nightly and on dispatch, and `default` on a PR that changes only
-  # that shell (#2324). Both are full passes:
-  # `not(feature = "durable-recovery")` tests exist only in the default suite.
+  # that shell (#2324).
   rust-suite:
     name: rust-suite (${{ matrix.suite }})
     needs: changes
@@ -318,11 +317,10 @@ jobs:
       # Read by scripts/ci-test-rust.sh and hashed into the test-result cache.
       RUST_SUITE: ${{ matrix.suite }}
       # The WebView shell's features. avif is off by default and in releases;
-      # this runner has a current dav1d. opt-in keeps the deferred recovery
-      # policy (Linux only, ADR 0020) and the hook-build branches (#884)
-      # verified without enabling them in release artifacts.
-      RUST_CLIPPY_FEATURES: ${{ matrix.suite == 'opt-in' && 'avif,durable-recovery,e2e-renderer-recovery,e2e-hooks' || 'avif' }}
-      RUST_TEST_FEATURES: ${{ matrix.suite == 'opt-in' && 'avif,durable-recovery,e2e-hooks' || 'avif' }}
+      # this runner has a current dav1d. opt-in keeps the hook-build branches
+      # (#884) verified without enabling them in release artifacts.
+      RUST_CLIPPY_FEATURES: ${{ matrix.suite == 'opt-in' && 'avif,e2e-renderer-recovery,e2e-hooks' || 'avif' }}
+      RUST_TEST_FEATURES: ${{ matrix.suite == 'opt-in' && 'avif,e2e-hooks' || 'avif' }}
       # nasm: required by turbojpeg-sys (x86 SIMD assembler).
       # libdav1d-dev: AVIF decode (image avif-native, Linux-only feature).
       # Their candidate versions are hashed into the test-result cache.

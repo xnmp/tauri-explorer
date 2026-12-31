@@ -306,41 +306,6 @@ async fn real_replacement_saves_region_and_keeps_native_receipt() {
     );
     assert_eq!(receipt.path, path.to_string_lossy());
     assert!(receipt.publication.is_none());
-    #[cfg(target_os = "linux")]
-    {
-        assert_eq!(
-            receipt.replacement.is_some(),
-            super::super::recovery::Runtime::DURABLE
-        );
-        if let Some(replacement) = receipt.replacement {
-            // The generated source/parent were private staging owned only by
-            // the forward save. Undo and Redo must survive their cleanup.
-            assert!(!fs::read_dir(root.path())
-                .unwrap()
-                .filter_map(Result::ok)
-                .any(|entry| entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(".tauri-explorer-stage-")));
-            let crop = fs::read(&path).unwrap();
-            let restored = runtime
-                .execute_history(
-                    replacement.history,
-                    super::super::recovery::ReplacementDirection::Restore,
-                )
-                .await
-                .unwrap();
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-            runtime
-                .execute_history(
-                    restored.history,
-                    super::super::recovery::ReplacementDirection::Reapply,
-                )
-                .await
-                .unwrap();
-            assert_eq!(fs::read(&path).unwrap(), crop);
-        }
-    }
 }
 
 #[test]

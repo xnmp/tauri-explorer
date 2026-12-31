@@ -85,11 +85,6 @@ pub enum Action {
         #[serde(skip)]
         publication: Option<Arc<crate::files::mutation::PublishedEntry>>,
     },
-    Replacement {
-        path: String,
-        #[serde(skip)]
-        recovery: Option<crate::files::recovery::ReplacementHistory>,
-    },
     Batch {
         actions: Vec<Action>,
         label: String,
@@ -153,18 +148,6 @@ impl Action {
                                         .sum::<usize>()
                             }
                         }
-                }
-                Self::Replacement { path, recovery } => {
-                    path.capacity()
-                        + recovery.as_ref().map_or(0, |token| {
-                            token.id.capacity()
-                                + token.refresh_dirs.capacity() * std::mem::size_of::<String>()
-                                + token
-                                    .refresh_dirs
-                                    .iter()
-                                    .map(String::capacity)
-                                    .sum::<usize>()
-                        })
                 }
                 Self::Batch { actions, label } => {
                     label.capacity()

@@ -205,16 +205,6 @@ describe("fixture world in the mock backend", () => {
     }
   });
 
-  it("starts with nothing to recover and gives the built-in recovery records back on uninstall", async () => {
-    const before = await mockInvoke<{ items: unknown[] }>("file_recovery_list");
-    expect(before.items.length).toBeGreaterThan(0);
-    install();
-    expect((await mockInvoke<{ items: unknown[] }>("file_recovery_list")).items).toEqual([]);
-    installed!.uninstall();
-    installed = null;
-    expect((await mockInvoke<{ items: unknown[] }>("file_recovery_list")).items).toHaveLength(before.items.length);
-  });
-
   it("counts the Recycle Bin as items are trashed and purged", async () => {
     install();
     expect(mockTrashCount()).toBe(1);

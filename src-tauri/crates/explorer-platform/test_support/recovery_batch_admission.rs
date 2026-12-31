@@ -240,69 +240,6 @@ fn batch_request_count_is_bounded_across_individually_valid_children() {
 }
 
 #[test]
-fn children_promote_independently_and_both_remain_discoverable_after_owner_drop() {
-    use crate::files::{
-        file_identity::version_from_metadata,
-        recovery::model::{NativePath, OperationSpec, ReplacementSpec},
-    };
-    let (_directory, base, coordinator) = fixture();
-    let source = base.join("source");
-    fs::write(&source, b"copied bytes").unwrap();
-    let planned: Vec<_> = ["first", "second"]
-        .into_iter()
-        .map(|token| {
-            let target = base.join(token);
-            let root = base.join(format!(".tauri-explorer-recovery-{token}"));
-            fs::write(&target, token).unwrap();
-            let requests = [
-                request(&source, Access::Read),
-                request(&target, Access::Write),
-                request(&root, Access::Write),
-            ]
-            .concat();
-            let spec = OperationSpec::CopyReplacement(ReplacementSpec {
-                artifact_token: token.into(),
-                source_version: version_from_metadata(&fs::symlink_metadata(&source).unwrap())
-                    .unwrap(),
-                original: version_from_metadata(&fs::symlink_metadata(&target).unwrap()).unwrap(),
-                source: NativePath(source.clone()),
-                target: NativePath(target),
-                root: NativePath(root),
-                parent: of_file(&Directory::open(&base).unwrap().file).unwrap(),
-            });
-            (requests, spec)
-        })
-        .collect();
-    let (groups, specs): (Vec<_>, Vec<_>) = planned.into_iter().unzip();
-    let children = coordinator.reserve_batch(groups).unwrap();
-    let operations: Vec<_> = children
-        .into_iter()
-        .zip(specs)
-        .map(|(child, spec)| {
-            child
-                .promote(spec)
-                .unwrap_or_else(|failure| panic!("{}", failure.error))
-        })
-        .collect();
-    let ids: Vec<_> = operations.iter().map(|op| op.intent().id.clone()).collect();
-    assert_ne!(ids[0], ids[1]);
-    drop(operations);
-    let intents = Coordinator::discover_catalog(&base.join("recovery")).unwrap();
-    assert_eq!(intents.len(), 2);
-    for id in ids {
-        assert!(intents.iter().any(|intent| intent.id == id));
-    }
-    assert!(coordinator
-        .reserve(request(&base.join("first"), Access::Write))
-        .is_err());
-    assert!(coordinator
-        .reserve(request(&base.join("second"), Access::Write))
-        .is_err());
-    assert_eq!(fs::read(base.join("first")).unwrap(), b"first");
-    assert_eq!(fs::read(base.join("second")).unwrap(), b"second");
-}
-
-#[test]
 fn abandoned_native_process_releases_all_unpromoted_children() {
     let (_directory, base, coordinator) = fixture();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
@@ -355,51 +292,6 @@ fn subprocess_batch_owner() {
     // Exit without running Rust destructors: ordinary rows must be reclaimable
     // from the actual OS lock state, not an explicit finish or Drop callback.
     std::process::exit(0);
-}
-
-#[test]
-fn finishing_an_ordinary_child_does_not_retire_its_promoted_sibling() {
-    use crate::files::recovery::model::OperationSpec;
-    let (directory, coordinator, initial, spec) = super::super::test_fixture::fixture();
-    initial.finish().unwrap();
-    let OperationSpec::CopyReplacement(ref copy) = spec else {
-        panic!("expected copy replacement fixture");
-    };
-    let ordinary = directory.path().join("ordinary");
-    let requests = [
-        request(&copy.source.0, Access::Read),
-        request(&copy.target.0, Access::Write),
-        request(&copy.root.0, Access::Write),
-    ]
-    .concat();
-    let mut children = coordinator
-        .reserve_batch(vec![requests, request(&ordinary, Access::Write)])
-        .unwrap();
-    let operation = children
-        .remove(0)
-        .promote(spec)
-        .unwrap_or_else(|failure| panic!("{}", failure.error));
-    let id = operation.intent().id.clone();
-    let generation = operation.generation();
-    children.pop().unwrap().finish().unwrap();
-    coordinator
-        .reserve(request(&ordinary, Access::Write))
-        .unwrap()
-        .finish()
-        .unwrap();
-    drop(operation);
-    let reclaimed = coordinator
-        .try_claim(&id, generation)
-        .unwrap()
-        .expect("promoted child remains claimable");
-    assert_eq!(reclaimed.intent().id, id);
-    assert_eq!(
-        Coordinator::discover_catalog(&directory.path().join("recovery"))
-            .unwrap()
-            .len(),
-        1
-    );
-    super::super::test_fixture::assert_user_files_untouched(directory.path());
 }
 
 #[test]

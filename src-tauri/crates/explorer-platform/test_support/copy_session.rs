@@ -115,16 +115,10 @@ fn real_ordinary_prefix_and_replacement_commit_in_order() {
     let ItemOutcome::Succeeded { receipt } = &outcome.items[1] else {
         panic!("replacement must succeed")
     };
-    assert_eq!(
-        receipt.replacement.is_some(),
-        cfg!(feature = "durable-recovery")
+    assert!(
+        receipt.publication.is_some(),
+        "staged overwrite retains exact ordinary-copy Undo authority"
     );
-    if !cfg!(feature = "durable-recovery") {
-        assert!(
-            receipt.publication.is_some(),
-            "staged overwrite retains exact ordinary-copy Undo authority"
-        );
-    }
     let order: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -135,7 +129,6 @@ fn real_ordinary_prefix_and_replacement_commit_in_order() {
     assert_eq!(order, [0, 1]);
 }
 
-#[cfg(not(feature = "durable-recovery"))]
 #[test]
 fn repeated_native_overwrites_retire_transient_recovery_records_and_keep_one_inverse() {
     use crate::file_history::{Action, ForwardEffect};
@@ -184,11 +177,9 @@ fn repeated_native_overwrites_retire_transient_recovery_records_and_keep_one_inv
         assert_eq!(fs::read(&target).unwrap(), bytes);
     }
 
-    let inventory = block(runtime.list()).unwrap();
-    assert!(inventory.items.is_empty());
+    assert_eq!(runtime.unretired_reservations().unwrap(), 0);
 }
 
-#[cfg(not(feature = "durable-recovery"))]
 #[test]
 fn native_overwrite_obeys_a_competing_runtime_admission() {
     use crate::files::recovery::{Access, ResourceRequest, Scope};
@@ -228,7 +219,7 @@ fn native_overwrite_obeys_a_competing_runtime_admission() {
         );
         assert_eq!(fs::read(source).unwrap(), b"new bytes");
         assert_eq!(fs::read(target).unwrap(), b"original bytes");
-        assert!(block(runtime.list()).unwrap().items.is_empty());
+        assert_eq!(runtime.unretired_reservations().unwrap(), 1);
     }
 }
 

@@ -95,11 +95,6 @@ ureq = { version = "3.3.0", default-features = false, features = ["rustls", "jso
 tauri-plugin-updater = "2.14.1"
 
 [features]
-# Creates durable copy and move recovery records (Linux only). Opt-in until the
-# ADR 0020 decision is revisited; read only through `recovery::Runtime::DURABLE`
-# (the platform crate's, which this feature enables).
-durable-recovery = ["explorer-platform/durable-recovery"]
-
 # The single Rust gate for native E2E test hooks (#884); the frontend's is
 # VITE_E2E_HOOKS=1 (src/lib/api/e2e-hooks.ts). Hook builds enable both. It adds
 # no dependencies and opens no ports: it only lets the harness shorten

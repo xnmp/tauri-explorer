@@ -202,31 +202,4 @@ for (const viewMode of VIEW_MODES) {
   }
 }
 
-// The recovery notice's error state is drawn in the critical colour, which the
-// main scan never shows. Fail the recovery subscription to reach it.
-for (const premium of [false, true]) {
-  for (const theme of THEMES) {
-    test(`${theme}${premium ? " (premium)" : ""} recovery error notice passes WCAG AA`, async ({ page }) => {
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await seedSettings(page, { theme, premiumTheme: premium }, { replace: true });
-      await page.addInitScript(() => {
-        // addInitScript runs before mock-invoke.ts creates window.__mockControl,
-        // so this writer must create it (`??=`) rather than assume it exists.
-        ((globalThis as { __mockControl?: MockControl }).__mockControl ??= {}).failures = {
-          file_recovery_subscribe: "recovery store unavailable",
-        };
-      });
-      await page.goto(HOME_URL);
-      await waitForEntries(page);
-      await expect(page.getByTestId("file-recovery-notice")).toHaveText("Recovery needs attention");
-      await prepareForContrast(page);
 
-      const results = await new AxeBuilder({ page })
-        .include('[data-testid="file-recovery-notice"]')
-        .withRules(["color-contrast"])
-        .analyze();
-      expect(measuredCount(results) + results.violations.length, "notice text measured").toBeGreaterThan(0);
-      expect(contrastProblems(results)).toEqual([]);
-    });
-  }
-}

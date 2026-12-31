@@ -126,39 +126,71 @@ impl Coordinator {
         after_claims: impl FnOnce(),
     ) -> Result<Option<Vec<Reservation>>, AppError> {
         self.admitted(|inner| {
-            let evidence = inner.catalog.records()?;
-            let intents = decode_catalog(&evidence, &inner.protected)?;
+            // Leftover durable recovery records from development builds are
+            // never executed or deleted (ADR 0020); fence admission instead.
+            if !inner.catalog.records()?.is_empty() {
+                return Err(invalid(
+                    "Recovery record cannot be decoded; evidence is preserved",
+                ));
+            }
             let mut rows = inner.journal.records()?;
-            let mut ownership = inner.operation_claims(&intents, &rows, None)?;
+            let mut references = HashSet::new();
+            let mut index = ConflictIndex::default();
+            index.insert(&inner.protected);
             after_claims();
             for row in &rows {
-                if row.kind == RecordKind::Reservation {
-                    let record: ReservationRecord = decode(&row.payload)?;
-                    validate_reservation(&row.id, &record)?;
-                    match OperationLock::acquire(&inner.locks, &record.lock)? {
-                        LockAttempt::Busy => {
-                            ownership.references.insert(record.lock.name);
-                            for resource in &record.resources { ownership.index.insert(resource); }
+                match row.kind {
+                    RecordKind::Operation => {
+                        return Err(invalid(
+                            "Recovery record cannot be decoded; evidence is preserved",
+                        ));
+                    }
+                    RecordKind::Reservation => {
+                        let record: ReservationRecord = decode(&row.payload)?;
+                        validate_reservation(&row.id, &record)?;
+                        match OperationLock::acquire(&inner.locks, &record.lock)? {
+                            LockAttempt::Busy => {
+                                references.insert(record.lock.name);
+                                for resource in &record.resources {
+                                    index.insert(resource);
+                                }
+                            }
+                            LockAttempt::Acquired(_abandoned) => {
+                                inner.journal.remove(&row.id, row.generation)?;
+                            }
                         }
-                        LockAttempt::Acquired(_abandoned) => { inner.journal.remove(&row.id, row.generation)?; }
                     }
                 }
             }
-            if inner.journal.revision()? != captured_revision { return Ok(None); }
+            if inner.journal.revision()? != captured_revision {
+                return Ok(None);
+            }
             let captured = captured?;
             let mut siblings = ConflictIndex::default();
             for child in &captured {
-                if child.resources.iter().any(|resource| ownership.index.conflicts(resource)) {
-                    return Err(invalid("Another operation or unresolved recovery owns these files"));
+                if child
+                    .resources
+                    .iter()
+                    .any(|resource| index.conflicts(resource))
+                {
+                    return Err(invalid(
+                        "Another operation or unresolved recovery owns these files",
+                    ));
                 }
-                if child.resources.iter().any(|resource| siblings.conflicts(resource)) {
+                if child
+                    .resources
+                    .iter()
+                    .any(|resource| siblings.conflicts(resource))
+                {
                     return Err(invalid("Recovery batch children have overlapping write authority; explicit ordering is required"));
                 }
                 // Read/read overlap is allowed. Within one child, the existing
                 // operation-specific validator still owns its internal semantics.
-                for resource in &child.resources { siblings.insert(resource); }
+                for resource in &child.resources {
+                    siblings.insert(resource);
+                }
             }
-            inner.retire_unreferenced(&ownership.references)?;
+            inner.retire_unreferenced(&references)?;
             rows = inner.journal.records()?;
             if rows.len() + captured.len() > MAX_RECORDS {
                 return Err(invalid("Recovery operation limit reached"));

@@ -57,7 +57,6 @@ use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
-use crate::ui::recovery::RecoveryView;
 use crate::ui::report::ReportView;
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
@@ -152,7 +151,6 @@ pub enum Overlay {
     Settings(Entity<SettingsView>),
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
-    Recovery(Entity<RecoveryView>),
     OpenWith(Entity<OpenWithView>),
     About(Entity<AboutView>),
     Report(Entity<ReportView>),
@@ -2128,13 +2126,6 @@ impl WorkspaceView {
                 let new =
                     |w: &mut Window, cx: &mut Context<_>| CheatsheetView::new(available, w, cx);
                 self.open_dialog(Overlay::Cheatsheet, new, window, cx);
-            }
-            FileRecovery => {
-                let opener = window.focused(cx).map(|h| h.downgrade());
-                self.open_dialog(Overlay::Recovery, RecoveryView::new, window, cx);
-                if let Some(open) = &mut self.overlay {
-                    open.opener = opener;
-                }
             }
             // A hidden address bar has no field to focus (`admits` refuses
             // it): an unrendered input would swallow every key.
@@ -4509,64 +4500,6 @@ impl WorkspaceView {
         }
     }
 
-    /// `FileRecoveryNotice.svelte`: a `<button>` that opens File recovery,
-    /// in the status bar or, with the bar hidden, in its own strip.
-    fn recovery_notice(
-        &self,
-        notice: String,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let el = div()
-            .id("file-recovery-notice")
-            .test_support()
-            .relative()
-            .cursor_pointer()
-            // A <button>: letter-spacing: normal (UA stylesheet).
-            .letter_spacing(theme::FORM_CONTROL_TRACKING)
-            .text_color(tk.c(|t| t.caution))
-            .child(notice.clone().test_text(notice));
-        let stop = keyed::Stop {
-            id: "file-recovery-notice".into(),
-            radius: tk.px(4.),
-            keys: keyed::Keys::Button,
-            click: true,
-        };
-        let open = keyed::press(cx, |this, window, cx| {
-            this.run(CommandId::FileRecovery, window, cx)
-        });
-        keyed::control(el, stop, open, tk, window, cx)
-    }
-
-    /// `.recovery-attention` (`+page.svelte`): with the status bar hidden,
-    /// recovery that needs attention keeps its notice in a right-aligned
-    /// strip under the content, 3px 12px, on the card fill over a hairline.
-    fn render_recovery_attention(
-        &self,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let notice = AppState::get(cx).recovery.notice()?;
-        Some(
-            div()
-                .id("recovery-attention")
-                .test_support()
-                .flex()
-                .flex_none()
-                .justify_end()
-                .px(tk.px(12.))
-                .py(tk.px(3.))
-                .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                .border_t_1()
-                .border_color(tk.c(|t| t.divider.over(t.background)))
-                .text_size(tk.text_px(12.))
-                .child(self.recovery_notice(notice, tk, window, cx))
-                .into_any_element(),
-        )
-    }
-
     fn render_status(
         &self,
         tk: &Tokens,
@@ -4582,7 +4515,6 @@ impl WorkspaceView {
         let selected = selection_summary(&chosen);
         let home = self.at_home(cx);
         let path = if home { "" } else { s.path() }.to_string();
-        let recovery = AppState::get(cx).recovery.notice();
         let names_hidden =
             s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
         let status_mono = lt
@@ -4678,10 +4610,7 @@ impl WorkspaceView {
                                     .shadow(bevel::edge(bevel::Edge::ThinSunken, &b, tk))
                             })
                     })
-                    .whitespace_nowrap()
-                    // `FileRecoveryNotice.svelte`: a `<button>` that opens
-                    // File recovery.
-                    .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx))),
+                    .whitespace_nowrap(),
             )
             .child(trailing)
             .into_any_element()
@@ -5210,11 +5139,9 @@ impl Render for WorkspaceView {
                 p.miller_hoisted = hoist && *id == active_id;
             });
         }
-        let status = if settings.show_status_bar {
-            Some(self.render_status(&tk, &lt, window, cx))
-        } else {
-            self.render_recovery_attention(&tk, window, cx)
-        };
+        let status = settings
+            .show_status_bar
+            .then(|| self.render_status(&tk, &lt, window, cx));
         let tabs = match self.render_picker_header(&tk, window, cx) {
             Some(header) => Some(header),
             None => self.render_title_bar(&tk, window, cx),

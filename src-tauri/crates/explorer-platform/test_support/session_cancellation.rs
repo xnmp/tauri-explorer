@@ -25,7 +25,6 @@ fn inverse_targets(action: &Action) -> Vec<String> {
     match action {
         Action::Copy { copied_path, .. } => vec![copied_path.clone()],
         Action::Move { dest_path, .. } => vec![dest_path.clone()],
-        Action::Replacement { path, .. } => vec![path.clone()],
         Action::Batch { actions, .. } => actions.iter().flat_map(inverse_targets).collect(),
         other => panic!("unexpected session inverse: {other:?}"),
     }

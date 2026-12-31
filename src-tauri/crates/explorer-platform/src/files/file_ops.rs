@@ -2019,9 +2019,3 @@ mod tests {
         assert_eq!(tree(), before);
     }
 }
-
-// Cross-device move recovery and admitted moves through the recovery runtime
-// (`move_execution`).
-#[cfg(test)]
-#[path = "../../test_support/file_move_recovery.rs"]
-mod move_recovery_tests;

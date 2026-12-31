@@ -415,16 +415,7 @@ mod save {
                 Ok(())
             })?;
             verify_source(&self.source, &self.request.revision)?;
-            #[cfg(target_os = "linux")]
-            let durable_replace = matches!(self.request.destination, Destination::Replace)
-                && crate::files::recovery::Runtime::DURABLE;
-            // Durable replacement publishes a copied recovery object; prepare its
-            // evidence inside that executor after staging and before displacement.
-            #[cfg(target_os = "linux")]
-            let prepare_here = !durable_replace;
-            #[cfg(not(target_os = "linux"))]
-            let prepare_here = true;
-            if let Some(run) = run.filter(|_| prepare_here) {
+            if let Some(run) = run {
                 let anchor = stage.trace_anchor()?;
                 crate::installed_plugins::provenance::prepare_crop_output(
                     run,
@@ -435,18 +426,6 @@ mod save {
                 if run.recording() {
                     stage.retain_trace_anchor();
                 }
-            }
-            #[cfg(target_os = "linux")]
-            if durable_replace {
-                // Keep the independent generated source and its parent alive through
-                // displacement AND publication. Completed Undo owns journal artifacts.
-                return runtime.replace_generated(
-                    stage.payload(),
-                    &self.target,
-                    &self.request.revision,
-                    run,
-                    &output_digest,
-                );
             }
             let _ = runtime;
             let publish = || {
@@ -562,20 +541,6 @@ mod save {
 
     pub async fn execute(plan: SavePlan, runtime: &crate::files::admission::Runtime) -> Outcome {
         let worker_runtime = runtime.clone();
-        #[cfg(target_os = "linux")]
-        if crate::files::recovery::Runtime::DURABLE
-            && matches!(plan.request.destination, Destination::Replace)
-        {
-            // Durable replacement reserves its own exact source/target/artifact
-            // claims. An outer transient reservation would conflict with them.
-            let affected = plan.affected_dirs();
-            let completion =
-                crate::files::run_blocking_context((Some(plan), worker_runtime), |work| {
-                    work.0.take().expect("crop executes once").execute(&work.1)
-                })
-                .await;
-            return completed(completion, affected);
-        }
         crate::files::admission::admitted_execute(plan, runtime, move |plan, owner| async move {
             let affected = plan.affected_dirs();
             let completion =

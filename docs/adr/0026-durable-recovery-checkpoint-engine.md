@@ -1,6 +1,8 @@
 # ADR 0026: One checkpoint engine for durable recovery kinds
 
-Status: Proposed. Linux only, like ADR 0020 and ADR 0023.
+Status: Retired (2026-12-31, #2553) alongside [ADR 0020](0020-durable-file-recovery.md)
+and [ADR 0023](0023-recovery-artifact-retention.md). Durable copy/move recovery
+and its checkpoint engine were deleted.
 
 Governs: `src-tauri/src/files/recovery/checkpoint.rs`,
 `src-tauri/src/files/recovery/retention.rs`,

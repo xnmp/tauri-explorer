@@ -1,21 +1,11 @@
 //! Explicit worker ownership. The logical operation can settle its reservation
 //! only after every worker capable of filesystem effects has released its clone.
 use super::coordinator::Reservation;
-#[cfg(test)]
-use super::{coordinator::DurableOperation, model::OperationSpec};
 use crate::error::AppError;
 use std::sync::Arc;
 
 pub struct MutationAdmission {
     reservation: Arc<Reservation>,
-}
-
-/// Keeps the owner available for an exact retry or ordinary settlement. Even
-/// when publication failed, settlement never removes catalog evidence.
-#[cfg(test)]
-pub struct PromotionFailure {
-    pub admission: MutationAdmission,
-    pub error: AppError,
 }
 
 #[derive(Clone)]
@@ -40,29 +30,13 @@ impl MutationAdmission {
         }
     }
 
-    /// Run on the owned blocking worker before any artifact or source effects.
-    /// Outstanding contexts prohibit changing the operation's ownership state.
-    #[cfg(test)]
-    pub fn promote(self, operation: OperationSpec) -> Result<DurableOperation, PromotionFailure> {
-        let reservation = match Arc::try_unwrap(self.reservation) {
-            Ok(reservation) => reservation,
-            Err(reservation) => return Err(PromotionFailure {
-                admission: Self { reservation },
-                error: AppError::MutationUncertain("A filesystem worker still owns this reservation; durable promotion requires exclusive ownership".into()),
-            }),
-        };
-        reservation
-            .promote(operation)
-            .map_err(|failure| PromotionFailure {
-                admission: Self::new(failure.reservation),
-                error: failure.error,
-            })
-    }
-
     pub fn finish(self) -> Result<(), AppError> {
         match Arc::try_unwrap(self.reservation) {
             Ok(reservation) => reservation.finish(),
-            Err(_) => Err(AppError::MutationUncertain("A filesystem worker still owns this operation; recovery ownership remains until it exits".into())),
+            Err(_) => Err(AppError::MutationUncertain(
+                "A filesystem worker still owns this operation; recovery ownership remains until it exits"
+                    .into(),
+            )),
         }
     }
 }

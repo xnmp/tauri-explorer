@@ -226,10 +226,7 @@ fn cancelling_at_a_conflict_retains_the_completed_prefix_and_leaves_the_rest_in_
     let ForwardEffect::Changed(Some(inverse)) = projected.effect else {
         panic!("a cancelled session must still offer the prefix inverse");
     };
-    assert!(matches!(
-        inverse,
-        Action::Move { .. } | Action::Replacement { .. }
-    ));
+    assert!(matches!(inverse, Action::Move { .. }));
 }
 
 #[test]
@@ -314,16 +311,12 @@ fn a_publication_whose_source_removal_failed_is_uncertain_and_offers_no_inverse(
     let ItemOutcome::Uncertain { error } = &outcome.items[0] else {
         unreachable!()
     };
-    if cfg!(feature = "durable-recovery") {
-        assert!(error.contains("File Recovery"), "{error}");
-    } else {
-        assert!(error.contains("did not finish"), "{error}");
-        assert!(error.contains("Inspect both locations"), "{error}");
-        assert_eq!(
-            fs::read(fixture.to.join("tree/leaf.txt")).unwrap(),
-            b"payload"
-        );
-    }
+    assert!(error.contains("did not finish"), "{error}");
+    assert!(error.contains("Inspect both locations"), "{error}");
+    assert_eq!(
+        fs::read(fixture.to.join("tree/leaf.txt")).unwrap(),
+        b"payload"
+    );
     // Whatever the policy, the source that could not be removed is intact.
     assert_eq!(fs::read(tree.join("leaf.txt")).unwrap(), b"payload");
     let projected = move_session_outcome(
@@ -410,7 +403,6 @@ fn every_committed_item_contributes_both_of_its_directories_to_the_refresh_set()
 /// directly (#881 follow-up; lesson 680, ADR 0024 level 3). A held reservation
 /// on either endpoint must refuse the session item with no effect, and the
 /// same request must succeed once that reservation is released.
-#[cfg(not(feature = "durable-recovery"))]
 #[test]
 fn a_session_item_refuses_while_its_endpoint_is_claimed_and_succeeds_once_released() {
     use crate::files::recovery::{Access, ResourceRequest, Scope};
@@ -470,32 +462,8 @@ fn a_session_item_refuses_while_its_endpoint_is_claimed_and_succeeds_once_releas
     }
 }
 
-#[cfg(feature = "durable-recovery")]
-#[test]
-fn a_durable_receipt_is_its_own_inverse_and_never_gains_a_path_only_action() {
-    let fixture = Fixture::new();
-    let sources = vec![fixture.source("durable.txt", b"payload")];
-    let (outcome, _) = drive(request(&sources, &fixture.to), fixture.work(), Vec::new());
-    assert_eq!(statuses(&outcome), vec!["succeeded"]);
-    let ItemOutcome::Succeeded { receipt } = &outcome.items[0] else {
-        unreachable!()
-    };
-    assert!(
-        receipt.relocation.is_some(),
-        "the durable policy must produce a relocation record"
-    );
-    let projected = move_session_outcome(
-        outcome,
-        &spellings(&sources),
-        fixture.to.to_string_lossy().into_owned(),
-    );
-    let ForwardEffect::Changed(Some(Action::Replacement { .. })) = projected.effect else {
-        panic!("a durable move inverse must be the record, never a path");
-    };
-}
-
 /// Cancellation after dispatch must still fence the eventual filesystem worker.
-#[cfg(all(target_os = "linux", not(feature = "durable-recovery")))]
+#[cfg(target_os = "linux")]
 #[test]
 fn cancelling_a_move_while_admission_is_blocked_preserves_the_source() {
     use crate::files::recovery::{Access, ResourceRequest, Scope};

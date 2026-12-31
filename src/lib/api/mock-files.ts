@@ -514,9 +514,7 @@ export function withMockFileHistory<T>(cmd: string, args: Record<string, unknown
       ? { type: "rename", path: receipt.path, oldName: basename(args!.path as string), newName: args!.newName as string }
       : null;
     const history = mockFileHistory.push(action);
-    return { result, history: history.summary,
-      ...(receipt.replacement ? { warning: "Previous destination retained in File Recovery. Overwrite Undo is not available yet." } : {}),
-    } as T;
+    return { result, history: history.summary } as T;
   }
   return result as T;
 }

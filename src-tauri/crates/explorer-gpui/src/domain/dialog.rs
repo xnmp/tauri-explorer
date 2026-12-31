@@ -212,7 +212,6 @@ pub fn conflict_text(
         Replaced::Permanent => {
             format!("This location has no Recycle Bin, so Replace permanently deletes {old}.")
         }
-        Replaced::Recovery => format!("Replace moves {old} to File Recovery."),
     };
     let merges = incoming && existing;
     let mut buttons = vec![Replace, KeepBoth, Skip, Cancel];
@@ -500,18 +499,6 @@ mod tests {
         assert_eq!(
             file_over_folder.all,
             "Do this for all files that match a folder"
-        );
-
-        let folder_over_file = text(true, false, Replaced::Recovery);
-        assert_eq!(folder_over_file.title, "File already exists");
-        assert!(!folder_over_file.buttons.contains(&Merge));
-        assert_eq!(
-            folder_over_file.note,
-            "Replace moves the existing file to File Recovery."
-        );
-        assert_eq!(
-            folder_over_file.all,
-            "Do this for all folders that match a file"
         );
     }
 }

@@ -31,7 +31,7 @@ struct Fx {
 fn fx() -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let storage = dir.path().join(".recovery");
-    let runtime = mutations::runtime(storage, false, Arc::new(|_| {}));
+    let runtime = mutations::runtime(storage);
     let mutations = Mutations::new(runtime);
     mutations.register(CLIENT);
     Fx { dir, mutations }

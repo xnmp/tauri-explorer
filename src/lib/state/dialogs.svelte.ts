@@ -137,7 +137,6 @@ function createDialogStore() {
       return isOpen("userReport");
     },
 
-    get isFileRecoveryOpen() { return isOpen("fileRecovery"); },
     get imageEditorTarget() { return imageEditorTarget; },
 
     openImageEditor(entry: FileEntry): void {
@@ -287,12 +286,6 @@ function createDialogStore() {
     closeUserReport(): void {
       close("userReport");
     },
-
-    openFileRecovery(): void {
-      open("fileRecovery", ["commandPalette"]);
-    },
-
-    closeFileRecovery(): void { close("fileRecovery"); },
 
     requestCloseTop(event?: KeyboardEvent, scope: ModalScope = null): void {
       if (!modalOwnership.requestTopClose(event, scope) && !scope) closeUnmountedDialogs();

@@ -254,7 +254,6 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             },
             Overlay::Cheatsheet(_) => "cheatsheet",
             Overlay::ContentSearch(_) => "content-search",
-            Overlay::Recovery(_) => "recovery",
             Overlay::OpenWith(_) => "open-with",
             Overlay::About(_) => "about",
             Overlay::Report(_) => "report",

@@ -6,11 +6,11 @@ Curated maps of this codebase whose sole purpose is to make code search cheap: a
 
 **For a bug fix, perf investigation, or any cross-layer change** (the expensive searches — this is where maps earn ~25–30% cost and turn savings):
 
-1. Read **[map-feature.md](map-feature.md)** — 28 feature clusters, each listing the files across component → store → api → Rust in pipeline order, with the connecting events/functions.
+1. Read **[map-feature.md](map-feature.md)** — feature clusters listing the files across component → store → api → Rust in pipeline order, with the connecting events/functions.
 2. Jump to the cluster matching your task; verify in code (the map names files and seams, not line numbers).
 3. If no cluster matches, use **[map-folder.md](map-folder.md)** — an exhaustive one-line-per-file index of `src/lib/`, `src/routes/`, and `src-tauri/src/`.
 
-**For a task-shaped change** ("add a context-menu action", "add a palette command", "persist a setting", "add a Tauri command end-to-end"): **[map-playbook.md](map-playbook.md)** has 17 ordered recipes with gotchas (all-three-views, mock-invoke for E2E, async-fn commands).
+**For a task-shaped change** ("add a context-menu action", "add a palette command", "persist a setting", "add a Tauri command end-to-end"): **[map-playbook.md](map-playbook.md)** has ordered recipes with gotchas (all-three-views, mock-invoke for E2E, async-fn commands).
 
 **For a small, obviously-localized task** (one dialog, one label, one component you can already name): **skip the maps** — the study measured a net *loss* on cheap tasks; just grep.
 

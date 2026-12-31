@@ -179,7 +179,7 @@ Evidence: `evidence/shared-ai-native/editor-entry-run.json`.
    - **Fix:** `src/lib/state/run-after-close.ts` waits a tick for the palette to release its surface before running the command.
    - **Test:** `tests/state/run-after-close.test.ts`.
 2. **Trace: a provider success that was still sealing was shown as uncertain.**
-   - **Fix:** `src-tauri/src/trace/service_images.rs` treats `storage_unavailable` as temporary within the settlement budget (plan §8.2).
+   - **Fix:** the Trace plugin's `service_images.rs` (in the external `TraceExplorer` repo) treats `storage_unavailable` as temporary within the settlement budget (plan §8.2).
 3. **Trace: a repeated text-configuration revision cleared titles and re-sent paid title requests.** The host emits the same revision twice, from `ai/mod.rs` and from `config_watch.rs`.
    - **Fix:** `prompt-titles.svelte.ts` ignores repeated or older revisions.
 

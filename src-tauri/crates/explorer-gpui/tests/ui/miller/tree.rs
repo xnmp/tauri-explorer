@@ -505,8 +505,13 @@ fn with_miller_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppConte
         "Miller tree stays on when only regular folder_peek is off"
     );
 
-    run(cx, &fx, CommandId::ToggleMillerFolderPeek);
-    assert!(!cx.read(|cx| AppState::get(cx).settings.miller_folder_peek));
+    let toggled = cx.read(|cx| {
+        AppState::get(cx).settings.with(
+            explorer_gpui::domain::settings::SettingKey::MillerFolderPeek,
+            explorer_gpui::domain::settings::SettingValue::Bool(false),
+        )
+    });
+    assert!(!toggled.miller_folder_peek);
 
     let fx = fixture_with(cx, |s| {
         s.folder_peek = true;

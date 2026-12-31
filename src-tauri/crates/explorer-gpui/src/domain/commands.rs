@@ -79,7 +79,6 @@ pub enum CommandId {
     MillerLayers2,
     MillerLayers3,
     ToggleMillerHideEmpty,
-    ToggleMillerFolderPeek,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -764,12 +763,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         View
     ),
     cmd!(
-        ToggleMillerFolderPeek,
-        "view.toggleMillerFolderPeek",
-        "Miller Columns: Toggle Folder Peek",
-        View
-    ),
-    cmd!(
         ToggleManuallyHidden,
         "view.toggleManuallyHidden",
         "Toggle Manually Hidden Files",
@@ -1289,7 +1282,6 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::ToggleRowThumbnails, K::RowThumbnails),
         (C::ToggleCompact, K::Compact),
         (C::ToggleMillerHideEmpty, K::MillerHideEmpty),
-        (C::ToggleMillerFolderPeek, K::MillerFolderPeek),
         (C::ToggleManuallyHidden, K::ShowManuallyHidden),
         (C::ToggleF5SyncsLocalBranches, K::F5SyncsLocalBranches),
         (C::ToggleConfirmDelete, K::ConfirmDelete),

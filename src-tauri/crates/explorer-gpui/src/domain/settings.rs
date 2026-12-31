@@ -162,6 +162,8 @@ pub struct Settings {
     pub miller_layers_preferred: u8,
     /// Miller columns leave out folders with no visible entries.
     pub miller_hide_empty: bool,
+    /// Show the last Miller column as an expandable folder tree (#2645).
+    pub miller_folder_peek: bool,
     /// This shell only: the Miller panel's width (the WebView keeps it in
     /// local storage).
     pub miller_width: f32,
@@ -293,6 +295,7 @@ impl Default for Settings {
             miller_layers: 0,
             miller_layers_preferred: 2,
             miller_hide_empty: false,
+            miller_folder_peek: true,
             miller_width: crate::domain::miller::WIDTH.default,
             scm_panel_width: crate::domain::inline_panels::SCM_WIDTH.default,
             enable_git_graph: false,
@@ -855,6 +858,7 @@ define_setting_keys! {
         NavRefresh("nav-refresh") => nav_bar_buttons.refresh,
         ShowHidden("show-hidden") => show_hidden,
         MillerHideEmpty("miller-hide-empty") => miller_hide_empty,
+        MillerFolderPeek("miller-folder-peek") => miller_folder_peek,
         YaziNavigation("yazi-navigation") => yazi_navigation,
         FolderPeek("folder-peek") => folder_peek,
         FolderPeekCarets("folder-peek-carets") => folder_peek_carets,
@@ -1497,6 +1501,15 @@ pub const ROWS: &[SettingRow] = &[
             max: miller::MAX_LAYERS as i64,
             step: 1
         }
+    ),
+    row!(
+        MillerFolderPeek,
+        Behavior,
+        Some("Navigation"),
+        "Miller Folder Peek",
+        "Show the last Miller column as an expandable folder tree",
+        ["miller", "tree", "peek", "expand"],
+        TOGGLE
     ),
     row!(
         MillerHideEmpty,

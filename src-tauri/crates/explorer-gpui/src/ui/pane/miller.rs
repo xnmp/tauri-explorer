@@ -149,9 +149,9 @@ impl PaneView {
         }
     }
 
-    /// Whether the last column is a tree (#2625).
+    /// Whether the last column is a tree (#2625, #2645).
     fn has_miller_tree(&self, cx: &App) -> bool {
-        self.miller_layers(cx) > 0 && AppState::get(cx).settings.folder_peek
+        self.miller_layers(cx) > 0 && AppState::get(cx).settings.miller_folder_peek
     }
 
     /// Brings the listings, watches and emptiness answers in line with the
@@ -411,8 +411,16 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Column { spec, body } = column;
-        // The pane is in the tree's root, which has no row.
-        let lit = matches!(body, Body::Tree) && self.miller.tree.here == Here::Root;
+        // Highlight the tree column's root header (#2647), more strongly when
+        // the pane is in the root itself (which has no row).
+        let is_tree = matches!(body, Body::Tree);
+        let lit = is_tree && self.miller.tree.here == Here::Root;
+        let bar = self
+            .layout
+            .as_ref()
+            .and_then(|lt| lt.row_style.other_selected.fg)
+            .filter(|_| lit)
+            .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));
         let id = self.id;
         let full_path = spec.path.clone();
         let header = div()
@@ -442,9 +450,15 @@ impl PaneView {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(crate::ui::theme::hsla(b.idle_ink))
             })
-            .when(lit, |d| {
-                d.bg(tk.c(|t| t.accent.mix_transparent(14.0)))
-                    .text_color(tk.c(|t| t.text_primary))
+            .when(is_tree && !lit, |d| {
+                d.bg(tk.c(|t| t.accent.mix_transparent(8.0)))
+                    .text_color(tk.c(|t| t.accent))
+            })
+            .when(lit, |d| match bar {
+                Some((fill, on)) => d.bg(fill).text_color(on.c(|t| t.text_primary)),
+                None => d
+                    .bg(tk.c(|t| t.accent.mix_transparent(14.0)))
+                    .text_color(tk.c(|t| t.accent)),
             })
             .child({
                 let name = match tk.bevel {

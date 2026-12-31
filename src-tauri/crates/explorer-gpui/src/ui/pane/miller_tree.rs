@@ -118,15 +118,15 @@ impl PaneView {
         self.miller.tree.show(spec, rows);
     }
 
-    /// A click, Enter or Space on a row: goes into its folder and opens it,
-    /// or opens or closes the folder the pane is in. Not past a lone
+    /// A click, Enter or Space on a row: toggles whether the folder is open
+    /// and navigates into it if the pane is elsewhere (#2646). Not past a lone
     /// subfolder (Auto-Enter): it could then never be closed again.
     pub(super) fn press_miller_row(&mut self, path: &str, cx: &mut Context<Self>) {
         self.miller.tree.cursor = Some(path.to_string());
         if path == self.state.path() {
             return self.toggle_miller_row(path, cx);
         }
-        self.state.miller_open.open(path);
+        self.state.miller_open.toggle(path);
         self.commit_navigation(path, Move::Browse, cx);
     }
 

@@ -488,11 +488,30 @@ fn depth_lines_take_the_themes_colours(cx: &mut TestAppContext) {
     assert!(near(inner.center().x, icon.center().x, 1.));
 }
 
-/// Folder Peek off: the last column is a plain one, which moves with the
-/// pane, and a folder's menu has no root to offer.
+/// Miller Folder Peek is independent of regular Folder Peek (#2645): turning
+/// regular Folder Peek off keeps the Miller tree, and turning Miller Folder
+/// Peek off makes the last column plain even while regular Folder Peek is on.
 #[gpui_kit::test]
-fn with_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, |s| s.folder_peek = false);
+fn with_miller_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| {
+        s.folder_peek = false;
+        s.miller_folder_peek = true;
+    });
+    run(cx, &fx, CommandId::MillerLayers1);
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(
+        at(cx, &fx),
+        place("a/b", "a/b"),
+        "Miller tree stays on when only regular folder_peek is off"
+    );
+
+    run(cx, &fx, CommandId::ToggleMillerFolderPeek);
+    assert!(!cx.read(|cx| AppState::get(cx).settings.miller_folder_peek));
+
+    let fx = fixture_with(cx, |s| {
+        s.folder_peek = true;
+        s.miller_folder_peek = false;
+    });
     run(cx, &fx, CommandId::MillerLayers1);
     run(cx, &fx, CommandId::GoUp);
     assert_eq!(column_texts(cx, &fx, 0)[0], "A", "it moved up as well");
@@ -504,6 +523,66 @@ fn with_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppContext) {
     settle(cx, &fx);
     let menu = find(cx, &fx, "popup-menu").expect("its menu");
     assert!(!texts_in(cx, &fx, menu).contains(&"Open as Root".into()));
+}
+
+/// #2646: clicking an already open folder collapses its tree even when the
+/// pane is currently in a child or sibling folder.
+#[gpui_kit::test]
+fn clicking_an_already_open_folder_collapses_it_from_any_child_or_sibling(cx: &mut TestAppContext) {
+    let fx = fixture_with_columns(cx, CommandId::MillerLayers1);
+    run(cx, &fx, CommandId::GoUp);
+    run(cx, &fx, CommandId::GoUp);
+    click(cx, &fx, "a");
+    click(cx, &fx, "a/b");
+    click(cx, &fx, "a/b/c");
+    assert_eq!(
+        tree(cx, &fx)[1..],
+        ["a", ".b", "..c", "..empty", ".Beta", ".dots", ".empty"]
+    );
+    // From child a/b/c, clicking open ancestor a/b collapses a/b.
+    click(cx, &fx, "a/b");
+    assert_eq!(tree(cx, &fx)[1..], ["a", ".b", ".Beta", ".dots", ".empty"]);
+    assert_eq!(at(cx, &fx), place("", "a/b"));
+
+    // Re-open a/b, navigate to sibling a/Beta, then click open a/b: collapses a/b.
+    click(cx, &fx, "a/b");
+    click(cx, &fx, "a/Beta");
+    assert!(tree(cx, &fx).contains(&"..c".to_string()));
+    click(cx, &fx, "a/b");
+    assert!(!tree(cx, &fx).contains(&"..c".to_string()));
+    assert_eq!(at(cx, &fx), place("", "a/b"));
+}
+
+/// #2647: the Miller folder peek tree's current root header is highlighted
+/// both when browsing inside it and when the pane is at the root itself.
+#[gpui_kit::test]
+fn the_current_root_header_is_highlighted(cx: &mut TestAppContext) {
+    use common::paint::{f32_bounds, painted_quads, top_paint};
+    let fx = fixture_with_columns(cx, CommandId::MillerLayers2);
+    let pane = pane_id(cx, &fx);
+    let header_paint = |cx: &mut TestAppContext, col: usize| {
+        let header = find(cx, &fx, id(format!("miller-header-{pane}-{col}"))).unwrap();
+        let h = f32_bounds(header);
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        top_paint(
+            &quads,
+            scale,
+            point(h.right() - 3., h.top() + h.size.height / 2.),
+        )
+    };
+    let plain_header = header_paint(cx, 0);
+    let tree_header_child = header_paint(cx, 1);
+    assert_ne!(
+        tree_header_child, plain_header,
+        "tree root header is highlighted even when browsing a child"
+    );
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(at(cx, &fx), place("a/b", "a/b"));
+    let tree_header_root = header_paint(cx, 1);
+    assert_ne!(
+        tree_header_root, plain_header,
+        "tree root header is highlighted when at the root itself"
+    );
 }
 
 /// The file commands act on the folder the keys moved to, in the pane and in

@@ -460,7 +460,7 @@ export async function runMockCopySession<T>(cmd: string, args?: Record<string, u
       while (items.length < sources.length) items.push({ status: "unstarted" });
       const outcome: CopySessionOutcome = { items, cancelled: control.cancelled, warnings: [] };
       const actions: UndoAction[] = items.flatMap((result, index): UndoAction[] => {
-        if (result.status !== "succeeded" || result.receipt.replacement) return [];
+        if (result.status !== "succeeded") return [];
         if (!relocating) return [{ type: "copy" as const, copiedPath: result.receipt.path, parentDir: destDir }];
         const source = sources[index];
         if (source === result.receipt.path) return [];

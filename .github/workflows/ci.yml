@@ -381,7 +381,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.test-cache-probe.outputs.hit != 'true'
         with:
-          workspaces: src-tauri
+          workspaces: ${{ matrix.suite == 'shared' && 'src-tauri/crates/explorer-gpui' || 'src-tauri' }}
           key: ${{ matrix.suite }}
           save-if: ${{ env.TEST_CACHE_WRITE == 'true' }}
 

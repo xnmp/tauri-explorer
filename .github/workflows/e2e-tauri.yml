@@ -322,8 +322,15 @@ jobs:
           # and directory-scope contracts (#2042) and the native watcher
           # observation (#2046); the rest stay in the app.
           contract_status=0
+          manifest_for() {
+            if [ "$1" = "explorer-platform" ]; then
+              echo "src-tauri/crates/explorer-gpui/Cargo.toml"
+            else
+              echo "src-tauri/Cargo.toml"
+            fi
+          }
           for package in tauri-explorer explorer-platform; do
-            cargo test --manifest-path src-tauri/Cargo.toml -p "$package" --lib -- --list > "$RUNNER_TEMP/windows-rust-contracts-$package.list"
+            cargo test --manifest-path "$(manifest_for "$package")" -p "$package" --lib -- --list > "$RUNNER_TEMP/windows-rust-contracts-$package.list"
           done
           for entry in \
             explorer-platform:files::batch:: explorer-platform:files::windows_paths:: \
@@ -341,7 +348,7 @@ jobs:
               continue
             fi
             # Preserve failure while collecting all independent contract families.
-            cargo test --manifest-path src-tauri/Cargo.toml -p "$package" --lib "$filter" -- --test-threads=1 || contract_status=1
+            cargo test --manifest-path "$(manifest_for "$package")" -p "$package" --lib "$filter" -- --test-threads=1 || contract_status=1
           done
           exit "$contract_status"
 
@@ -354,7 +361,7 @@ jobs:
         # outcomes, the batch worker) that the root package no longer lints.
         run: |
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features e2e-hooks,e2e-webview2-attach -- -D warnings
-          cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-platform --all-targets -- -D warnings
+          cargo clippy --manifest-path src-tauri/crates/explorer-gpui/Cargo.toml -p explorer-platform --all-targets -- -D warnings
 
       - name: Run smoke suite (Linux, isolated display and window manager)
         if: ${{ needs.changes.outputs.code == 'true' && (runner.os == 'Linux') }}

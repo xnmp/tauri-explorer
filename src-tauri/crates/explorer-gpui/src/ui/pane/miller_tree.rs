@@ -215,6 +215,8 @@ impl PaneView {
             true => tk.scrollbar().gutter,
             false => 0.,
         };
+        let cutout = self.layout.as_ref().is_some_and(|lt| lt.cutout.is_some());
+        let pad = if cutout { 8. } else { 4. };
         let list = uniform_list(
             SharedString::from(format!("miller-entries-{id}-{i}")),
             tree.rows.len(),
@@ -232,8 +234,8 @@ impl PaneView {
         let content = div()
             .id(SharedString::from(format!("miller-tree-{id}")))
             .size_full()
-            .pl(tk.px(4.))
-            .pr(tk.px(4. + gutter))
+            .pl(tk.px(pad))
+            .pr(tk.px(pad + gutter))
             .track_focus(&tree.focus)
             .key_context(crate::ui::actions::CONTROL)
             .on_key_down(cx.listener(Self::miller_tree_key))

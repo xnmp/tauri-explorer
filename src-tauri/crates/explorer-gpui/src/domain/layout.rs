@@ -32,11 +32,18 @@ use crate::domain::theme::Rgba;
 use crate::domain::theme_css;
 use crate::domain::vibrancy_opacity::{self, TRANSLUCENCY_OPACITY_DEFAULT};
 
+mod values;
+
+pub(crate) use values::font_stack;
+pub use values::over_any;
+use values::{background, border, edges, flatten, px, shadows, words};
+
 /// The built-in layout every unknown or broken id falls back to.
 pub const DEFAULT_ID: &str = "default";
 pub const FLOATING_ISLANDS_ID: &str = "floating-islands";
 pub const TERMINAL_ID: &str = "terminal";
 pub const BEVEL_ID: &str = "bevel";
+pub const FRAME_ID: &str = "frame";
 
 /// A saved or `@extends` layout id as it is called now: Terminal replaced
 /// Hairline Ledger (#2362).
@@ -55,14 +62,16 @@ pub enum Base {
     FloatingIslands,
     Terminal,
     Bevel,
+    Frame,
 }
 
 impl Base {
-    pub const ALL: [Base; 4] = [
+    pub const ALL: [Base; 5] = [
         Base::Default,
         Base::FloatingIslands,
         Base::Terminal,
         Base::Bevel,
+        Base::Frame,
     ];
 
     pub fn id(self) -> &'static str {
@@ -71,6 +80,7 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_ID,
             Base::Terminal => TERMINAL_ID,
             Base::Bevel => BEVEL_ID,
+            Base::Frame => FRAME_ID,
         }
     }
 
@@ -90,6 +100,7 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_CSS,
             Base::Terminal => TERMINAL_CSS,
             Base::Bevel => BEVEL_CSS,
+            Base::Frame => FRAME_CSS,
         }
     }
 }
@@ -101,6 +112,7 @@ const FLOATING_ISLANDS_CSS: &str =
     include_str!("../../../../../src/lib/layouts/floating-islands.css");
 const TERMINAL_CSS: &str = include_str!("../../../../../src/lib/layouts/terminal.css");
 const BEVEL_CSS: &str = include_str!("../../../../../src/lib/layouts/bevel.css");
+const FRAME_CSS: &str = include_str!("../../../../../src/lib/layouts/frame.css");
 const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
 
 /// The WebView's user-layout limit (`config::list_layouts`).
@@ -126,7 +138,7 @@ pub struct LayoutCatalog {
     /// The built-in sheets in cascade order, each with the one base it loads
     /// for. `None`: a startup sheet, scoped by its base attribute and always
     /// loaded (Default's and Floating Islands').
-    sheets: [(Option<Base>, Vec<Rule>); 5],
+    sheets: [(Option<Base>, Vec<Rule>); 6],
     compact: Vec<Rule>,
 }
 
@@ -222,6 +234,7 @@ impl LayoutCatalog {
                 (None, FLOATING_ISLANDS_CSS),
                 (Some(Base::Terminal), TERMINAL_CSS),
                 (Some(Base::Bevel), BEVEL_CSS),
+                (Some(Base::Frame), FRAME_CSS),
             ]
             .map(|(base, css)| (base, layout_css::parse(css))),
             compact: layout_css::parse(COMPACT_CSS),
@@ -623,6 +636,8 @@ pub struct LayoutTokens {
     /// `--miller-bg`, card-secondary; transparent in Floating Islands, where
     /// the island or pane shows through).
     pub miller_fill: Rgba,
+    /// Column titles are set in capitals (`[data-region="miller-header"]`).
+    pub miller_caps: bool,
     /// The islands arrangement (`layout-theme.ts`: the base, not the CSS,
     /// owns it): a single-pane tab hoists its Miller
     /// columns into their own left island (`millerHoistedToIsland`, #434).
@@ -657,6 +672,10 @@ pub struct LayoutTokens {
     /// The panels' frames, where the layout draws them with their titles in
     /// the border (Terminal, `--layout-frame*`).
     pub frame: Option<Frame>,
+    /// Cutout openings and glass tab strip (`--layout-cutout-*`, Frame, #2628).
+    pub cutout: Option<Cutout>,
+    /// Where chrome elements sit (`--layout-place-*`, #2655).
+    pub placement: Placement,
     /// The icons the layout suggests while Icon Theme follows the colour
     /// theme (Terminal: Minimal's outlines, in the text colour).
     pub icons: Option<LayoutIcons>,
@@ -672,6 +691,118 @@ pub struct LayoutTokens {
     /// What shows under the window body: the wallpaper and the theme's
     /// animation (AUD-1).
     pub backdrop: Backdrop,
+}
+
+/// Where a pane's address bar sits (`--layout-place-address-bar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AddressBarPlace {
+    #[default]
+    TopRow,
+    TopLeftNotch,
+}
+
+/// Where a pane's folder title sits when the address bar is hidden
+/// (`--layout-place-pane-title`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaneTitlePlace {
+    #[default]
+    Edge,
+    TopLeftNotch,
+}
+
+/// Where the preview pane's name and type badge sit
+/// (`--layout-place-preview-header`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewHeaderPlace {
+    #[default]
+    Inside,
+    TopLeftNotch,
+}
+
+/// Where the window's status bar sits (`--layout-place-status-bar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarPlace {
+    #[default]
+    BottomRow,
+    FocusedPaneBottomRightNotch,
+}
+
+/// Where window controls sit when only one tab is open
+/// (`--layout-place-single-tab-controls`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SingleTabControlsPlace {
+    #[default]
+    HoldTitleRow,
+    TopRightNotch,
+}
+
+/// How far the glass tab strip runs when window controls are off
+/// (`--layout-tab-strip-extent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabStripExtent {
+    #[default]
+    FullWidth,
+    TightWhenNoControls,
+}
+
+/// Data-driven chrome placement options resolved from `--layout-place-*` (#2655).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Placement {
+    pub address_bar: AddressBarPlace,
+    pub pane_title: PaneTitlePlace,
+    pub preview_header: PreviewHeaderPlace,
+    pub status_bar: StatusBarPlace,
+    pub single_tab_controls: SingleTabControlsPlace,
+    pub tab_strip_extent: TabStripExtent,
+}
+
+/// Cutout openings and glass tab strip parameters (`--layout-cutout-*`, #2628).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cutout {
+    pub frame: Rgba,
+    pub fill_focused: Rgba,
+    pub fill_unfocused: Rgba,
+    pub edge: Rgba,
+    pub edge_width: f32,
+    pub shadow: Rgba,
+    pub shadow_blur: f32,
+    pub shadow_dy: f32,
+    pub window_radius: f32,
+    pub surface_radius: f32,
+    pub opening_radius: f32,
+    pub notch_outer_radius: f32,
+    pub notch_inner_radius: f32,
+    pub notch_height: f32,
+    pub status_notch_height: f32,
+    pub tab_raise: f32,
+    pub tab_radius: f32,
+    pub tab_fillet: f32,
+    pub strip_fill: Rgba,
+    /// The frame's bulge round a split divider's grip: how far it reaches into
+    /// the openings, and its length along the divider.
+    pub grip_rise: f32,
+    pub grip_length: f32,
+}
+
+impl Cutout {
+    pub fn radii(&self) -> crate::domain::cutout_shape::OpeningRadii {
+        crate::domain::cutout_shape::OpeningRadii {
+            opening: self.opening_radius,
+            notch_outer: self.notch_outer_radius,
+            notch_inner: self.notch_inner_radius,
+        }
+    }
+
+    pub fn paint(&self) -> crate::domain::cutout_shape::OpeningPaint {
+        crate::domain::cutout_shape::OpeningPaint {
+            frame: self.frame,
+            edge: self.edge,
+            edge_width: self.edge_width,
+            shadow: self.shadow,
+            shadow_blur: self.shadow_blur,
+            shadow_dy: self.shadow_dy,
+        }
+    }
 }
 
 /// A panel's 1px frame with the panel's title set in its top edge
@@ -836,6 +967,9 @@ pub struct AddressBar {
     /// `box-shadow: inset 0 1px 0 <colour>` (`--address-bar-highlight`);
     /// `None` where a layout sets another shadow or none (Terminal).
     pub highlight: Option<Rgba>,
+    /// Current folder crumb draws as an accent pill in the focused pane and
+    /// bold text in unfocused panes (`--layout-crumb-active-pill: focused`).
+    pub active_crumb_pill: bool,
 }
 
 /// Details column header styling (`[data-region="column-header"]`).
@@ -937,6 +1071,8 @@ pub struct SplitGrip {
     pub girth: f32,
     pub len: f32,
     pub drag_len: f32,
+    /// Draw four centred dots instead of a solid capsule (`--layout-split-grip-style: dots`).
+    pub dots: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1326,273 +1462,6 @@ impl Resolver<'_> {
     }
 }
 
-/// A `px` length (`0` included).
-pub fn px(value: &str) -> Option<f32> {
-    match layout_css::number(value)? {
-        Num::Px(v) => Some(v),
-        Num::Plain(0.0) => Some(0.0),
-        _ => None,
-    }
-}
-
-/// The family names of a CSS `font-family` list, unquoted, without the
-/// generic keywords (`monospace`, `ui-monospace`, ...), which name no
-/// installed family.
-pub(crate) fn font_stack(value: &str) -> Vec<String> {
-    const GENERIC: &[&str] = &[
-        "serif",
-        "sans-serif",
-        "monospace",
-        "cursive",
-        "fantasy",
-        "system-ui",
-        "ui-serif",
-        "ui-sans-serif",
-        "ui-monospace",
-        "ui-rounded",
-        "emoji",
-        "math",
-        "fangsong",
-    ];
-    value
-        .split(',')
-        .map(|f| f.trim().trim_matches(|c| c == '"' || c == '\'').trim())
-        .filter(|f| !f.is_empty() && !GENERIC.contains(&f.to_ascii_lowercase().as_str()))
-        .map(str::to_string)
-        .collect()
-}
-
-/// Splits at top-level whitespace (not inside parentheses).
-fn words(value: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut start = None;
-    for (i, c) in value.char_indices() {
-        match c {
-            '(' => {
-                depth += 1;
-                start.get_or_insert(i);
-            }
-            ')' => depth -= 1,
-            c if c.is_whitespace() && depth == 0 => {
-                if let Some(s) = start.take() {
-                    out.push(&value[s..i]);
-                }
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if let Some(s) = start {
-        out.push(&value[s..]);
-    }
-    out
-}
-
-/// A `box-shadow` list (`none` is empty). A shadow whose colour does not
-/// resolve is dropped, as a browser drops the declaration's colour.
-pub fn shadows(value: &str, dark: bool) -> Vec<Shadow> {
-    if value.trim() == "none" {
-        return Vec::new();
-    }
-    theme_css::args(value)
-        .into_iter()
-        .filter_map(|one| {
-            let mut inset = false;
-            let mut lengths = Vec::new();
-            let mut color = None;
-            for w in words(one) {
-                if w == "inset" {
-                    inset = true;
-                } else if let Some(v) = px(w) {
-                    lengths.push(v);
-                } else {
-                    color = theme_css::color(w, &|_| None, dark);
-                }
-            }
-            let at = |i: usize| lengths.get(i).copied().unwrap_or(0.0);
-            (lengths.len() >= 2).then(|| Shadow {
-                inset,
-                x: at(0),
-                y: at(1),
-                blur: at(2),
-                spread: at(3),
-                color: color.unwrap_or(Rgba(0, 0, 0, 255)),
-            })
-        })
-        .collect()
-}
-
-/// A `border` shorthand (`none`, or width, style and colour in any order).
-pub fn border(value: &str, dark: bool) -> Option<Stroke> {
-    let mut width = None;
-    let mut color = None;
-    let mut style_none = false;
-    for w in words(value) {
-        match w {
-            "none" | "hidden" => style_none = true,
-            "solid" | "dashed" | "dotted" | "double" => {}
-            w => match px(w) {
-                Some(v) => width = Some(v),
-                None => color = theme_css::color(w, &|_| None, dark),
-            },
-        }
-    }
-    let width = width.unwrap_or(3.0); // CSS `medium`
-    (!style_none && width > 0.0).then(|| Stroke {
-        width,
-        color: color.unwrap_or(Rgba(0, 0, 0, 255)),
-    })
-}
-
-/// Four box edges from a 1–4 value shorthand (top, right, bottom, left).
-pub fn edges(value: &str) -> Option<[f32; 4]> {
-    let v: Option<Vec<f32>> = words(value).into_iter().map(px).collect();
-    match v?.as_slice() {
-        [a] => Some([*a; 4]),
-        [a, b] => Some([*a, *b, *a, *b]),
-        [a, b, c2] => Some([*a, *b, *c2, *b]),
-        [a, b, c2, d] => Some([*a, *b, *c2, *d]),
-        _ => None,
-    }
-}
-
-fn stop(s: &str, dark: bool) -> Option<(Rgba, Option<f32>)> {
-    let s = s.trim();
-    if let Some((c, p)) = s.rsplit_once(' ') {
-        if let Some(Num::Percent(v)) = layout_css::number(p) {
-            return Some((theme_css::color(c, &|_| None, dark)?, Some(v / 100.0)));
-        }
-    }
-    Some((theme_css::color(s, &|_| None, dark)?, None))
-}
-
-/// Fills unpositioned stops evenly between their positioned neighbours.
-fn positions(raw: Vec<(Rgba, Option<f32>)>) -> Vec<Stop> {
-    let n = raw.len();
-    let given = |i: usize| match raw[i].1 {
-        None if i == 0 => Some(0.0),
-        None if i + 1 == n => Some(1.0),
-        position => position,
-    };
-    let spread = |i: usize| {
-        let prev = (0..i).rev().find(|&j| given(j).is_some())?;
-        let next = (i..n).find(|&j| given(j).is_some())?;
-        let (a, b) = (given(prev)?, given(next)?);
-        Some(a + (b - a) * (i - prev) as f32 / (next - prev) as f32)
-    };
-    // Positions never go backwards (CSS clamps each to the largest before).
-    let mut last = f32::MIN;
-    (0..n)
-        .map(|i| {
-            last = given(i).or_else(|| spread(i)).unwrap_or(0.0).max(last);
-            (raw[i].0, last)
-        })
-        .collect()
-}
-
-fn gradient(value: &str, dark: bool) -> Option<Gradient> {
-    let v = value.trim();
-    let stops = |parts: &[&str]| -> Option<Vec<Stop>> {
-        let stops: Option<Vec<_>> = parts.iter().map(|s| stop(s, dark)).collect();
-        stops.map(positions)
-    };
-    if let Some(inner) = theme_css::function(v, "linear-gradient") {
-        let parts = theme_css::args(inner);
-        let angle = match *parts.first()? {
-            a if a.ends_with("deg") => Some(a.trim_end_matches("deg").trim().parse().ok()?),
-            "to bottom" => Some(180.0),
-            "to top" => Some(0.0),
-            "to right" => Some(90.0),
-            "to left" => Some(270.0),
-            _ => None,
-        };
-        return Some(Gradient::Linear {
-            angle: angle.unwrap_or(180.0),
-            stops: stops(&parts[usize::from(angle.is_some())..])?,
-        });
-    }
-    let parts = theme_css::args(theme_css::function(v, "radial-gradient")?);
-    let (size, at) = parts.first()?.split_once(" at ")?;
-    let pair = |s: &str| {
-        let pct = |s: &str| match layout_css::number(s) {
-            Some(Num::Percent(v)) => Some(v / 100.0),
-            _ => None,
-        };
-        match s.split_whitespace().collect::<Vec<_>>()[..] {
-            [x, y] => Some((pct(x)?, pct(y)?)),
-            _ => None,
-        }
-    };
-    Some(Gradient::Radial {
-        radii: pair(size)?,
-        at: pair(at)?,
-        stops: stops(&parts[1..])?,
-    })
-}
-
-/// A `background` value: comma-separated layers, the last of which may be
-/// a colour. A gradient of one colour (`linear-gradient(c, c)`, the
-/// islands' "flat material" idiom) is that colour.
-pub fn background(value: &str, dark: bool) -> Option<Background> {
-    let layers = theme_css::args(value);
-    let mut out = Background::solid(Rgba(0, 0, 0, 0));
-    let mut flat: Vec<Rgba> = Vec::new();
-    for (i, layer) in layers.iter().enumerate() {
-        let last = i + 1 == layers.len();
-        if let Some(c) = theme_css::color(layer, &|_| None, dark) {
-            if last {
-                out.color = c;
-            } else {
-                return None; // a colour before the last layer is invalid CSS
-            }
-            continue;
-        }
-        let g = gradient(layer, dark)?;
-        match &g {
-            Gradient::Linear { stops, .. }
-                if stops.windows(2).all(|w| w[0].0 == w[1].0) && out.layers.is_empty() =>
-            {
-                flat.push(stops.first()?.0)
-            }
-            _ => out.layers.push(g),
-        }
-    }
-    // Flat layers paint over the colour, topmost first.
-    for c in flat.into_iter().rev() {
-        out.color = over_any(c, out.color);
-    }
-    Some(out)
-}
-
-/// `top` over `bottom`, both possibly translucent (premultiplied over).
-pub fn over_any(top: Rgba, bottom: Rgba) -> Rgba {
-    let (at, ab) = (top.3 as f32 / 255.0, bottom.3 as f32 / 255.0);
-    let a = at + ab * (1.0 - at);
-    if a <= 0.0 {
-        return Rgba(0, 0, 0, 0);
-    }
-    let ch = |t: u8, b: u8| ((t as f32 * at + b as f32 * ab * (1.0 - at)) / a).round() as u8;
-    Rgba(
-        ch(top.0, bottom.0),
-        ch(top.1, bottom.1),
-        ch(top.2, bottom.2),
-        (a * 255.0).round() as u8,
-    )
-}
-
-/// A background reduced to one colour: its flat colour, or a gradient's
-/// average stop colour over it (only for surfaces drawn flat).
-fn flatten(bg: &Background) -> Rgba {
-    bg.layers.iter().rev().fold(bg.color, |acc, g| {
-        let stops = match g {
-            Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. } => stops,
-        };
-        stops.first().map(|s| over_any(s.0, acc)).unwrap_or(acc)
-    })
-}
-
 impl LayoutTokens {
     /// Resolves layout `requested` (Default when it is missing or broken)
     /// against `theme` for `ctx` and the window's backdrop settings.
@@ -1967,6 +1836,9 @@ impl LayoutTokens {
                     }
                     _ => None,
                 },
+                active_crumb_pill: r
+                    .var("layout-crumb-active-pill")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("focused")),
             }
         };
         let column_header = {
@@ -2195,13 +2067,87 @@ impl LayoutTokens {
                     girth,
                     len,
                     drag_len,
+                    dots: r
+                        .var("layout-split-grip-style")
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("dots")),
                 }),
             }
+        };
+        let cutout = r
+            .var_color("layout-cutout-frame")
+            .map(|frame_color| Cutout {
+                frame: frame_color,
+                fill_focused: r
+                    .var_color("layout-cutout-fill-focused")
+                    .unwrap_or(base_color),
+                fill_unfocused: r
+                    .var_color("layout-cutout-fill-unfocused")
+                    .unwrap_or(base_color),
+                edge: r.var_color("layout-cutout-edge").unwrap_or(CLEAR),
+                edge_width: r.var_px("layout-cutout-edge-width").unwrap_or(1.5),
+                shadow: r.var_color("layout-cutout-shadow").unwrap_or(CLEAR),
+                shadow_blur: r.var_px("layout-cutout-shadow-blur").unwrap_or(14.0),
+                shadow_dy: r.var_px("layout-cutout-shadow-dy").unwrap_or(2.0),
+                window_radius: r.var_px("layout-cutout-window-radius").unwrap_or(22.0),
+                surface_radius: r.var_px("layout-cutout-surface-radius").unwrap_or(16.0),
+                opening_radius: r.var_px("layout-cutout-opening-radius").unwrap_or(16.0),
+                notch_outer_radius: r.var_px("layout-cutout-notch-outer-radius").unwrap_or(12.0),
+                notch_inner_radius: r.var_px("layout-cutout-notch-inner-radius").unwrap_or(15.0),
+                notch_height: r.var_px("layout-cutout-notch-height").unwrap_or(38.0),
+                status_notch_height: r
+                    .var_px("layout-cutout-status-notch-height")
+                    .unwrap_or(32.0),
+                tab_raise: r.var_px("layout-cutout-tab-raise").unwrap_or(5.0),
+                tab_radius: r.var_px("layout-cutout-tab-radius").unwrap_or(14.0),
+                tab_fillet: r.var_px("layout-cutout-tab-fillet").unwrap_or(16.0),
+                strip_fill: r
+                    .var_color("layout-cutout-strip-fill")
+                    .unwrap_or(frame_color),
+                grip_rise: r.var_px("layout-cutout-grip-rise").unwrap_or(0.0),
+                grip_length: r.var_px("layout-cutout-grip-length").unwrap_or(0.0),
+            });
+        let var_eq = |name: &str, want: &str| {
+            // Only a cutout has notches to put them in.
+            let set = r.var(name).filter(|_| cutout.is_some());
+            set.is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
+        };
+        let placement = Placement {
+            address_bar: if var_eq("layout-place-address-bar", "notch") {
+                AddressBarPlace::TopLeftNotch
+            } else {
+                AddressBarPlace::TopRow
+            },
+            pane_title: if var_eq("layout-place-pane-title", "notch") {
+                PaneTitlePlace::TopLeftNotch
+            } else {
+                PaneTitlePlace::Edge
+            },
+            preview_header: if var_eq("layout-place-preview-header", "notch") {
+                PreviewHeaderPlace::TopLeftNotch
+            } else {
+                PreviewHeaderPlace::Inside
+            },
+            status_bar: if var_eq("layout-place-status-bar", "notch") {
+                StatusBarPlace::FocusedPaneBottomRightNotch
+            } else {
+                StatusBarPlace::BottomRow
+            },
+            single_tab_controls: if var_eq("layout-place-single-tab-controls", "notch") {
+                SingleTabControlsPlace::TopRightNotch
+            } else {
+                SingleTabControlsPlace::HoldTitleRow
+            },
+            tab_strip_extent: if var_eq("layout-tab-strip-extent", "tight") {
+                TabStripExtent::TightWhenNoControls
+            } else {
+                TabStripExtent::FullWidth
+            },
         };
         let title_raise = r.var_px("layout-title-raise").unwrap_or(0.0);
         let title_raise = title_raise.clamp(0.0, 24.0);
         // A raised title stands on its pane's box.
         let flat_split = frame.is_none()
+            && cutout.is_none()
             && title_raise <= 0.0
             && [&split_pane, &split_active, &split_hover]
                 .iter()
@@ -2210,10 +2156,14 @@ impl LayoutTokens {
             id: def.id.clone(),
             base: def.base,
             gap: r.px(&[MAIN], "gap").unwrap_or(0.0),
-            pane_divider: match (islands, flat_split) {
-                (true, _) => 8.0,
-                (false, true) => 0.0,
-                (false, false) => 6.0,
+            pane_divider: if cutout.is_some() {
+                r.var_px("pane-divider-size").unwrap_or(16.0)
+            } else {
+                match (islands, flat_split) {
+                    (true, _) => 8.0,
+                    (false, true) => 0.0,
+                    (false, false) => 6.0,
+                }
             },
             flat_split,
             inset,
@@ -2229,6 +2179,7 @@ impl LayoutTokens {
             preview,
             miller,
             miller_fill: r.fill(&[region!("miller")]),
+            miller_caps: r.caps(&[region!("miller-header")]),
             hoists_miller: islands,
             title_raise,
             scm: r.panel(&[SCM]),
@@ -2252,6 +2203,8 @@ impl LayoutTokens {
                 .unwrap_or(32.0)
                 .clamp(20.0, 64.0),
             frame,
+            cutout,
+            placement,
             icons,
             chrome_mono,
             text_mono,
@@ -2680,6 +2633,7 @@ mod tests {
                 girth: 3.0,
                 len: 24.0,
                 drag_len: 48.0,
+                dots: false,
             })
         );
         // The terminal counter-zooms (#419): its outline and shadows stay
@@ -3433,5 +3387,105 @@ mod tests {
         assert_eq!(dark.highlight, Some(Rgba(255, 255, 255, 10)));
         let terminal = tokens_premium(TERMINAL_ID, "light", true).address_bar;
         assert_eq!(terminal.highlight, None);
+    }
+
+    #[test]
+    fn frame_resolves_cutout_tokens_placement_compact_and_user_extends() {
+        let light = tokens(FRAME_ID, "light", CTX);
+        assert_eq!(light.base, Base::Frame);
+        assert!(!light.flat_split);
+        assert_eq!(light.gap, 14.0);
+        assert_eq!(light.pane_divider, 16.0);
+        assert_eq!(light.inset, [14.0; 4]);
+        assert!(light.address_bar.active_crumb_pill);
+        assert!(light.split_divider.grip.as_ref().is_some_and(|g| g.dots));
+        assert_eq!(light.placement.address_bar, AddressBarPlace::TopLeftNotch);
+        assert_eq!(light.placement.pane_title, PaneTitlePlace::TopLeftNotch);
+        assert_eq!(
+            light.placement.preview_header,
+            PreviewHeaderPlace::TopLeftNotch
+        );
+        assert_eq!(
+            light.placement.status_bar,
+            StatusBarPlace::FocusedPaneBottomRightNotch
+        );
+        assert_eq!(
+            light.placement.single_tab_controls,
+            SingleTabControlsPlace::TopRightNotch
+        );
+        assert_eq!(
+            light.placement.tab_strip_extent,
+            TabStripExtent::TightWhenNoControls
+        );
+        let c = light.cutout.expect("frame sets cutout tokens");
+        assert_eq!(c.frame.3, 255, "frame surface is solid");
+        assert_eq!(c.opening_radius, 16.0);
+        assert_eq!(c.notch_outer_radius, 12.0);
+        assert_eq!(c.notch_inner_radius, 15.0);
+        assert_eq!(c.notch_height, 38.0);
+        assert_eq!(c.status_notch_height, 32.0);
+        assert_eq!(c.edge_width, 1.5);
+        assert!(c.edge.3 > 0);
+        assert!(c.shadow.3 > 0);
+
+        // Dark theme derives dark solid frame and distinct focused/unfocused fills.
+        let dark = tokens(FRAME_ID, "dark", CTX);
+        let dc = dark.cutout.expect("dark cutout");
+        assert_eq!(dc.frame.3, 255);
+        assert!(dc.frame.0 < 80, "dark frame should be dark: {:?}", dc.frame);
+        assert_ne!(dc.fill_focused, dc.fill_unfocused);
+
+        // Compact density tightens notches and radii.
+        let compact_ctx = Context::opaque(true, 1.0, true);
+        let compact = tokens(FRAME_ID, "light", compact_ctx);
+        let cc = compact.cutout.expect("compact cutout");
+        assert_eq!(cc.notch_height, 32.0);
+        assert_eq!(cc.status_notch_height, 26.0);
+        assert_eq!(cc.opening_radius, 12.0);
+
+        // Translucent material makes openings see-through while frame stays solid.
+        let mat_ctx = Context {
+            material: Some(Material::Vibrancy),
+            ..CTX
+        };
+        let mat = tokens(FRAME_ID, "light", mat_ctx);
+        let mc = mat.cutout.expect("material cutout");
+        assert_eq!(mc.frame.3, 255, "frame stays solid under material");
+        assert!(mc.fill_focused.3 < 255, "focused glass is translucent");
+        assert!(
+            mc.fill_unfocused.3 < mc.fill_focused.3,
+            "focused glass is more solid than unfocused"
+        );
+        assert!(mc.strip_fill.3 < 255, "tab strip is translucent glass");
+
+        // User layout with @extends frame inherits Frame's cutout and placement.
+        let user_css =
+            "/*\n * @name Wide Frame\n * @extends frame\n */\n:root { --layout-gap: 20px; }\n";
+        let cat = LayoutCatalog::new(&[("wide-frame.css".into(), user_css.into())]);
+        let themes = crate::domain::theme::ThemeCatalog::new(&[]);
+        let def = themes.resolve("light", false);
+        let lookup = |n: &str| themes.lookup_for(def, n, true);
+        let vars = ThemeVars {
+            id: &def.id,
+            dark: def.dark,
+            premium: true,
+            lookup: &lookup,
+        };
+        let user = LayoutTokens::resolve(&cat, "wide-frame.css", &vars, CTX, NO_BACKDROP);
+        assert_eq!(user.base, Base::Frame);
+        assert_eq!(user.gap, 20.0);
+        assert!(user.cutout.is_some());
+        assert_eq!(
+            user.placement.status_bar,
+            StatusBarPlace::FocusedPaneBottomRightNotch
+        );
+
+        // Without a cutout there is no notch to put anything in.
+        let notches = "/*\n * @name Notches\n * @extends default\n */\n:root { \
+                       --layout-place-address-bar: notch; \
+                       --layout-place-single-tab-controls: notch; }\n";
+        let cat = LayoutCatalog::new(&[("notches.css".into(), notches.into())]);
+        let flat = LayoutTokens::resolve(&cat, "notches.css", &vars, CTX, NO_BACKDROP);
+        assert_eq!(flat.placement, Placement::default());
     }
 }

@@ -3169,6 +3169,17 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
         listed,
         [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]
     );
+    let (field, first) = with_window(cx, &fx, |w, _| {
+        let of = |id: gpui_kit::ElementId| w.find(id).bounds();
+        (
+            of("address-bar-edit".into()),
+            of(("suggestion", 0usize).into()),
+        )
+    });
+    assert!(
+        first.top() >= field.bottom(),
+        "the list hangs below the text being typed: {field:?} {first:?}"
+    );
     keys(cx, &fx, "down");
     keys(cx, &fx, "down");
     keys(cx, &fx, "tab");

@@ -136,6 +136,7 @@ impl WorkspaceView {
     /// floats it as an island under the panes, inset like them (#1651).
     pub(super) fn render_terminal(
         &self,
+        frame_bottom: [Pixels; 2],
         tk: &crate::ui::theme::Tokens,
         lt: &crate::domain::layout::LayoutTokens,
         cx: &App,
@@ -159,28 +160,60 @@ impl WorkspaceView {
                 .mb(tk.px(bottom))
                 .ml(tk.px(left))
         };
-        let island =
-            // The panel counter-zooms itself (#419), so its outline and
-            // shadows stay their CSS size (`Panel::counter_zoomed`).
-            crate::ui::layout::panel(
-                frame,
-                &lt.terminal.counter_zoomed(tk.scale),
+        let island = if let Some(cutout) = lt.cutout {
+            let open = crate::ui::cutout::opening(
+                "terminal-cutout",
+                cutout,
+                false,
                 lt.app.color,
+                Default::default(),
+                Default::default(),
+                panel.clone().into_any_element(),
                 tk,
             )
-            .child(panel.clone());
-        let island = match &lt.frame {
-            Some(frame) => {
-                let text = FrameText {
-                    title: "Terminal".into(),
-                    icon: Some(Picture::Shell),
-                    ..Default::default()
-                };
-                place(crate::ui::layout::framed(island, frame, text, tk, cx))
+            .flex_none();
+            div()
+                .flex_none()
+                .border_t(tk.px(top))
+                .border_r(tk.px(right))
+                .border_b(tk.px(bottom))
+                .border_l(tk.px(left))
+                .rounded_bl(frame_bottom[0])
+                .rounded_br(frame_bottom[1])
+                .border_color(crate::ui::theme::hsla(cutout.frame))
+                .child(
+                    div()
+                        .id("terminal-island")
+                        .test_support()
+                        .flex_none()
+                        .child(open),
+                )
+                .into_any_element()
+        } else {
+            let island =
+                // The panel counter-zooms itself (#419), so its outline and
+                // shadows stay their CSS size (`Panel::counter_zoomed`).
+                crate::ui::layout::panel(
+                    frame,
+                    &lt.terminal.counter_zoomed(tk.scale),
+                    lt.app.color,
+                    tk,
+                )
+                .child(panel.clone());
+            match &lt.frame {
+                Some(frame) => {
+                    let text = FrameText {
+                        title: "Terminal".into(),
+                        icon: Some(Picture::Shell),
+                        ..Default::default()
+                    };
+                    place(crate::ui::layout::framed(island, frame, text, tk, cx))
+                }
+                None => place(div()).child(island),
             }
-            None => place(div()).child(island),
+            .into_any_element()
         };
-        Some(island.into_any_element())
+        Some(island)
     }
 
     /// Ends the sidebar's drag and every pane's inline-panel drag where

@@ -2709,3 +2709,303 @@ fn a_narrow_window_shrinks_the_miller_island_before_the_list(cx: &mut TestAppCon
         assert!(pane.size.width >= px(200.), "{case}");
     }
 }
+
+/// #2628: Frame hides the tab strip for a lone tab even with window controls
+/// on, placing the controls in the top-right notch, the address bar in the
+/// top-left notch, and the status bar in the bottom-right notch. Opening a
+/// second tab reveals the tab strip and moves window controls up to it.
+#[gpui_kit::test]
+fn frame_places_address_bar_status_bar_and_single_tab_controls_in_notches(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_window_controls = true;
+        s.show_status_bar = true;
+        s.show_address_bar = true;
+    });
+    assert!(
+        find(cx, &fx, "title-bar").is_none(),
+        "one tab in Frame hides the title bar even with window controls on"
+    );
+    let pane = get(cx, &fx, "pane-column");
+    let nav = get(cx, &fx, "nav-bar");
+    let status = get(cx, &fx, "status-bar");
+    assert!(
+        nav.top() >= pane.top() - px(1.) && nav.left() >= pane.left() - px(1.),
+        "nav bar sits inside the pane's top-left notch: nav={nav:?} pane={pane:?}"
+    );
+    assert!(
+        nav.size.width < pane.size.width * 0.85,
+        "nav bar hugs its contents instead of spanning the full pane: nav={nav:?} pane={pane:?}"
+    );
+    assert!(
+        status.bottom() <= pane.bottom() + px(1.) && status.right() <= pane.right() + px(1.),
+        "status bar sits in the focused pane's bottom-right notch: status={status:?} pane={pane:?}"
+    );
+    let ctrls = get(cx, &fx, "window-controls");
+    assert!(
+        ctrls.top() >= pane.top() - px(1.) && ctrls.right() <= pane.right() + px(1.),
+        "single-tab controls sit in the pane's top-right notch: ctrls={ctrls:?} pane={pane:?}"
+    );
+
+    // Editing the address bar in notch mode keeps a usable input width.
+    run(cx, &fx, CommandId::FocusAddressBar);
+    settle(cx, &fx);
+    let edit = get(cx, &fx, "address-bar-edit");
+    assert!(
+        edit.size.width >= px(200.),
+        "notch address edit field keeps a usable width: {edit:?}"
+    );
+    cx.dispatch_keystroke(fx.handle, gpui_kit::Keystroke::parse("escape").unwrap());
+    settle(cx, &fx);
+
+    // Opening a second tab reveals the tab strip and moves window controls to it.
+    run(cx, &fx, CommandId::NewTab);
+    settle(cx, &fx);
+    let bar = find(cx, &fx, "title-bar").expect("two tabs show the tab strip");
+    let ctrls = get(cx, &fx, "window-controls");
+    assert!(
+        ctrls.bottom() <= bar.bottom() + px(2.),
+        "with two tabs, window controls move up to the tab strip: ctrls={ctrls:?} bar={bar:?}"
+    );
+}
+
+/// #2628: In split panes, Frame's status bar notch lives on the focused pane
+/// and moves with focus.
+#[gpui_kit::test]
+fn frame_moves_status_notch_with_focus_in_split_panes(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_status_bar = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    settle(cx, &fx);
+    let status_right = get(cx, &fx, "status-bar");
+    // After SplitRight the right pane is focused, so the status bar sits on the right half.
+    assert!(
+        status_right.left() > px(500.),
+        "focused right pane holds the status notch: {status_right:?}"
+    );
+    run(cx, &fx, CommandId::FocusNextPane);
+    settle(cx, &fx);
+    let status_left = get(cx, &fx, "status-bar");
+    assert!(
+        status_left.right() < status_right.right() - px(100.),
+        "status notch moves to the left pane on focus change: left={status_left:?} right={status_right:?}"
+    );
+}
+
+/// #2628: With the address bar hidden in split panes, Frame shows folder titles
+/// in the top-left notches, and preview headers sit in the preview's notch.
+#[gpui_kit::test]
+fn frame_shows_titles_and_preview_header_in_notches(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_address_bar = false;
+        s.show_folder_title = true;
+        s.show_preview_pane = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "nav-bar").is_none());
+    let preview = get(cx, &fx, "preview-dock");
+    let header = get(cx, &fx, "preview-header");
+    assert!(
+        header.top() <= preview.top() + px(2.),
+        "the preview header sits in its notch: {header:?} {preview:?}"
+    );
+}
+
+/// #2628: in a narrow split the address bar ends before the window's buttons
+/// and still shows the folder it is in.
+#[gpui_kit::test]
+fn frame_address_bar_gives_way_to_the_window_controls(cx: &mut TestAppContext) {
+    for window in [800., 900.] {
+        let fx = fixture_with(cx, window, "frame", |s| {
+            s.zoom_level = 100.;
+            s.show_window_controls = true;
+            s.show_address_bar = true;
+        });
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        let docs = explorer_gpui::domain::wire::to_wire(&root.join("Documents"));
+        cx.update(|cx| {
+            let pane = fx.ws.read(cx).active_pane();
+            pane.update(cx, |p, cx| p.navigate(&docs, cx));
+        });
+        run(cx, &fx, CommandId::SplitRight);
+        settle(cx, &fx);
+        let controls = get(cx, &fx, "window-controls");
+        let (bars, last) = cx
+            .update_window(fx.handle, |_, w, _| {
+                let bars: Vec<_> = (w.find_all("nav-bar").iter())
+                    .map(|bar| bar.bounds())
+                    .collect();
+                let last = (0..32)
+                    .flat_map(|i| w.find_all(SharedString::from(format!("crumb-{i}"))))
+                    .map(|crumb| crumb.bounds())
+                    .max_by(|a, b| a.right().partial_cmp(&b.right()).unwrap())
+                    .expect("a crumb");
+                (bars, last)
+            })
+            .unwrap();
+        let case = format!("{window}: {bars:?} {last:?} {controls:?}");
+        assert_eq!(bars.len(), 2, "{case}");
+        assert!(bars.iter().all(|b| b.right() <= controls.left()), "{case}");
+        assert!(last.size.width >= px(40.), "{case}");
+        assert!(last.right() <= controls.left(), "{case}");
+
+        // So does the field for typing a path.
+        run(cx, &fx, CommandId::FocusAddressBar);
+        settle(cx, &fx);
+        let edit = get(cx, &fx, "address-bar-edit");
+        assert!(edit.size.width >= px(100.), "{case} {edit:?}");
+        assert!(edit.right() <= controls.left(), "{case} {edit:?}");
+    }
+}
+
+/// #2628: With inline Miller columns enabled in Frame, both the Miller column
+/// and the main file list keep non-zero height inside the cutout overlay.
+#[gpui_kit::test]
+fn frame_miller_columns_render_visible_openings(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.miller_layers = 1;
+        s.show_preview_pane = true;
+    });
+    settle(cx, &fx);
+    let pane = get(cx, &fx, "explorer-pane");
+    assert!(
+        pane.size.height > px(200.),
+        "pane with inline Miller keeps full height: {pane:?}"
+    );
+    let miller = find(cx, &fx, "miller-col-1-0").expect("Miller column renders");
+    assert!(
+        miller.size.height > px(200.) && miller.size.width > px(80.),
+        "Miller column opening is visible: {miller:?}"
+    );
+    let header = find(cx, &fx, "details-header").expect("Details column header renders");
+    assert!(
+        header.size.height > px(10.) && header.left() >= miller.right() - px(1.),
+        "file list opening sits beside the Miller column: header={header:?} miller={miller:?}"
+    );
+}
+
+/// #2628: a status bar wider than the file list keeps off the columns
+/// beside it.
+#[gpui_kit::test]
+fn frame_status_bar_keeps_off_the_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 700., "frame", |s| {
+        s.zoom_level = 100.;
+        s.miller_layers = 2;
+        s.show_status_bar = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::SelectAll);
+    settle(cx, &fx);
+    let status = get(cx, &fx, "status-bar");
+    let columns = cx
+        .update_window(fx.handle, |_, w, _| {
+            (0..8)
+                .flat_map(|i| (0..3).map(move |c| format!("miller-col-{i}-{c}")))
+                .flat_map(|id| w.find_all(SharedString::from(id)))
+                .map(|column| column.bounds().right())
+                .max_by(|a, b| a.partial_cmp(b).unwrap())
+                .expect("the columns show")
+        })
+        .unwrap();
+    assert!(status.left() >= columns, "{status:?} {columns:?}");
+}
+
+/// #2628: Frame's status notch says when tiles hide their names, as the other
+/// layouts' status bar does (#2262).
+#[gpui_kit::test]
+fn frame_says_that_tiles_hide_their_names(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.tile_names = false;
+    });
+    // Only a folder with pictures hides them.
+    fs::write(fx._dir.path().join("Pictures/photo.png"), "x").unwrap();
+    let pictures = explorer_gpui::domain::wire::canonicalize(fx._dir.path().join("Pictures"));
+    let pictures = explorer_gpui::domain::wire::to_wire(&pictures.unwrap());
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        pane.update(cx, |p, cx| p.navigate(&pictures, cx));
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    settle(cx, &fx);
+    let status = get(cx, &fx, "status-bar");
+    let hint = get(cx, &fx, "status-names-hidden");
+    assert!(status.contains(&hint.center()), "{hint:?} {status:?}");
+}
+
+/// #2628: in Frame the breadcrumbs give way to an open filter, which keeps
+/// its width.
+#[gpui_kit::test]
+fn frame_breadcrumbs_make_room_for_the_filter(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 900., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_address_bar = true;
+    });
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+    let deep = root.join("Documents/a long folder name/another long folder name/the last one");
+    fs::create_dir_all(&deep).unwrap();
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        let deep = explorer_gpui::domain::wire::to_wire(&deep);
+        pane.update(cx, |p, cx| p.navigate(&deep, cx));
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::FilterCurrentDir);
+    settle(cx, &fx);
+    let filter = get(cx, &fx, "filter-bar");
+    let crumbs = get(cx, &fx, "breadcrumbs");
+    assert!(filter.size.width >= px(219.), "{filter:?}");
+    assert!(crumbs.right() <= filter.left(), "{crumbs:?} {filter:?}");
+}
+
+/// Opens `name` from the fixture and clicks the crumb of the folder it shows.
+fn click_current_crumb(cx: &mut TestAppContext, fx: &Fixture, folder: &str) {
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        pane.update(cx, |p, cx| p.navigate(folder, cx));
+    });
+    settle(cx, fx);
+    let current = (0..32)
+        .map(|i| SharedString::from(format!("crumb-{i}")))
+        .rfind(|id| find(cx, fx, id.clone()).is_some())
+        .expect("a crumb");
+    cx.update_window(fx.handle, |_, w, cx| w.click(current, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// #2628: Frame's address bar is as wide as its crumbs, so the folder you are
+/// in is what opens it for typing. Other layouts have bar to press beside the
+/// crumbs, and there that crumb stays a link.
+#[gpui_kit::test]
+fn frame_types_a_path_from_a_click_on_the_current_folder(cx: &mut TestAppContext) {
+    for layout in [FLOATING_ISLANDS_ID, "frame"] {
+        let fx = fixture_with(cx, 1100., layout, |s| {
+            s.zoom_level = 100.;
+            s.show_address_bar = true;
+        });
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        let wire = |name: &str| explorer_gpui::domain::wire::to_wire(&root.join(name));
+        let (documents, pictures) = (wire("Documents"), wire("Pictures"));
+        click_current_crumb(cx, &fx, &documents);
+        let typing = find(cx, &fx, "address-bar-edit").is_some();
+        assert_eq!(typing, layout == "frame", "{layout}");
+        if !typing {
+            continue;
+        }
+        // The path is selected, so typing replaces it.
+        cx.simulate_input(fx.handle, &pictures);
+        settle(cx, &fx);
+        cx.simulate_keystrokes(fx.handle, "enter");
+        settle(cx, &fx);
+        let shown = fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        });
+        assert_eq!(shown, pictures);
+    }
+}

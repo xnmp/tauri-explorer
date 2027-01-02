@@ -103,8 +103,13 @@ pub(super) struct TabStrip {
     narrow: Cell<bool>,
     /// The active tab and the tab viewport as this frame's prepaint laid
     /// them out, for the island seam painted under them.
-    active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The open tab is the first and stands at the strip's start, where a
+    /// cutout layout joins it to the window's edge.
+    pub(super) first_joined: Cell<bool>,
+    /// The `+` (or search) button's bounds, for a tight cutout tab strip's right end.
+    pub(super) strip_end_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A split tab's inline rename (`.tab-rename-input`, #228).
     rename: Option<TabRename>,
     /// A tab's open context menu (`WindowTabMenu.svelte`).
@@ -1246,9 +1251,10 @@ impl WorkspaceView {
     /// Whether the tab strip shows. A file picker has a header in its place.
     pub(super) fn shows_tab_strip(&self, cx: &App) -> bool {
         let app = AppState::get(cx);
+        let controls_hold = !crate::ui::layout::single_tab_controls_in_notch(cx);
         let held_open = titlebar::title_row_held_open(
             self.integrated_title_bar,
-            app.settings.show_window_controls,
+            controls_hold && app.settings.show_window_controls,
             app.window_os.is_mac(),
         );
         self.file_picker.is_none() && titlebar::show_tab_strip(self.model.tabs().len(), held_open)
@@ -1266,6 +1272,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let lt = crate::ui::layout::tokens(window, cx);
         let count = self.model.tabs().len();
         let shown = self.shows_tab_strip(cx);
         // Tabs opened or closed under a drag end it, as does the strip
@@ -1285,16 +1292,22 @@ impl WorkspaceView {
         // The layout's seam (`domain::layout::TabSeam`): its lead, the row
         // under the strip, and whether quads draw it (a flat seam) or the
         // island raster does (`ui::layout::raster_seam`).
-        let lt = crate::ui::layout::tokens(window, cx);
+        let cutout_mode = lt.cutout.is_some();
         // Over a window material what lies beneath a title is see-through,
         // so no overlay colour can fade into it (`tab_title`), and so it is
         // over a wallpaper where the tabs stand on the bare body (Terminal).
         let faded = crate::ui::layout::window_material(window, cx).is_none()
-            && !(lt.frame.is_some() && lt.backdrop.shown());
+            && !((lt.frame.is_some() || lt.cutout.is_some()) && lt.backdrop.shown());
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
-        let tab_h = lt.tab.tab_height;
+        let tab_raise = Self::tab_raise(&lt, window, cx);
+        let tab_h = if lt.cutout.is_some() {
+            bar_h - tab_raise
+        } else {
+            lt.tab.tab_height
+        };
+        let active_tab_h = if lt.cutout.is_some() { bar_h } else { tab_h };
         let tab_mb = lt.tab.tab_margin_bottom;
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
@@ -1345,7 +1358,9 @@ impl WorkspaceView {
             .tab
             .titlebar
             .map_or(body, |t| crate::domain::layout::over_any(t, body));
-        let pane_fill = if raster {
+        let pane_fill = if let Some(c) = lt.cutout {
+            crate::ui::theme::hsla(c.frame)
+        } else if raster {
             crate::ui::theme::hsla(under_tab)
         } else if let Some(fill) = lt.tab.active_fill {
             crate::ui::theme::hsla(fill.over(body))
@@ -1354,7 +1369,9 @@ impl WorkspaceView {
             crate::ui::theme::hsla(body)
         };
         let filled = !raster && lt.tab.active_fill.is_some();
-        let strip = if raster {
+        let strip = if let Some(c) = lt.cutout {
+            c.strip_fill.over(body)
+        } else if raster {
             lt.tab.shade.over(under_tab)
         } else if lt.tab.shade.3 > 0 {
             tk.t.tab_strip_shade()
@@ -1418,7 +1435,8 @@ impl WorkspaceView {
                     .flex_none()
                     .items_center()
                     .gap(tk.px(8.))
-                    .h(tk.px(tab_h))
+                    .when(!selected, |d| d.h(tk.px(tab_h)))
+                    .when(selected, |d| d.h(tk.px(active_tab_h)))
                     .mb(tk.px(tab_mb))
                     .when_some(mono_font.clone(), |d, f| d.font_family(f))
                     .text_size(tk.text_px(12.))
@@ -1712,6 +1730,8 @@ impl WorkspaceView {
             .collect();
 
         let scroll = self.strip_scroll(scale);
+        let unmoved = shifts.first().is_none_or(|s| *s < 1.);
+        (self.tabs.first_joined).set(active == 0 && scroll < 1. && unmoved);
         // `.new-tab-btn` is 30px; the compact sheet's control height stands
         // in for its compact size.
         let btn_h = lt.tab.control_height.min(30.);
@@ -1820,7 +1840,7 @@ impl WorkspaceView {
         let viewport = div()
             .relative()
             .flex_none()
-            .when(raster, |d| {
+            .when(raster || cutout_mode, |d| {
                 d.child(
                     canvas(move |b, _, _| view_cell.set(Some(b)), |_, _, _, _| {})
                         .absolute()
@@ -1887,7 +1907,12 @@ impl WorkspaceView {
                 .flex_none()
                 .size(tk.px(btn_h))
                 .ml(tk.px(margin))
-                .mb(tk.px(2. + base_row))
+                .mb(tk.px(if cutout_mode {
+                    // Level with the tabs' titles.
+                    (bar_h - tab_raise - btn_h) / 2.
+                } else {
+                    2. + base_row
+                }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1911,12 +1936,14 @@ impl WorkspaceView {
             keys: keyed::Keys::Button,
             click: true,
         };
+        let end_cell = self.tabs.strip_end_bounds.clone();
         let new_tab = button("new-tab", 4.)
             .gtk_tooltip(match actions::shortcut(cx, CommandId::NewTab) {
                 Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
                 None => "New Tab".to_string(),
             })
             .relative()
+            .on_prepaint(move |b, _, _| end_cell.set(Some(b)))
             .child(match &tk.bevel {
                 Some(b) => bevel::glyph("plus", b, tk),
                 None => Icon::new(IconName::Plus)
@@ -1933,15 +1960,22 @@ impl WorkspaceView {
         );
         let search_open = self.tabs.search.is_some();
         let anchor = self.tabs.search_button.clone();
+        let end_cell_search = self.tabs.strip_end_bounds.clone();
         let search_button = g.search.then(|| {
             let el = button("tab-search-button", 0.)
                 .group("tab-search-button")
                 .when(search_open, |d| d.bg(pill))
                 .gtk_tooltip("Search open tabs")
                 .child(
-                    canvas(move |bounds, _, _| anchor.set(bounds), |_, _, _, _| {})
-                        .absolute()
-                        .size_full(),
+                    canvas(
+                        move |bounds, _, _| {
+                            anchor.set(bounds);
+                            end_cell_search.set(Some(bounds));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
                 )
                 .relative()
                 // `.tab-picker-btn`'s own chevron, in `--text-secondary`.
@@ -2033,8 +2067,13 @@ impl WorkspaceView {
         });
         let listeners = self.tab_drag_listeners(cx);
 
-        let seam = raster.then(|| self.seam_layer(&lt, tk));
-        let bar_fill = if raster {
+        let seam = match lt.cutout {
+            Some(cutout) => Some(self.cutout_strip(cutout, &lt, tk, window, cx)),
+            None => raster.then(|| self.seam_layer(&lt, tk)),
+        };
+        let bar_fill = if cutout_mode {
+            transparent_black()
+        } else if raster {
             // The raster paints the strip; the tab's hole shows the body or
             // titlebar surface composited over it (preserving translucency when
             // `body` is transparent over a window material).
@@ -2070,7 +2109,10 @@ impl WorkspaceView {
                 .bg(crate::ui::theme::hsla(b.light))
         }))
         .child(tab_area)
-        .children(window_chrome::controls(tk, window, cx))
+        .children(window_chrome::controls(tk, window, cx).map(|c| {
+            // In the strip, which a raised open tab leaves below the top.
+            div().flex_none().h_full().pt(tk.px(tab_raise)).child(c)
+        }))
         .test_support();
         Some(
             div()

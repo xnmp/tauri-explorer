@@ -359,6 +359,7 @@ impl PaneView {
         }
         let count = columns.len();
         let id = self.id;
+        let apart = lt.cutout.filter(|_| self.cutout.apart);
         // Inline, the pane's row resolved the width (a narrow pane shrinks
         // it, `domain::inline_panels`); in the island it is the preference.
         let width = rendered.unwrap_or_else(|| self.panel_width(Panel::Miller, cx));
@@ -380,7 +381,7 @@ impl PaneView {
             .when(!self.miller_hoisted && lt.cutout.is_none(), |d| {
                 d.border_r_1().border_color(tk.c(|t| t.divider))
             })
-            .when_some(lt.cutout, |d, c| {
+            .when_some(apart, |d, c| {
                 d.border_r(tk.px(super::cutout::PANEL_GAP))
                     .border_color(crate::ui::theme::hsla(c.frame))
             })
@@ -393,7 +394,7 @@ impl PaneView {
             )
             .children(columns.into_iter().enumerate().map(|(i, c)| {
                 let col = self.render_miller_column(i, i + 1 == count, c, tk, lt, window, cx);
-                if let Some(cutout) = lt.cutout {
+                if let Some(cutout) = apart {
                     if i + 1 < count {
                         return div()
                             .flex_1()
@@ -426,6 +427,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Column { spec, body } = column;
+        let apart = lt.cutout.filter(|_| self.cutout.apart);
         // Highlight the tree column's root header (#2647), more strongly when
         // the pane is in the root itself (which has no row).
         let is_tree = matches!(body, Body::Tree);
@@ -479,6 +481,16 @@ impl PaneView {
                 None => d
                     .bg(tk.c(|t| t.accent.mix_transparent(14.0)))
                     .text_color(tk.c(|t| t.accent)),
+            })
+            // In an opening shared with the files it lies in from the line
+            // beside it, as the entries do.
+            .when(lt.cutout.is_some() && apart.is_none(), |d| {
+                d.mx(tk.px(8.))
+                    .mt(tk.px(8.))
+                    .mb(tk.px(4.))
+                    .px(tk.px(9.))
+                    .py(tk.px(4.))
+                    .rounded(tk.radius(lt.row_style.radius))
             })
             // At the top of an island of their own, they turn its corners.
             .when_some(island, |d, r| {
@@ -570,7 +582,7 @@ impl PaneView {
             .relative()
             .overflow_hidden()
             .children(edge)
-            .when(!last && lt.cutout.is_none(), |d| {
+            .when(!last && apart.is_none(), |d| {
                 d.border_r_1().border_color(tk.c(|t| t.divider))
             })
             .child(header)
@@ -578,7 +590,7 @@ impl PaneView {
         // A drop on a column's background goes into that column's folder
         // (A:024, `miller-background`).
         let col = self.drop_into(column, spec.path, cx).into_any_element();
-        if let Some(cutout) = lt.cutout {
+        if let Some(cutout) = apart {
             crate::ui::cutout::opening(
                 SharedString::from(format!("miller-cutout-{id}-{i}")),
                 cutout,

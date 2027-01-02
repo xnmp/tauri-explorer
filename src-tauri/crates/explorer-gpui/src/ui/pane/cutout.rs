@@ -1,6 +1,8 @@
-//! A pane with panels inside it, on a layout of cutouts (Frame, #2628): each
-//! panel and the files get an opening of their own, and the notches the
-//! workspace draws over the whole pane cut into whichever lie under them.
+//! A pane with panels inside it, on a layout of cutouts (Frame, #2628). A
+//! lone pane's panels and files get an opening each, and the notches the
+//! workspace draws over the whole pane cut into whichever lie under them. In
+//! a split they share the pane's one opening, so that what belongs together
+//! stands together (#2700).
 
 use super::*;
 use crate::domain::inline_panels::Widths;
@@ -15,6 +17,10 @@ pub(super) const PANEL_GAP: f32 = 10.0;
 pub(crate) struct PaneCutout {
     pub has_top: bool,
     pub has_bottom: bool,
+    /// How tall the notches in the pane's top edge are, in design pixels.
+    pub top_height: f32,
+    /// Whether each panel has an opening of its own.
+    pub apart: bool,
     pub notches: NotchBounds,
 }
 
@@ -44,14 +50,21 @@ impl PaneView {
         window: &mut Window,
     ) -> Div {
         let frame = hsla(cutout.frame);
-        // The Miller columns' own width takes in the frame after them.
-        let scm_width = widths.scm.map_or(0.0, |w| w + PANEL_GAP);
-        let left = widths.miller.unwrap_or(0.0) + scm_width;
         let PaneCutout {
             has_top,
             has_bottom,
+            top_height,
+            apart,
             notches,
         } = &self.cutout;
+        let cutout = Cutout {
+            notch_height: *top_height,
+            ..cutout
+        };
+        // The Miller columns' own width takes in the frame after them.
+        let gap = if *apart { PANEL_GAP } else { 0.0 };
+        let scm_width = widths.scm.map_or(0.0, |w| w + gap);
+        let left = widths.miller.unwrap_or(0.0) + scm_width;
         if notches.before_files.replace(left) != left {
             crate::ui::redraw_after_frame(window);
         }
@@ -61,7 +74,8 @@ impl PaneView {
                 .flex()
                 .flex_col()
                 .when(*has_top, |d| {
-                    d.border_t(tk.px(cutout.notch_height)).border_color(frame)
+                    d.border_t(tk.px(cutout.notch_height))
+                        .border_color(if *apart { frame } else { transparent_black() })
                 })
                 .child(div().flex().flex_col().flex_1().min_h_0().child(el))
         };
@@ -69,6 +83,31 @@ impl PaneView {
             .top_left
             .get()
             .is_none_or(|b| f32::from(b.size.width) / tk.scale - left > NOTCH_PAD);
+        let reserve_top = notches.top_right.get().is_some() || *has_top && reaches_files;
+        if !apart {
+            // A line down the whole opening before each that follows another.
+            let line = tk.c(|t| t.divider);
+            let parted = miller.is_some();
+            return div()
+                .size_full()
+                .flex()
+                .children(miller.map(under_notch))
+                .children(scm.map(|scm| {
+                    (under_notch(scm.into_any_element()))
+                        .when(parted, |d| d.border_l_1().border_color(line))
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(line)
+                        .when(reserve_top, |d| d.pt(tk.px(cutout.notch_height)))
+                        .when(*has_bottom, |d| d.pb(tk.px(cutout.status_notch_height)))
+                        .child(main),
+                );
+        }
         let scm = scm.map(|scm| {
             let id = SharedString::from(format!("scm-cutout-{}", self.id));
             let none = (Default::default(), Default::default());
@@ -102,8 +141,9 @@ impl PaneView {
             NotchHints {
                 measured: Some(notches.clone()),
                 top_left_offset_x: left,
-                reserve_top: notches.top_right.get().is_some() || *has_top && reaches_files,
+                reserve_top,
                 reserve_bottom: *has_bottom,
+                ..Default::default()
             },
             main,
             tk,

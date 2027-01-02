@@ -80,6 +80,7 @@
   --layout-cutout-notch-outer-radius: 12px;
   --layout-cutout-notch-inner-radius: 15px;
   --layout-cutout-notch-height: 38px;
+  --layout-cutout-title-notch-height: 24px;
   --layout-cutout-status-notch-height: 32px;
   --layout-cutout-tab-raise: 5px;
   --layout-cutout-tab-radius: 14px;
@@ -112,6 +113,7 @@
   --layout-cutout-notch-outer-radius: 10px;
   --layout-cutout-notch-inner-radius: 12px;
   --layout-cutout-notch-height: 32px;
+  --layout-cutout-title-notch-height: 22px;
   --layout-cutout-status-notch-height: 26px;
   --layout-cutout-tab-raise: 4px;
   --layout-cutout-tab-radius: 11px;

@@ -74,6 +74,9 @@ pub struct OpeningNotches {
 pub struct NotchHints {
     /// The notches the parent drew over this opening.
     pub measured: Option<NotchBounds>,
+    /// Where to note this opening's own notches, for content that keeps
+    /// clear of them itself: a pane with panels beside its files.
+    pub panels: Option<NotchBounds>,
     /// Horizontal CSS-pixel width of sibling panels to the left of this opening
     /// under the shared top-left notch.
     pub top_left_offset_x: f32,
@@ -309,7 +312,8 @@ pub fn opening(
     let has_top = notches.top_left.is_some() || notches.top_right.is_some() || hints.reserve_top;
     let has_bottom = notches.bottom_right.is_some() || hints.reserve_bottom;
 
-    let measured = NotchBounds::default();
+    let clears_itself = hints.panels.is_some();
+    let measured = hints.panels.unwrap_or_default();
 
     let glass_fill = {
         let raw = if focused {
@@ -417,12 +421,12 @@ pub fn opening(
     .inset_0();
 
     // 3. Content container padded vertically to clear top/bottom notches.
-    let top_pad = if has_top {
+    let top_pad = if has_top && !clears_itself {
         tk.px(cutout.notch_height)
     } else {
         px(0.0)
     };
-    let bot_pad = if has_bottom {
+    let bot_pad = if has_bottom && !clears_itself {
         tk.px(cutout.status_notch_height)
     } else {
         px(0.0)
@@ -451,7 +455,7 @@ pub fn opening(
         )
         .child(overlay_layer);
 
-    attach_notches(el, cutout, notches, measured, false, tk)
+    attach_notches(el, cutout, notches, measured, clears_itself, tk)
 }
 
 fn paint_opening_overlay(

@@ -2861,6 +2861,95 @@ fn frame_shows_titles_and_preview_header_in_notches(cx: &mut TestAppContext) {
     );
 }
 
+/// #2699: a folder's title alone in Frame's top edge takes less of it than
+/// the address bar or the window's buttons do, with and without panels
+/// beside the files, and stays within its notch.
+#[gpui_kit::test]
+fn frame_files_start_higher_under_a_title_than_under_an_address_bar(cx: &mut TestAppContext) {
+    for miller in [0, 1] {
+        let mut top = |address: bool, controls: bool| {
+            let fx = fixture_with(cx, 1280., "frame", move |s| {
+                s.zoom_level = 100.;
+                s.miller_layers = miller;
+                s.show_address_bar = address;
+                s.show_window_controls = controls;
+            });
+            let pane = get(cx, &fx, "pane-column");
+            let first = match miller {
+                0 => "details-header".into(),
+                _ => {
+                    let pane = cx.read(|cx| fx.ws.read(cx).workspace().active_pane());
+                    format!("miller-col-{pane}-0")
+                }
+            };
+            let files = find(cx, &fx, SharedString::from(first)).unwrap().top() - pane.top();
+            if !address {
+                let id = format!(
+                    "pane-title-{}",
+                    cx.read(|cx| fx.ws.read(cx).workspace().active_pane())
+                );
+                let title = find(cx, &fx, SharedString::from(id)).expect("the title");
+                assert!(title.top() >= pane.top(), "{title:?} {pane:?}");
+                assert!(
+                    title.bottom() - pane.top() <= files,
+                    "{miller} {title:?} {pane:?} {files:?}"
+                );
+            }
+            f32::from(files)
+        };
+        let (title, address, buttons) = (top(false, false), top(true, false), top(false, true));
+        assert_eq!(address - title, 14., "{miller} Miller columns");
+        assert_eq!(buttons, address, "{miller} Miller columns");
+    }
+}
+
+/// #2700: in a split each of Frame's panes is one opening: its Miller
+/// column meets its files, and the strip between them still resizes it. A
+/// lone pane keeps them apart.
+#[gpui_kit::test]
+fn frame_miller_column_shares_its_panes_opening_in_a_split(cx: &mut TestAppContext) {
+    for address in [true, false] {
+        let fx = fixture_with(cx, 1600., "frame", move |s| {
+            s.zoom_level = 100.;
+            s.miller_layers = 1;
+            s.show_address_bar = address;
+        });
+        let gap = |cx: &mut TestAppContext, pane: u64| {
+            let column = SharedString::from(format!("miller-col-{pane}-0"));
+            let column = find(cx, &fx, column).expect("the Miller column");
+            let files = cx
+                .update_window(fx.handle, |_, w, _| {
+                    (w.find_all("details-header").iter())
+                        .map(|e| e.bounds())
+                        .filter(|b| b.left() >= column.right() - px(1.))
+                        .min_by(|a, b| a.left().partial_cmp(&b.left()).unwrap())
+                })
+                .unwrap()
+                .expect("its files");
+            (column, files, f32::from(files.left() - column.right()))
+        };
+        let (_, _, lone) = gap(cx, 1);
+        run(cx, &fx, CommandId::SplitRight);
+        for pane in [1, 2] {
+            let (column, files, split) = gap(cx, pane);
+            assert!(
+                near(px(lone - split), 9.),
+                "{lone} {split}: a line for the frame"
+            );
+            // The column runs on beside the status bar, to the pane's foot.
+            let frame = find(cx, &fx, SharedString::from(format!("pane-frame-{pane}"))).unwrap();
+            assert!(
+                near(frame.bottom(), column.bottom().into()),
+                "{frame:?} {column:?}"
+            );
+            // A title ends over the column, so the files start at the top.
+            if !address {
+                assert!(files.top() <= frame.top() + px(2.), "{frame:?} {files:?}");
+            }
+        }
+    }
+}
+
 /// #2628: in a narrow split the address bar ends before the window's buttons
 /// and still shows the folder it is in.
 #[gpui_kit::test]

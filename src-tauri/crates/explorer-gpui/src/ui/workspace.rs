@@ -1731,6 +1731,7 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
                 self.insert_pane(id, state, true, window, cx);
+                let was_active = self.model.active_pane();
                 if self.model.reinsert_pane(
                     record.tab_id,
                     &record.sibling_leaves,
@@ -1738,8 +1739,11 @@ impl WorkspaceView {
                     record.side,
                     record.ratio,
                 ) {
-                    self.focus_active(window, cx);
-                    self.persist_session(cx);
+                    let root = &self.model.active_tab().root;
+                    let beside = root
+                        .sibling_context(id)
+                        .map_or(vec![], |(leaves, ..)| leaves);
+                    self.show_split(&beside, was_active, window, cx);
                 } else {
                     self.remove_pane_entities(&[id]);
                 }
@@ -4641,6 +4645,37 @@ impl Render for WorkspaceView {
             (None, single_tab_controls)
         };
         let tr_pane = top_right_pane(&tab.root);
+        // Floating Islands hoists a lone pane's Miller columns into their
+        // own left island (`millerHoistedToIsland`, #434, #2634); a split
+        // keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
+        for id in &pane_ids {
+            let active = *id == active_id;
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
+                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
+                    && self.titles_itself(*id, &lt, cx));
+            let has_bottom = status_in_notch
+                && settings.show_status_bar
+                && active
+                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
+            // The window's buttons need the full height beside a title.
+            let controls = pane_controls.is_some() && (!split || *id == tr_pane);
+            let top_height = lt.cutout.map_or(0.0, |c| {
+                match self.titles_itself(*id, &lt, cx) && !controls {
+                    true => c.title_notch_height,
+                    false => c.notch_height,
+                }
+            });
+            self.panes[id].update(cx, |p, _| {
+                p.active = active;
+                p.miller_hoisted = hoist && active;
+                p.cutout.has_top = has_top;
+                p.cutout.has_bottom = has_bottom;
+                p.cutout.top_height = top_height;
+                p.cutout.apart = lt.cutout.is_some() && !split;
+            });
+        }
         let owner_view = cx.entity().downgrade();
         let dialog_pane = self.dialog_pane(cx);
         let mut heads: HashMap<PaneId, PaneHead> = if split {
@@ -4689,7 +4724,7 @@ impl Render for WorkspaceView {
             HashMap::from([(active_id, head)])
         };
         if !nav_shown {
-            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, &lt, window, cx);
+            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, window, cx);
         }
         let this = cx.weak_entity();
         let owner = SplitOwner {
@@ -4740,27 +4775,6 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // Floating Islands hoists a lone pane's Miller columns into their
-        // own left island (`millerHoistedToIsland`, #434, #2634); a split
-        // keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
-        for id in &pane_ids {
-            let active = *id == active_id;
-            let graph_shown = self.panes[id].read(cx).graph().is_some();
-            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
-                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
-                    && self.titles_itself(*id, &lt, cx));
-            let has_bottom = status_in_notch
-                && settings.show_status_bar
-                && active
-                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
-            self.panes[id].update(cx, |p, _| {
-                p.active = active;
-                p.miller_hoisted = hoist && active;
-                p.cutout.has_top = has_top;
-                p.cutout.has_bottom = has_bottom;
-            });
-        }
         let status = if status_in_notch {
             if settings.show_status_bar {
                 None

@@ -12,8 +12,8 @@ use crate::domain::thumbnails::{ThumbForm, ThumbKey};
 /// How a preview folder is painted (`FolderThumbnail.svelte`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PreviewPaint {
-    /// `.outlined-folder` (Minimal, Catppuccin): both panels stroked in the
-    /// folder colour, the front flap on the window background, no lip.
+    /// `.outlined-folder` (Minimal, Catppuccin): a bold outline and a faint
+    /// fill in the folder colour, the front flap on the window background.
     pub outline: bool,
     /// `--icon-folder`: the Git colour for a repository.
     pub folder: String,

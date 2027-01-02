@@ -709,8 +709,8 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
 /// `FolderThumbnail.svelte`'s two folder layers: filled (Material,
 /// Classic) the back panel is the shaded folder colour and the front flap
 /// the folder colour under a light lip; outlined (Minimal, Catppuccin) both
-/// are stroked in the folder colour, the back left open and the flap on the
-/// window background with no lip. A repository's glyph and a link's arrow
+/// have a bold outline in the folder colour and a faint fill of it, the
+/// flap's over the window background (#2707). A repository's glyph and a link's arrow
 /// lie on the flap.
 #[gpui_kit::test]
 fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
@@ -755,28 +755,22 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
     );
 
     let outlined = paint(true, FolderDecoration::None);
-    assert_eq!(
-        at(cx, back_layer_svg(&outlined), 24.0, 25.0).3,
-        0,
-        "an open back"
-    );
-    assert!(
-        near(at(cx, back_layer_svg(&outlined), 2.0, 25.0), folder, 2),
-        "its stroke"
-    );
-    assert!(near(
-        at(cx, front_layer_svg(&outlined), 24.0, 42.0),
-        surface,
-        2
-    ));
-    assert!(
-        near(at(cx, front_layer_svg(&outlined), 24.0, 38.6), surface, 2),
-        "no lip"
-    );
-    assert!(
-        near(at(cx, front_layer_svg(&outlined), 2.0, 41.0), folder, 2),
-        "its stroke"
-    );
+    let back = at(cx, back_layer_svg(&outlined), 24.0, 25.0);
+    assert!((1..64).contains(&back.3), "a faint fill: {back:?}");
+    let front = front_layer_svg(&outlined);
+    let flap = at(cx, front.clone(), 24.0, 36.5);
+    assert_eq!(flap.3, 255, "photos do not show through the flap");
+    assert!(near(flap, surface, 32), "faintly filled too: {flap:?}");
+    for (layer, x, y) in [
+        (back_layer_svg(&outlined), 4.0, 25.0),
+        (front.clone(), 4.0, 25.0),
+        (front, 24.0, 41.5),
+    ] {
+        assert!(
+            near(at(cx, layer, x, y), folder, 2),
+            "the outline at {x}, {y}"
+        );
+    }
 
     for outline in [false, true] {
         let (x, y, _) = RepositoryGlyph::thumbnail(outline).nodes()[2];

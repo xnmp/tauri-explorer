@@ -307,8 +307,18 @@ impl WorkspaceView {
         {
             self.panes[id].update(cx, |p, _| p.state.start_at_home(&at, from));
         }
-        let index = self.model.tabs().iter().position(|t| t.id == home);
-        if let Some(index) = index.filter(|_| in_place) {
+        self.close_home_tab(in_place.then_some(home), window, cx);
+    }
+
+    /// Closes the tab of the home screen something was opened from.
+    pub(super) fn close_home_tab(
+        &mut self,
+        home: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = home.and_then(|home| self.model.tabs().iter().position(|t| t.id == home));
+        if let Some(index) = index {
             self.close_tab_at(index, window, cx);
         }
     }

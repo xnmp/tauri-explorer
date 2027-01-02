@@ -30,6 +30,7 @@ pub const SIDEBAR_STYLE_OPTIONS: &[(&str, &str)] = &[
     ("names", "Icons with Names"),
     ("icons", "Icons Only"),
 ];
+pub const ADDRESS_BAR_STYLE_OPTIONS: &[(&str, &str)] = &[("full", "Full"), ("minimal", "Minimal")];
 pub const VIEW_OPTIONS: &[(&str, &str)] = &[
     ("details", "Details"),
     ("list", "List"),
@@ -48,3 +49,18 @@ pub const DOCK_OPTIONS: &[(&str, &str)] = &[
     ("top", "Top"),
     ("auto", "Auto"),
 ];
+
+/// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
+/// presets, plus the current count when it is another valid one, so it can
+/// show checked.
+pub fn recent_count_choices(current: usize) -> Vec<usize> {
+    let mut out = vec![3, 5, 10, 15, 20];
+    if current > 0
+        && current <= super::settings::RECENT_ITEMS_RANGE.1 as usize
+        && !out.contains(&current)
+    {
+        out.push(current);
+        out.sort_unstable();
+    }
+    out
+}

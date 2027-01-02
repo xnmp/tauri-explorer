@@ -220,6 +220,8 @@ struct PaneHead {
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
+    /// The minimal address bar, where the pane's raised title holds it.
+    crumbs: Option<AnyElement>,
     /// Folder title in the top-left notch when the address bar is hidden.
     title_notch: Option<AnyElement>,
     /// Single-tab window controls in the top-right notch.
@@ -345,7 +347,7 @@ pub struct WorkspaceView {
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The bookmark folder being named (#2426).
-    pub(crate) sidebar_rename: Option<sidebar::FolderRename>,
+    pub(crate) sidebar_rename: Option<sidebar::Rename>,
     /// The narrow sidebar's open card.
     pub(crate) sidebar_card: sidebar::Cards,
     /// The sidebar's resize handle: its drag, hover delay and focus.
@@ -1908,9 +1910,8 @@ impl WorkspaceView {
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
             OpenWorkspace => self.open_workspace_picker(window, cx),
-            // `workspace.open` and `workspace.saveQuick` both open the
-            // dialog on its list.
-            ManageWorkspaces | SaveWorkspace => self.open_workspaces(window, cx),
+            ManageWorkspaces => self.open_workspaces(false, window, cx),
+            SaveWorkspace => self.open_workspaces(true, window, cx),
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -2242,8 +2243,8 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// "Workspaces: Open..." (`workspace.openNamed`): a second menu listing
-    /// the saved workspaces; picking one restores its layout.
+    /// "Load Pane Layout..." (`workspace.openNamed`): a second menu listing
+    /// the saved layouts; picking one opens it.
     fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = AppState::get(cx)
             .store
@@ -2253,47 +2254,39 @@ impl WorkspaceView {
             .collect();
         self.open_option_picker(
             OptionPurpose::Workspace,
-            "Open workspace",
+            "Load pane layout",
             options,
             window,
             cx,
         );
     }
 
-    /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
-    /// tabs become the workspace's.
-    pub(crate) fn restore_workspace(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(saved) = AppState::get(cx)
-            .store
-            .workspaces
-            .iter()
-            .find(|w| w.id == id)
-            .map(|w| w.state.clone())
-        else {
+    /// Opens the saved layout `id` beside the active tab (#2656), or in the
+    /// place of a home screen. Its tab, if it is a split, has its name.
+    pub(crate) fn open_layout(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let layouts = &AppState::get(cx).store.workspaces;
+        let Some(layout) = layouts.iter().find(|w| w.id == id).cloned() else {
             return;
         };
-        self.replace_tabs(saved, window, cx);
-    }
-
-    /// Replaces every tab with `saved`'s (the old panes are released; a
-    /// closed pane of a replaced tab can no longer come back).
-    fn replace_tabs(&mut self, saved: SavedWindow, window: &mut Window, cx: &mut Context<Self>) {
-        if saved.tabs.is_empty() {
-            return;
-        }
+        self.finish_closing(window, cx);
         self.close_filter(cx);
         self.end_address_edit(window, cx);
-        let old = self.model.all_panes();
-        self.apply_saved_window(saved, window, cx);
-        self.remove_pane_entities(&old, cx);
-        // Tab ids restart with the new tabs: old records would name them.
-        self.closed_panes.clear();
-        self.tabs.clear_reveal();
+        let home = self.home_alone(cx).then(|| self.model.active_tab().id);
+        let first = self.model.active_index() + 1;
+        let single = layout.state.tabs.len() == 1;
+        for (i, tab) in layout.state.tabs.into_iter().enumerate() {
+            let (root, active, own) = self.materialize_saved_tab(tab, &[], true, window, cx);
+            let split = crate::domain::titlebar::can_rename_tab(root.panes().len());
+            let name = if single && split {
+                Some(layout.name.clone())
+            } else {
+                own
+            };
+            self.model.insert_tab_at(first + i, root, active);
+            self.model.set_tab_name(first + i, name);
+        }
+        self.model.activate_tab(first + layout.state.active_tab);
+        self.close_home_tab(home, window, cx);
         self.focus_active(window, cx);
         self.persist_session(cx);
         cx.notify();
@@ -2352,7 +2345,7 @@ impl WorkspaceView {
                 });
                 AppState::set_folder_tile_size(cx, &folder, size);
             }
-            OptionPurpose::Workspace => self.restore_workspace(id, window, cx),
+            OptionPurpose::Workspace => self.open_layout(id, window, cx),
         }
     }
 
@@ -2514,9 +2507,10 @@ impl WorkspaceView {
         view
     }
 
-    fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The saved layouts, or only the form that saves one.
+    fn open_workspaces(&mut self, saving: bool, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        let new = |w: &mut Window, cx: &mut Context<_>| WorkspacesView::new(me, w, cx);
+        let new = |w: &mut Window, cx: &mut Context<_>| WorkspacesView::new(me, saving, w, cx);
         self.open_dialog(Overlay::Workspaces, new, window, cx);
     }
 
@@ -2769,6 +2763,20 @@ impl WorkspaceView {
     }
 
     // ── Address bar ───────────────────────────────────────────────────────
+
+    /// A press on pane `id`'s address. Minimal crumbs are its title too: in
+    /// another pane than the active one it goes to that pane first.
+    fn press_address(id: PaneId, this: WeakEntity<Self>) -> keyed::Press {
+        std::rc::Rc::new(move |window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                let there = id == this.model.active_pane() || !this.minimal_address(id, cx);
+                this.activate_pane(id, window, cx);
+                if there {
+                    this.begin_address_edit(window, cx);
+                }
+            });
+        })
+    }
 
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.active_pane().read(cx).state.path().to_string();
@@ -3188,9 +3196,15 @@ impl WorkspaceView {
         lt.frame.is_none() && self.titles_pane(id, cx) && !self.shows_address_bar(id, cx)
     }
 
+    /// Whether pane `id`'s minimal address bar is in its raised title.
+    fn raises_address(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> bool {
+        lt.title_raise > 0. && lt.frame.is_none() && self.minimal_address(id, cx)
+    }
+
     /// The title raised on pane `id`'s edge, where the layout has them so.
     fn pane_title(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> Option<PaneTitle> {
-        let shown = lt.title_raise > 0. && self.titles_itself(id, lt, cx);
+        let shown = self.raises_address(id, lt, cx)
+            || lt.title_raise > 0. && self.titles_itself(id, lt, cx);
         shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill(cx)))
     }
 
@@ -3208,7 +3222,9 @@ impl WorkspaceView {
         let shown = lt.title_raise <= 0.
             && lt.placement.pane_title != crate::domain::layout::PaneTitlePlace::TopLeftNotch
             && self.titles_itself(id, lt, cx);
-        shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
+        shown.then(|| {
+            pane_title::row(self.title_name(id, this, active, None, cx), tk).into_any_element()
+        })
     }
 
     /// The names of `panes`, one tab's: those that would read the same say
@@ -3250,10 +3266,13 @@ impl WorkspaceView {
         id: PaneId,
         this: &WeakEntity<Self>,
         active: bool,
+        crumbs: Option<AnyElement>,
         cx: &App,
     ) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
         let name = self.pane_name(id, cx);
+        // A field takes its presses and drags for its text.
+        let typing = crumbs.is_some() && active && self.address.is_some();
         pane_title::Name {
             pane: id,
             path: match pane.home {
@@ -3262,7 +3281,12 @@ impl WorkspaceView {
             },
             name,
             active,
-            grip: self.pane_grip(id, this, cx),
+            grip: (self.pane_grip(id, this, cx)).filter(|_| !typing),
+            crumbs: crumbs.map(|el| pane_title::Crumbs {
+                el,
+                room: self.nav_measures[&id].nav.clone(),
+                press: (!typing).then(|| Self::press_address(id, this.clone())),
+            }),
         }
     }
 
@@ -3350,6 +3374,7 @@ impl WorkspaceView {
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
                 let column = head.nav.is_some();
+                let crumbs = head.crumbs.take();
                 let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
                 let content = match head.nav {
                     Some(nav) => vec![
@@ -3398,7 +3423,8 @@ impl WorkspaceView {
                 let (frame, kids) = match &title {
                     Some(title) => {
                         let content = title.content(frame, &lt.split_active, tk).children(kids);
-                        let label = title.label(self.title_name(*id, &owner.this, active, cx), tk);
+                        let label =
+                            title.label(self.title_name(*id, &owner.this, active, crumbs, cx), tk);
                         let label = match held {
                             // The held frame lies over this edge.
                             Some((false, false)) => deferred(label).into_any_element(),
@@ -3948,29 +3974,45 @@ impl WorkspaceView {
         let address = self.address.as_ref().filter(|_| active);
         // `FilterBar.svelte`: a 220px pill after the address bar, which
         // stays (`NavigationBar.svelte` renders both).
-        let filter_pill = (active.then(|| self.filter_box(tk, window, cx))).flatten();
+        let minimal = self.minimal_address(id, cx);
+        let filter_pill = ((active && !minimal).then(|| self.filter_box(tk, window, cx))).flatten();
         let notch_nav =
             lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch;
+        // As wide as its crumbs, and nothing round them.
+        let bare = notch_nav || minimal;
+        let ab = &match minimal {
+            true => lt.address_bar.minimal(),
+            false => lt.address_bar.clone(),
+        };
         let center: AnyElement = if let Some((input, _)) = address {
             // `.breadcrumbs-container.editing`: the address bar's own pill
             // (the layout's height, radius and padding) around a
             // transparent `.path-input`, accent-edged while focused.
-            let ab = &lt.address_bar;
-            let rest = (
-                ab.fill.unwrap_or(tk.t.address_bar),
-                ab.border.map_or(tk.t.address_bar_stroke, |b| b.color),
-            );
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            let chrome = field::pill_chrome(rest, focused, &tk.t);
-            let pill_box = field::PillBox {
-                height: ab.height,
-                radius: ab.radius,
-                // On the bare frame the bar needs no padding, but the field does.
-                pad_x: if notch_nav { 12. } else { ab.pad_x },
-            };
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
-            field::pill("address-bar-edit", pill_box, chrome, tk)
+            let field = match minimal {
+                // The title it is typed in is its box.
+                true => (div().id("address-bar-edit").flex().items_center().min_w_0())
+                    .h(tk.px(ab.height))
+                    .px(tk.px(4.))
+                    .text_color(tk.c(|t| t.text_primary)),
+                false => {
+                    let rest = (
+                        ab.fill.unwrap_or(tk.t.address_bar),
+                        ab.border.map_or(tk.t.address_bar_stroke, |b| b.color),
+                    );
+                    let chrome = field::pill_chrome(rest, focused, &tk.t);
+                    let pill_box = field::PillBox {
+                        height: ab.height,
+                        radius: ab.radius,
+                        // On the bare frame the bar needs no padding, but the field does.
+                        pad_x: if notch_nav { 12. } else { ab.pad_x },
+                    };
+                    field::pill("address-bar-edit", pill_box, chrome, tk)
+                }
+            };
+            field
                 .flex_1()
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
@@ -4040,17 +4082,24 @@ impl WorkspaceView {
             let AddressBar {
                 kind: anchor_kind,
                 path: anchor_path,
-                crumbs,
+                mut crumbs,
             } = address_bar(&path, Some(&home), &drives::address_mounts(cx));
+            if minimal && crumbs.is_empty() {
+                // The anchor's own folder: named, and pressed to type a path.
+                crumbs.push(paths::Crumb {
+                    label: paths::tab_title(&path),
+                    path: path.clone(),
+                });
+            }
             let widths: Vec<f32> = crumbs
                 .iter()
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
             // A notch is as wide as its crumbs, so they are budgeted against
             // the room it may take, less the buttons, filter and anchor.
-            let avail = if notch_nav {
+            let avail = if bare {
                 let width = measure.nav.get();
-                let buttons = if paths::nav_controls_fit(width) {
+                let buttons = if !minimal && paths::nav_controls_fit(width) {
                     130.0
                 } else {
                     0.0
@@ -4065,14 +4114,18 @@ impl WorkspaceView {
             };
             let shown = paths::truncate_crumbs(&widths, avail);
             let measured = measure.crumbs.clone();
-            let ab = &lt.address_bar;
             let hover = ab
                 .crumb_hover_bg
                 .map(theme::hsla)
                 .unwrap_or_else(|| tk.c(|t| t.hover));
+            // What is not the current folder.
+            let quiet = match minimal && active {
+                true => tk.t.text_secondary,
+                false => tk.t.text_tertiary,
+            };
             let crumb_bg = ab.crumb_bg.map(theme::hsla);
             let crumb_active_bg = ab.crumb_active_bg.map(theme::hsla);
-            let crumb_text = ab.crumb_text.map(theme::hsla);
+            let crumb_text = (ab.crumb_text.or(minimal.then_some(quiet))).map(theme::hsla);
             let crumb_radius = ab.crumb_radius;
             let crumb_sep = ab
                 .crumb_separator
@@ -4104,10 +4157,8 @@ impl WorkspaceView {
                     this.focus_active(w, cx);
                 })
             };
-            let edit = keyed::press(cx, move |this, w, cx| {
-                this.activate_pane(pane_id, w, cx);
-                this.begin_address_edit(w, cx)
-            });
+            let edit = Self::press_address(pane_id, cx.weak_entity());
+            let edit_bar = edit.clone();
             let crumb = |id: String,
                          label: String,
                          target: String,
@@ -4126,12 +4177,12 @@ impl WorkspaceView {
                     .relative()
                     // `.crumb` is a `<button>`.
                     .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                    .px(tk.px(8.))
-                    .py(tk.px(3.))
+                    .px(tk.px(if minimal { 4. } else { 8. }))
+                    .py(tk.px(if minimal { 0. } else { 3. }))
                     .rounded(tk.radius(crumb_radius))
                     .whitespace_nowrap()
                     .when(current, |d| d.min_w_0().truncate())
-                    .map(|d| match current && notch_nav {
+                    .map(|d| match current && bare {
                         true => d.cursor_text(),
                         false => d.cursor_pointer(),
                     })
@@ -4157,7 +4208,10 @@ impl WorkspaceView {
                             } else {
                                 d.when_some(crumb_active_bg, |d, c| d.bg(c))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tk.c(|t| t.accent))
+                                    .text_color(tk.c(|t| match minimal && !active {
+                                        true => t.text_secondary,
+                                        false => t.accent,
+                                    }))
                             }
                         } else {
                             d.when_some(crumb_bg, |d, c| d.bg(c))
@@ -4189,14 +4243,14 @@ impl WorkspaceView {
                     .child(label);
                 // A notch has no room beside its crumbs to press, so there
                 // the folder you are in is the way to type a path.
-                let press = match current && notch_nav {
+                let press = match current && bare {
                     true => edit.clone(),
                     false => open_crumb(target, cx),
                 };
                 keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
             // `.crumb.root`'s icon, its size and its button's name.
-            let muted = tk.t.text_tertiary;
+            let muted = quiet;
             let (anchor_icon, anchor_px, anchor_color, anchor_name) = match anchor_kind {
                 AnchorKind::Home => ("anchor-home", 14., muted, "Home folder"),
                 AnchorKind::WslHome => ("anchor-wsl-home", 16., muted, "WSL home folder"),
@@ -4212,6 +4266,7 @@ impl WorkspaceView {
             // Beside a pill the chevrons stand evenly between their neighbours.
             let (anchor_pad, anchor_pad_y) = match ab.active_crumb_pill {
                 true => (8., 5.),
+                false if minimal => (4., 0.),
                 false => (4., 3.),
             };
             let anchor_target = anchor_path.clone();
@@ -4228,12 +4283,14 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
+            // What holds minimal crumbs is pressed and dragged, all of it.
             let grip = self.pane_grip(pane_id, &cx.weak_entity(), cx);
+            let grip = grip.filter(|_| !minimal);
             let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(lt, cx));
             div()
                 .id("breadcrumbs")
                 .test_support()
-                .when(!notch_nav, |d| d.flex_1())
+                .when(!bare, |d| d.flex_1())
                 .min_w_0()
                 .h(tk.px(ab.height))
                 .px(tk.px(ab.pad_x))
@@ -4244,7 +4301,7 @@ impl WorkspaceView {
                         d.rounded(tk.radius(ab.radius))
                     }
                 })
-                .when(!notch_nav, |d| {
+                .when(!bare, |d| {
                     d.bg(bar_bg)
                         .border_1()
                         .border_color(bar_stroke)
@@ -4264,7 +4321,7 @@ impl WorkspaceView {
                 .when_some(ab.highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
-                .when_some(tk.bevel, |d, b| {
+                .when_some(tk.bevel.filter(|_| !minimal), |d, b| {
                     d.border_0().bg(theme::hsla(b.well)).shadow(bevel::edge(
                         bevel::Edge::Sunken,
                         &b,
@@ -4284,10 +4341,7 @@ impl WorkspaceView {
                     .absolute()
                     .size_full(),
                 )
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.activate_pane(pane_id, w, cx);
-                    this.begin_address_edit(w, cx)
-                }))
+                .when(!minimal, |d| d.on_click(move |_, w, cx| edit_bar(w, cx)))
                 .when_some(grip, |d, grip| grip.on(d))
                 .child({
                     let el = div()
@@ -4343,13 +4397,17 @@ impl WorkspaceView {
                             // The current folder's name ellipsises last of all.
                             .when(i == last, |d| d.min_w_0())
                             .gap(tk.px(ab.crumb_gap))
-                            .child({
+                            .children((|| {
                                 // `.caret-btn`: lists the folder before this
                                 // crumb (the anchor's before the first).
                                 let parent = match i {
                                     0 => anchor_path.clone(),
                                     _ => crumbs[i - 1].path.clone(),
                                 };
+                                // A crumb that names the anchor is not in it.
+                                if parent == crumbs[i].path {
+                                    return None;
+                                }
                                 let open = self.caret_open(pane_id, &parent, cx);
                                 let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
                                 let drawn = bounds.clone();
@@ -4396,8 +4454,8 @@ impl WorkspaceView {
                                     }
                                 });
                                 let stop = crumb_stop(&format!("crumb-caret-{i}"), 3.);
-                                keyed::control(el, stop, press, tk, window, cx)
-                            })
+                                Some(keyed::control(el, stop, press, tk, window, cx))
+                            })())
                             .child(crumb(
                                 format!("crumb-{i}"),
                                 wire::display(&crumbs[i].label),
@@ -4411,13 +4469,39 @@ impl WorkspaceView {
                 }))
                 .into_any_element()
         };
-        let center = match notch_nav {
+        let center = match bare {
             true => cutout::address_box(center, address.is_some(), &path, &measure, tk),
             false => center,
         };
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
         let scale = tk.scale;
+        if minimal {
+            // The anchor's icon starts where a title's does, its box before.
+            let center = (div().flex().min_w_0().ml(tk.px(-4.))).child(center);
+            if self.raises_address(id, lt, cx) {
+                return center.into_any_element();
+            }
+            let this = cx.weak_entity();
+            let grip = self.pane_grip(id, &this, cx);
+            let held = (div().id("nav-bar").test_support().min_w_0().flex()).when(
+                address.is_none(),
+                |d| {
+                    let press = Self::press_address(id, this);
+                    d.cursor_text()
+                        .on_click(move |_, w, cx| press(w, cx))
+                        .when_some(grip, |d, grip| grip.with_menu(d))
+                },
+            );
+            return match notch_nav {
+                true => held.h_full().items_center().pl(tk.px(12.)).pr(tk.px(4.)),
+                false => (held.flex_none().px(tk.px(14.)).py(tk.px(9.))).on_prepaint(
+                    move |b, window, _| crate::ui::record_width(&measured, b, scale, window),
+                ),
+            }
+            .child(center)
+            .into_any_element();
+        }
         let nav_controls = paths::nav_controls_fit(nav_width).then(|| {
             let mut btns: Vec<AnyElement> = Vec::new();
             for (show, id, icon, enabled, tip, cmd) in [
@@ -4596,14 +4680,19 @@ impl Render for WorkspaceView {
         // Every pane has its own navigation bar (`ExplorerPane.svelte`),
         // which shows the commit graph in place of the bar, not under it.
         let mut navs: HashMap<PaneId, AnyElement> = HashMap::new();
+        let mut crumbs: HashMap<PaneId, AnyElement> = HashMap::new();
         for id in &pane_ids {
             let graph_shown = self.panes[id].read(cx).graph().is_some();
             if !graph_shown && self.shows_address_bar(*id, cx) {
                 let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
-                navs.insert(*id, bar);
+                match self.raises_address(*id, &lt, cx) {
+                    true => crumbs.insert(*id, bar),
+                    false => navs.insert(*id, bar),
+                };
             }
         }
-        let nav_shown = navs.contains_key(&active_id);
+        // Crumbs alone leave the filter no room.
+        let nav_shown = navs.contains_key(&active_id) && !self.minimal_address(active_id, cx);
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
         let mut tabs = match self.render_picker_header(&tk, window, cx) {
@@ -4651,7 +4740,8 @@ impl Render for WorkspaceView {
             // The window's buttons need the full height beside a title.
             let controls = pane_controls.is_some() && (!split || *id == tr_pane);
             let top_height = lt.cutout.map_or(0.0, |c| {
-                match self.titles_itself(*id, &lt, cx) && !controls {
+                let low = self.titles_itself(*id, &lt, cx) || self.minimal_address(*id, cx);
+                match low && !controls {
                     true => c.title_notch_height,
                     false => c.notch_height,
                 }
@@ -4691,6 +4781,7 @@ impl Render for WorkspaceView {
                         section: Some(stop),
                         ring,
                         nav: nav_el,
+                        crumbs: crumbs.remove(id),
                         title_notch,
                         controls: (*id == tr_pane).then(|| pane_controls.take()).flatten(),
                         status: (*id == active_id).then(|| notch_status.take()).flatten(),
@@ -4877,7 +4968,16 @@ impl Render for WorkspaceView {
                 Some(title) => {
                     let content = div().flex().flex_col().flex_1().min_h_0().min_w_0();
                     let content = title.content(content, &lt.panes, &tk).child(pane);
-                    let label = title.label(self.title_name(active_id, &owner_view, true, cx), &tk);
+                    let label = title.label(
+                        self.title_name(
+                            active_id,
+                            &owner_view,
+                            true,
+                            crumbs.remove(&active_id),
+                            cx,
+                        ),
+                        &tk,
+                    );
                     (title
                         .boxed(files, &lt.panes, lt.app.color, None, None, &tk)
                         .relative())
@@ -5069,7 +5169,21 @@ impl Render for WorkspaceView {
                                 this.delete_bookmark_folder(&name, window, cx)
                             });
                         }
+                        crate::ui::sidebar::SidebarAction::OpenLayout(id) => {
+                            this.sidebar_card.close();
+                            this.open_layout(id, window, cx)
+                        }
+                        crate::ui::sidebar::SidebarAction::RenameLayout(id) => {
+                            let id = id.clone();
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.rename_layout(&id, window, cx)
+                            });
+                        }
                         _ => crate::ui::sidebar::handle(a, cx),
+                    }
+                    // What it was of may have gone with this.
+                    if this.sidebar_card(cx).is_none() {
+                        this.sidebar_card.close();
                     }
                     cx.notify();
                 }),

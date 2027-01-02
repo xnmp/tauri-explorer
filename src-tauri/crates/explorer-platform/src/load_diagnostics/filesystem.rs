@@ -261,6 +261,10 @@ mod platform {
     use super::{Category, FilesystemInfo};
 
     pub(super) fn filesystem_info(path: &str) -> Option<FilesystemInfo> {
+        // `\\?\C:\` is a drive's path spelled in full.
+        let path = (path.strip_prefix(r"\\?\"))
+            .filter(|rest| !rest.starts_with(r"UNC\"))
+            .unwrap_or(path);
         if path.starts_with("\\\\") || path.starts_with("//") {
             return Some(FilesystemInfo {
                 fs_type: None,

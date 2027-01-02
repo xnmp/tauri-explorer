@@ -1317,7 +1317,9 @@ mod tests {
         expected.insert("dimUnfocusedPanes".into(), json!(false));
         expected.insert("doubleClickFile".into(), json!("open"));
         expected.insert("sidebarStyle".into(), json!("full"));
+        expected.insert("addressBarStyle".into(), json!("full"));
         expected.insert("millerFolderPeek".into(), json!(true));
+        expected.insert("folderSizes".into(), json!(true));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [
             ("zoomLevel", json!(100)),

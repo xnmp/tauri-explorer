@@ -20,7 +20,7 @@
 //! Records leave the machine only through the Report Issue dialog, which shows
 //! them and lets the reporter exclude them before submitting.
 mod fallback;
-mod filesystem;
+pub(crate) mod filesystem;
 mod persist;
 pub mod report;
 mod store;

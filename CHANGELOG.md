@@ -2,6 +2,24 @@
 
 All notable changes to Tauri Explorer.
 
+## Unreleased
+
+### Added
+
+- Saved pane layouts have a **Layouts** section in the sidebar: click one to open it in a new
+  tab, right-click it to rename or delete it. **Save Pane Layout…** and **Load Pane Layout…**
+  are in the command palette; they were called Workspaces, and loading one replaced your
+  tabs (#2656).
+- Details' Size column says how much each folder holds. The folders on screen are measured one
+  at a time in the background; **Folder Sizes** in Settings turns it off (#2635).
+- **Address Bar Style: Minimal** in Settings leaves only the folder's path, as the title on each
+  pane. Click the last folder to type a path where it stands (#2678).
+
+### Fixed
+
+- When Windows cannot delete a link, the error says why (#2673).
+- Miller Folder Peek could go on showing a folder that was deleted inside the one you are in.
+
 ## v0.62.1 — 2027-01-03
 
 File icons in your theme's colours, and arrow keys that go through a folder's files whatever

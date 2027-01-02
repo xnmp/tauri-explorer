@@ -1,8 +1,8 @@
-//! "Workspaces: Manage..." and "Workspaces: Save Current Layout"
-//! (`WorkspaceDialog.svelte`, NV-R1): the saved workspaces, newest first,
-//! each restored by a click on its name and renamed or deleted from its
-//! row, and Save Current Layout, which names the window's tabs as a new
-//! workspace (or updates the one of that name). The list is the store's
+//! "Manage Pane Layouts..." and "Save Pane Layout..."
+//! (`WorkspaceDialog.svelte`, NV-R1): the saved layouts, newest first,
+//! each opened by a click on its name and renamed or deleted from its
+//! row, and Save Current Layout, which names the active tab as a new
+//! layout (or updates the one of that name). The sidebar lists them too. The list is the store's
 //! `workspaces` (`gpui-state.json`, `domain::window_session`): the
 //! WebView keeps its own in localStorage, which the shell cannot read, so
 //! the two shells' lists are separate (LB:pane-tabs).
@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::window_session::{
-    remove_workspace, rename_workspace, save_workspace, workspace_meta,
+    remove_workspace, rename_workspace, save_workspace, workspace_meta, SavedWindow,
 };
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
@@ -35,6 +35,8 @@ pub struct WorkspacesView {
     window_view: WeakEntity<WorkspaceView>,
     focus: FocusHandle,
     mode: Mode,
+    /// Opened only to save: it closes when that is done.
+    saving: bool,
     name: Entity<InputState>,
     rename: Entity<InputState>,
     /// The workspace whose row is being renamed.
@@ -53,10 +55,11 @@ impl Focusable for WorkspacesView {
 impl WorkspacesView {
     pub fn new(
         window_view: WeakEntity<WorkspaceView>,
+        saving: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Workspace name..."));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Layout name"));
         let rename = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![
             cx.subscribe_in(&name, window, |this, _, ev, w, cx| match ev {
@@ -72,15 +75,20 @@ impl WorkspacesView {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        let mut this = Self {
             window_view,
             focus,
             mode: Mode::List,
+            saving,
             name,
             rename,
             editing: None,
             _subs: subs,
+        };
+        if saving {
+            this.show_save(window, cx);
         }
+        this
     }
 
     fn typed_name(&self, cx: &App) -> String {
@@ -97,13 +105,17 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Done with the save form.
+    fn leave_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return cx.emit(DialogEvent::Close);
+        }
         self.mode = Mode::List;
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    /// `handleSave`: the window's tabs under the typed name.
+    /// `handleSave`: the active tab under the typed name.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.typed_name(cx);
         let Some(ws) = self.window_view.upgrade() else {
@@ -112,18 +124,22 @@ impl WorkspacesView {
         if name.is_empty() {
             return;
         }
-        let state = ws.read(cx).capture_window(cx);
+        let ws = ws.read(cx);
+        let Some((tab, _)) = ws.capture_tab(ws.workspace().active_index(), cx) else {
+            return;
+        };
+        let state = SavedWindow::single(tab);
         let now = AppState::now_ms();
         AppState::update_store(cx, |s| {
             save_workspace(&mut s.workspaces, &name, state, now);
         });
-        self.show_list(window, cx);
+        self.leave_save(window, cx);
     }
 
-    /// `handleRestore`: the window's tabs become the workspace's.
+    /// Opens the layout in a tab.
     fn restore(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ws) = self.window_view.upgrade() {
-            ws.update(cx, |ws, cx| ws.restore_workspace(id, window, cx));
+            ws.update(cx, |ws, cx| ws.open_layout(id, window, cx));
         }
         cx.emit(DialogEvent::Close);
     }
@@ -172,7 +188,7 @@ impl WorkspacesView {
             self.focus.focus(window, cx);
             cx.notify();
         } else if self.mode == Mode::Save {
-            self.show_list(window, cx);
+            self.leave_save(window, cx);
         } else {
             cx.emit(DialogEvent::Close);
         }
@@ -237,7 +253,7 @@ impl WorkspacesView {
     fn list(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let saved = AppState::get(cx).store.workspaces.clone();
         if saved.is_empty() {
-            let empty = "No saved workspaces yet";
+            let empty = "No saved layouts yet";
             return div()
                 .id("workspaces-empty")
                 .test_support()
@@ -364,7 +380,7 @@ impl WorkspacesView {
                     .gap(tk.px(8.))
                     .child(
                         Self::button("workspace-save-cancel", "Cancel", false, true, tk)
-                            .on_click(cx.listener(|this, _, w, cx| this.show_list(w, cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.leave_save(w, cx))),
                     )
                     .child(
                         Self::button("workspace-save", "Save", true, ready, tk)
@@ -379,8 +395,8 @@ impl Render for WorkspacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let title = match self.mode {
-            Mode::Save => "Save Workspace",
-            Mode::List => "Workspaces",
+            Mode::Save => "Save Pane Layout",
+            Mode::List => "Pane Layouts",
         };
         let content = match self.mode {
             Mode::Save => self.save_form(&tk, cx),

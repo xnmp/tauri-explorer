@@ -28,7 +28,8 @@ const DRAG_OPENS: Duration = Duration::from_millis(500);
 /// What a card is of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Card {
-    Recent,
+    /// A whole section: [`CARDED`].
+    Section(&'static str),
     Folder(String),
     /// The name field of an outermost folder, new or renamed.
     Naming(String),
@@ -43,6 +44,9 @@ impl Card {
         }
     }
 }
+
+/// The sections that are one icon, each with its glyph.
+const CARDED: [(&str, &str); 2] = [("Recent", "recent"), ("Layouts", "layout")];
 
 /// The sidebar's one open card.
 pub struct Cards {
@@ -83,18 +87,19 @@ impl Cards {
 }
 
 /// The narrow styles' rows: a bookmark folder is one icon, whatever is in it,
-/// and so are the recent folders.
+/// and so are the recent folders and the saved layouts.
 pub(super) fn condensed(sections: Vec<Section>) -> Vec<Section> {
     let condense = |mut section: Section| {
         section.rows.retain(|row| row.depth == 0);
-        if section.title == "Recent" {
+        if let Some((title, glyph)) = CARDED.iter().find(|(t, _)| *t == section.title) {
             section.rows.truncate(1);
             for row in &mut section.rows {
-                row.label = "Recent".into();
+                row.label = title.to_string();
                 row.path = String::new();
-                row.glyph = "recent";
+                row.glyph = glyph;
                 row.removable = None;
                 row.drag = RowDrag::None;
+                row.layout = None;
             }
         }
         section
@@ -103,10 +108,10 @@ pub(super) fn condensed(sections: Vec<Section>) -> Vec<Section> {
 }
 
 /// The card a condensed row opens.
-pub(super) fn card_of(section: &str, row: &Row) -> Option<Card> {
+pub(super) fn card_of(section: &'static str, row: &Row) -> Option<Card> {
     match row.fold {
         Some(_) => Some(Card::Folder(row.label.clone())),
-        None => (section == "Recent").then_some(Card::Recent),
+        None => (CARDED.iter().any(|(t, _)| *t == section)).then_some(Card::Section(section)),
     }
 }
 
@@ -275,10 +280,11 @@ impl WorkspaceView {
             return None;
         }
         let card = self.sidebar_card.open.clone()?;
-        let folders = &AppState::get(cx).store.bookmark_folders;
+        let store = &AppState::get(cx).store;
         let shows = match &card {
-            Card::Recent => true,
-            Card::Folder(name) => folders.iter().any(|f| f.name == *name),
+            Card::Section("Layouts") => !store.workspaces.is_empty(),
+            Card::Section(_) => true,
+            Card::Folder(name) => store.bookmark_folders.iter().any(|f| f.name == *name),
             Card::Naming(_) => self.sidebar_rename.is_some(),
         };
         shows.then_some(card)

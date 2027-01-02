@@ -143,7 +143,7 @@ impl WorkspaceView {
         let shown = lt.placement.pane_title == PaneTitlePlace::TopLeftNotch
             && self.titles_itself(id, lt, cx);
         shown.then(|| {
-            pane_title::notch(self.title_name(id, this, active, cx), tk).into_any_element()
+            pane_title::notch(self.title_name(id, this, active, None, cx), tk).into_any_element()
         })
     }
 

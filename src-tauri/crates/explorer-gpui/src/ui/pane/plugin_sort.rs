@@ -115,4 +115,29 @@ impl PaneView {
         let known = files.into_iter().zip(lengths);
         self.plugin_lengths = known.filter_map(|(f, l)| Some((f.path, l?))).collect();
     }
+
+    /// The Length cell's text: a video's playback length once probed
+    /// (`formatMediaDuration`), else empty.
+    pub(super) fn length_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> String {
+        if texts.is_dir {
+            return String::new();
+        }
+        if !crate::domain::media_length::eligible(&texts.name) {
+            let own = self.plugin_lengths.get(&texts.path).copied();
+            return crate::domain::media_length::format(own);
+        }
+        let Some(row) = self.state.row(pos) else {
+            return String::new();
+        };
+        let key = image_resolution::Key {
+            path: texts.path.clone(),
+            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
+        };
+        match crate::ui::resolutions::media_length(&key, cx.entity_id(), cx) {
+            image_resolution::Lookup::Ready(seconds) => {
+                crate::domain::media_length::format(seconds)
+            }
+            image_resolution::Lookup::Pending => String::new(),
+        }
+    }
 }

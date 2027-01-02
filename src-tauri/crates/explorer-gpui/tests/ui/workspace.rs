@@ -3642,13 +3642,11 @@ fn details_rows_span_the_grid_and_cells_sit_under_their_headers(cx: &mut TestApp
         "date cell {date:?} under its header {:?}",
         cells[1]
     );
-    // Folders show a dash for Size; every row shows one for Resolution.
+    // A folder's Size is what it holds (#2635); every row shows a dash for
+    // Resolution.
     let folder = texts_in(cx, &fx, &entry_id(&alpha));
-    assert_eq!(
-        folder.iter().filter(|t| *t == "\u{2014}").count(),
-        2,
-        "folder size and resolution are dashes: {folder:?}"
-    );
+    assert!(folder.contains(&"0 bytes".to_string()), "{folder:?}");
+    assert_eq!(folder.last().map(String::as_str), Some("\u{2014}"));
     let file = texts_in(cx, &fx, &entry_id(&notes));
     assert!(file.contains(&"5 bytes".to_string()), "{file:?}");
     assert_eq!(file.last().map(String::as_str), Some("\u{2014}"));
@@ -6451,7 +6449,7 @@ fn the_recent_header_menu_lists_the_counts_and_sets_one(cx: &mut TestAppContext)
     let current = cx.read(|cx| AppState::get(cx).settings.recent_items_count);
     with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
     settle(cx, &fx);
-    let choices = explorer_gpui::domain::settings::recent_count_choices(current);
+    let choices = explorer_gpui::domain::setting_choices::recent_count_choices(current);
     let mut want = vec!["Show recent items".to_string()];
     want.extend(choices.iter().map(|n| n.to_string()));
     assert_eq!(texts_in(cx, &fx, "popup-menu"), want);

@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use explorer_gpui::domain::commands::CommandId;
-use explorer_gpui::domain::layout::{BEVEL_ID, DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID};
+use explorer_gpui::domain::layout::{
+    BEVEL_ID, DEFAULT_ID, FLOATING_ISLANDS_ID, FRAME_ID, TERMINAL_ID,
+};
 use explorer_gpui::domain::settings::Settings;
 use explorer_gpui::domain::titlebar::WindowOs;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -708,4 +710,177 @@ fn the_header_fill_stays_off_the_miller_columns(cx: &mut TestAppContext) {
     assert!(tinted(cx), "over the list alone");
     run(cx, &fx, CommandId::ToggleMillerColumns);
     assert!(!tinted(cx), "beside Miller columns");
+}
+
+/// Two panes with minimal address bars, the left at `proj/src` and the right,
+/// which is active, at `proj`.
+fn minimal(cx: &mut TestAppContext, layout: &str, width: f32) -> Fixture {
+    let fx = fixture(cx, layout, width, |s| {
+        s.show_address_bar = true;
+        s.address_bar_style = "minimal".into();
+    });
+    go(cx, &fx, "proj/src");
+    run(cx, &fx, CommandId::SplitRight);
+    go(cx, &fx, "proj");
+    fx
+}
+
+/// The boxes of every pane's `id`, from the left.
+fn all(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<Bounds<Pixels>> {
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    let mut all: Vec<_> = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.find_all(id).iter().map(|e| e.bounds()).collect()
+        })
+        .unwrap();
+    all.sort_by(|a: &Bounds<Pixels>, b| a.left().partial_cmp(&b.left()).unwrap());
+    all
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, at: Bounds<Pixels>) {
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_click(at.center(), Default::default());
+    settle(cx, fx);
+}
+
+fn typed(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    (fx.ws.read_with(cx, |ws, cx| ws.address_field(cx))).map(|(text, _)| text)
+}
+
+fn folder(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> String {
+    (fx.ws).read_with(cx, |ws, cx| {
+        ws.pane(pane).unwrap().read(cx).state.path().into()
+    })
+}
+
+/// #2678: each pane's crumbs are its title, without the bar's buttons. A
+/// press on another pane's folder goes to that pane and no further; on the
+/// active one's it types a path where the crumbs were, and the files stay put.
+#[gpui_kit::test]
+fn minimal_crumbs_title_each_pane(cx: &mut TestAppContext) {
+    let layouts = [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        FRAME_ID,
+        TERMINAL_ID,
+        BEVEL_ID,
+    ];
+    for layout in layouts {
+        let fx = minimal(cx, layout, 1400.);
+        let [left, right] = panes(cx, &fx)[..] else {
+            panic!("two panes")
+        };
+        let root = common::wire(&fx.root);
+        assert!(
+            all(cx, &fx, "nav-controls").is_empty(),
+            "{layout}: no buttons"
+        );
+        assert_eq!(all(cx, &fx, "crumb-0").len(), 2, "{layout}: proj in each");
+
+        let leaf = all(cx, &fx, "crumb-1")[0];
+        press(cx, &fx, leaf);
+        assert_eq!(active(cx, &fx), left, "{layout}");
+        assert_eq!(typed(cx, &fx), None, "{layout}: the pane first");
+
+        // So does one beside the crumbs: all of the title is pressed.
+        let beside = |cx: &mut TestAppContext, pane: usize| {
+            let anchor = all(cx, &fx, "crumb-anchor")[pane];
+            let at = point(anchor.left() - px(5.), anchor.center().y);
+            press(cx, &fx, Bounds::new(at, Default::default()));
+        };
+        beside(cx, 1);
+        assert_eq!(active(cx, &fx), right, "{layout}: beside the crumbs");
+        beside(cx, 1);
+        assert!(typed(cx, &fx).is_some(), "{layout}: beside the crumbs");
+        // A drag over the field is for its text, and not the pane's.
+        let field = all(cx, &fx, "address-bar-edit")[0];
+        let order = panes(cx, &fx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        let y = field.center().y;
+        vcx.simulate_mouse_down(
+            point(field.right() - px(20.), y),
+            gpui_kit::MouseButton::Left,
+            Default::default(),
+        );
+        for x in [60., 0., -200.] {
+            vcx.simulate_mouse_move(
+                point(field.left() + px(x), y),
+                gpui_kit::MouseButton::Left,
+                Default::default(),
+            );
+        }
+        vcx.simulate_mouse_up(
+            point(field.left() - px(200.), y),
+            gpui_kit::MouseButton::Left,
+            Default::default(),
+        );
+        settle(cx, &fx);
+        assert_eq!(panes(cx, &fx), order, "{layout}: the panes stay");
+        assert!(typed(cx, &fx).is_some(), "{layout}: still typed in");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        press(cx, &fx, leaf);
+
+        let files = find(cx, &fx, format!("pane-{left}")).unwrap();
+        let leaf = all(cx, &fx, "crumb-1")[0];
+        press(cx, &fx, leaf);
+        assert_eq!(typed(cx, &fx), Some(format!("{root}/proj/src")), "{layout}");
+        let field = all(cx, &fx, "address-bar-edit")[0];
+        assert!(
+            field.size.width > leaf.size.width * 3.,
+            "{layout}: {field:?}"
+        );
+        assert!(
+            field.right() < all(cx, &fx, "crumb-0")[0].left(),
+            "{layout}"
+        );
+        let moved = find(cx, &fx, format!("pane-{left}")).unwrap();
+        assert_eq!(moved, files, "{layout}: the files stay put");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        assert_eq!(all(cx, &fx, "crumb-1")[0], leaf, "{layout}: as it was");
+
+        // An ancestor is opened, whichever pane it is in.
+        run(cx, &fx, CommandId::FocusNextPane);
+        assert_eq!(active(cx, &fx), right, "{layout}");
+        let proj = all(cx, &fx, "crumb-0")[0];
+        press(cx, &fx, proj);
+        assert_eq!(folder(cx, &fx, left), format!("{root}/proj"), "{layout}");
+        assert_eq!(active(cx, &fx), left, "{layout}");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Minimal crumbs keep inside their pane, however narrow, and at home they
+/// name the folder, so that there is something to press.
+#[gpui_kit::test]
+fn minimal_crumbs_fit_their_pane(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, FRAME_ID] {
+        for width in [1280., 760.] {
+            let fx = minimal(cx, layout, width);
+            go(cx, &fx, LONG);
+            for (pane, crumbs) in (panes(cx, &fx).into_iter()).zip(all(cx, &fx, "breadcrumbs")) {
+                let files = find(cx, &fx, format!("pane-{pane}")).unwrap();
+                assert!(
+                    crumbs.left() >= files.left() && crumbs.right() <= files.right(),
+                    "{layout} at {width}: {crumbs:?} in {files:?}"
+                );
+            }
+            go(cx, &fx, "");
+            let own = all(cx, &fx, "crumb-0")
+                .pop()
+                .expect("the home folder's name");
+            assert!(
+                all(cx, &fx, "crumb-caret-0").len() < panes(cx, &fx).len(),
+                "nothing lies between home and itself"
+            );
+            press(cx, &fx, own);
+            let root = common::wire(&fx.root);
+            let field = typed(cx, &fx)
+                .unwrap_or_else(|| panic!("{layout} at {width}: no field from {own:?}"));
+            assert_eq!(field.trim_end_matches('/'), root, "{layout} at {width}");
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
 }

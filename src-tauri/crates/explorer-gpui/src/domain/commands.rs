@@ -84,6 +84,7 @@ pub enum CommandId {
     MillerLayers3,
     ToggleMillerHideEmpty,
     ToggleMillerFolderPeek,
+    ToggleFolderSizes,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -773,6 +774,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         View
     ),
     cmd!(
+        ToggleFolderSizes,
+        "setting.toggle.folderSizes",
+        "Toggle Folder Sizes",
+        View
+    ),
+    cmd!(
         ToggleManuallyHidden,
         "view.toggleManuallyHidden",
         "Toggle Manually Hidden Files",
@@ -1111,20 +1118,23 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(
         OpenWorkspace,
         "workspace.openNamed",
-        "Workspaces: Open...",
-        General
+        "Load Pane Layout...",
+        General,
+        ["open workspace", "saved panes"]
     ),
     cmd!(
         ManageWorkspaces,
         "workspace.open",
-        "Workspaces: Manage...",
-        General
+        "Manage Pane Layouts...",
+        General,
+        ["workspaces", "rename layout", "delete layout"]
     ),
     cmd!(
         SaveWorkspace,
         "workspace.saveQuick",
-        "Workspaces: Save Current Layout",
-        General
+        "Save Pane Layout...",
+        General,
+        ["workspace", "save tabs", "remember panes"]
     ),
     cmd!(
         OpenJobsPanel,

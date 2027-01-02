@@ -76,7 +76,7 @@ pub fn remove_entry_at(path: &Path) -> Result<(), AppError> {
         std::fs::remove_dir_all(path)?;
     } else if meta.file_type().is_symlink() {
         #[cfg(windows)]
-        std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))?;
+        super::windows_removal::remove_link(path)?;
         #[cfg(not(windows))]
         std::fs::remove_file(path)?;
     } else {

@@ -51,9 +51,9 @@ fn photo_info(path: &Path) -> Option<PhotoInfo> {
     })
 }
 
-/// Whether the file is only in the cloud: a read has its client download
-/// it, and a whole album is asked about at once.
-fn online_only(metadata: &std::fs::Metadata) -> bool {
+/// Whether the file or folder is only in the cloud: a read has its client
+/// download it, and a whole album or tree is asked about at once.
+pub(super) fn online_only(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

@@ -455,8 +455,9 @@ pub struct PaneView {
     /// pixels, as of the last render.
     zoom: f32,
     gutter: f32,
-    /// Design px the lists scroll past their end, clear of the clipboard icon.
-    clipboard_room: f32,
+    /// Design px the lists scroll past their end, clear of the status bar's
+    /// notch and the clipboard icon.
+    end_room: f32,
     /// The pointer is on the clipboard icon or its card, which shows then.
     clipboard_open: bool,
     /// Its tab's active pane (set each frame by the workspace).
@@ -828,7 +829,7 @@ impl PaneView {
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).scrollbar().gutter,
-            clipboard_room: 0.,
+            end_room: 0.,
             clipboard_open: false,
             active: false,
             layout: None,
@@ -958,8 +959,9 @@ impl PaneView {
     }
 
     /// The home screen gives way to a folder.
-    fn leave_home(&mut self, cx: &mut Context<Self>) {
+    fn leave_home(&mut self, folder: &str, cx: &mut Context<Self>) {
         if self.home.is_some() {
+            crate::ui::workspace::pane_memory::recall(&mut self.state, folder, cx);
             self.begin(cx);
             cx.emit(PaneEvent::LeftHome);
         }
@@ -1509,7 +1511,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, how: Move, cx: &mut Context<Self>) -> u64 {
-        self.leave_home(cx);
+        self.leave_home(path, cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).
@@ -1541,7 +1543,7 @@ impl PaneView {
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
-            self.leave_home(cx);
+            self.leave_home(&r.path, cx);
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
@@ -4014,9 +4016,9 @@ impl PaneView {
         )
     }
 
-    /// The list's height above the clipboard icon, in design pixels.
+    /// The list's height above what covers its end, in design pixels.
     fn clear_height(&self) -> f32 {
-        self.design_viewport().1 - self.clipboard_room
+        self.design_viewport().1 - self.end_room
     }
 
     /// The Tiles grid's columns: from the pane's width, as the WebView's
@@ -4032,8 +4034,8 @@ impl PaneView {
     /// clipboard icon where there is height for both.
     fn flow_height(&self) -> f32 {
         use crate::domain::list_flow::{is_short, PADDING_Y};
-        let whole = self.design_viewport().1 - 2.0 * PADDING_Y - self.gutter;
-        let clear = whole - self.clipboard_room;
+        let whole = self.design_viewport().1 - 2.0 * PADDING_Y - self.gutter - self.notch_room();
+        let clear = whole - self.end_room + self.notch_room();
         if is_short(clear, self.state.row_metrics.list_slot) {
             whole
         } else {
@@ -5838,13 +5840,13 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                (count as f32 * self.state.row_metrics.details_row + self.clipboard_room)
-                    * tk.scale,
+                (count as f32 * self.state.row_metrics.details_row + self.end_room) * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.scrollbar().gutter * tk.scale,
         );
         let (corner, square) = crate::ui::scrollbar::corner(v_gutter && h_gutter, tk);
+        let beside = self.cutout.status_width(tk);
         let bars = div()
             .absolute()
             .inset_0()
@@ -5865,7 +5867,7 @@ impl PaneView {
                 div()
                     .absolute()
                     .top(header_h)
-                    .bottom(corner)
+                    .bottom(corner.max(tk.px(self.notch_room())))
                     .left_0()
                     .right_0()
                     .child(crate::ui::scrollbar::vertical(
@@ -5874,7 +5876,7 @@ impl PaneView {
                         tk,
                     )),
             )
-            .child(div().absolute().inset_0().right(corner).child(
+            .child(div().absolute().inset_0().right(corner.max(beside)).child(
                 crate::ui::scrollbar::horizontal("details-hbar", &self.details_hscroll, tk),
             ));
         // The vertical bar's gutter keeps rows short of the bar, which owns
@@ -5953,7 +5955,7 @@ impl PaneView {
                                 )
                                 .track_scroll(&self.rows_scroll)
                                 .size_full()
-                                .pb(tk.px(self.clipboard_room)),
+                                .pb(tk.px(self.end_room)),
                             ),
                     ),
             )
@@ -6814,10 +6816,8 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.scrollbar().gutter;
-        self.clipboard_room = match self.clipboard_offer(cx) {
-            Some(_) => CLIPBOARD_ROOM,
-            None => 0.,
-        };
+        let paste = self.clipboard_offer(cx).map_or(0., |_| CLIPBOARD_ROOM);
+        self.end_room = self.notch_room() + paste;
         self.clipboard_open &= self.shows_clipboard_icon(cx);
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
@@ -7170,6 +7170,7 @@ impl Render for PaneView {
             Some(graph) => div()
                 .id(SharedString::from(format!("pane-graph-{}", self.id)))
                 .size_full()
+                .pb(tk.px(self.notch_room()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _: &MouseDownEvent, _, cx| cx.emit(PaneEvent::Activated)),

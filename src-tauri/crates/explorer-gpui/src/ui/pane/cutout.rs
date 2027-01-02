@@ -8,7 +8,7 @@ use super::*;
 use crate::domain::inline_panels::Widths;
 use crate::domain::layout::Cutout;
 use crate::domain::theme::Rgba;
-use crate::ui::cutout::{opening, NotchBounds, NotchHints, NOTCH_PAD};
+use crate::ui::cutout::{opening, NotchBounds, NotchHints, NOTCH_CLEAR, NOTCH_PAD};
 
 /// The frame between a pane's panels and its files.
 pub(super) const PANEL_GAP: f32 = 10.0;
@@ -31,7 +31,34 @@ impl PaneCutout {
     }
 }
 
+impl PaneCutout {
+    /// How far the status bar's notch reaches in from the right.
+    pub(super) fn status_width(&self, tk: &Tokens) -> Pixels {
+        (self.notches.bottom_right.get()).map_or(px(0.), |b| b.size.width + tk.px(NOTCH_CLEAR))
+    }
+}
+
 impl PaneView {
+    /// The height of the status bar's notch in this pane, in design pixels:
+    /// the files run down beside it, and their lists end above it.
+    pub(super) fn notch_room(&self) -> f32 {
+        (self.layout.as_ref().and_then(|lt| lt.cutout))
+            .filter(|_| self.cutout.has_bottom)
+            .map_or(0.0, |c| c.status_notch_height)
+    }
+
+    /// A scroller of files with its bar, which ends above that notch.
+    pub(super) fn with_vertical<H: gpui_kit::base::ScrollbarHandle + Clone>(
+        &self,
+        files: impl IntoElement,
+        id: &'static str,
+        handle: &H,
+        tk: &Tokens,
+    ) -> AnyElement {
+        let above = tk.px(self.notch_room());
+        crate::ui::scrollbar::with_vertical_above(above, files, id, handle, tk)
+    }
+
     /// Whether Miller columns or the SCM panel stand left of the files.
     pub(crate) fn has_inline_left(&self, cx: &App) -> bool {
         (!self.miller_hoisted && !self.miller_specs(cx).is_empty()) || self.scm_panel(cx).is_some()
@@ -52,10 +79,10 @@ impl PaneView {
         let frame = hsla(cutout.frame);
         let PaneCutout {
             has_top,
-            has_bottom,
             top_height,
             apart,
             notches,
+            ..
         } = &self.cutout;
         let cutout = Cutout {
             notch_height: *top_height,
@@ -104,7 +131,6 @@ impl PaneView {
                         .border_l_1()
                         .border_color(line)
                         .when(reserve_top, |d| d.pt(tk.px(cutout.notch_height)))
-                        .when(*has_bottom, |d| d.pb(tk.px(cutout.status_notch_height)))
                         .child(main),
                 );
         }
@@ -142,7 +168,6 @@ impl PaneView {
                 measured: Some(notches.clone()),
                 top_left_offset_x: left,
                 reserve_top,
-                reserve_bottom: *has_bottom,
                 ..Default::default()
             },
             main,

@@ -102,7 +102,7 @@ impl PaneView {
         let slot = (self.state.row_metrics.list_slot * zoom).round();
         let height = f32::from(self.list_bounds.get().size.height)
             - (PADDING_Y * zoom).round()
-            - self.clipboard_room * zoom;
+            - self.end_room * zoom;
         self.grid(self.classic_list_columns(cx), |rows| {
             rows as f32 * slot > height
         })
@@ -254,13 +254,17 @@ impl PaneView {
                     .child(self.scroller_probe())
                     .children(children),
             );
+        // Its columns fill the height, so the whole flow ends above a notch.
+        let notch = tk.px(self.notch_room());
+        let above = div().size_full().pb(notch);
         if !short {
-            return crate::ui::scrollbar::with_horizontal(
+            let flow = crate::ui::scrollbar::with_horizontal(
                 probe(flow.size_full()),
                 "list-hbar",
                 &self.flow_scroll,
                 tk,
             );
+            return above.child(flow).into_any_element();
         }
         // Short: both bars, each in a gutter the flow's viewport leaves
         // (`::-webkit-scrollbar`), so rows scrolled past an edge never paint
@@ -269,13 +273,13 @@ impl PaneView {
         let gutter = tk.scrollbar().gutter;
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             ((2.0 * PADDING_X + width) * tk.scale, content_h * tk.scale),
-            (f32::from(area.width), f32::from(area.height)),
+            (f32::from(area.width), f32::from(area.height - notch)),
             gutter * tk.scale,
         );
         let right = if v_gutter { tk.px(gutter) } else { px(0.) };
         let bottom = if h_gutter { tk.px(gutter) } else { px(0.) };
         let (corner, square) = crate::ui::scrollbar::corner(v_gutter && h_gutter, tk);
-        div()
+        let flow = div()
             .relative()
             .size_full()
             .child(probe(
@@ -297,8 +301,8 @@ impl PaneView {
             .child(div().absolute().inset_0().right(corner).child(
                 crate::ui::scrollbar::horizontal("list-hbar", &self.flow_scroll, tk),
             ))
-            .child(square)
-            .into_any_element()
+            .child(square);
+        above.child(flow).into_any_element()
     }
 
     /// A wheel over the column flow (`use-list-columns` `wheel`): a
@@ -460,9 +464,9 @@ impl PaneView {
         .track_scroll(&self.rows_scroll)
         .size_full()
         .pt(tk.px(PADDING_Y))
-        .pb(tk.px(self.clipboard_room))
+        .pb(tk.px(self.end_room))
         .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
-        crate::ui::scrollbar::with_vertical(
+        self.with_vertical(
             probe(
                 div()
                     .id("list-grid")

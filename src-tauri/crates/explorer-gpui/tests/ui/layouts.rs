@@ -2903,6 +2903,60 @@ fn frame_files_start_higher_under_a_title_than_under_an_address_bar(cx: &mut Tes
     }
 }
 
+/// #2705: Frame's files run down to the opening's edge beside the status
+/// bar's notch, and the last one still comes clear of it from the keyboard,
+/// with and without Miller columns beside them.
+#[gpui_kit::test]
+fn frame_files_run_down_beside_the_status_bar_and_end_above_it(cx: &mut TestAppContext) {
+    for (miller, view) in [
+        (0, CommandId::ViewTiles),
+        (1, CommandId::ViewTiles),
+        (0, CommandId::ViewDetails),
+    ] {
+        let fx = fixture_with(cx, 900., "frame", move |s| {
+            s.zoom_level = 100.;
+            s.miller_layers = miller;
+        });
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        for i in 0..80 {
+            fs::write(root.join(format!("z{i:02}.txt")), "x").unwrap();
+        }
+        run(cx, &fx, CommandId::Refresh);
+        run(cx, &fx, view);
+        let status = get(cx, &fx, "status-bar");
+        let entries = |cx: &mut TestAppContext| -> Vec<Bounds<Pixels>> {
+            cx.update_window(fx.handle, |_, w, _| {
+                (0..80)
+                    .filter_map(|i| {
+                        let file = root.join(format!("z{i:02}.txt"));
+                        let path = explorer_gpui::domain::wire::to_wire(&file);
+                        let id = SharedString::from(format!("entry-{path}"));
+                        w.try_find(id).map(|e| e.bounds())
+                    })
+                    .collect()
+            })
+            .unwrap()
+        };
+        let low = entries(cx).iter().map(|b| b.bottom()).max().unwrap();
+        assert!(low > status.top() + px(8.), "{view:?}: {low:?} {status:?}");
+
+        let pane = cx.read(|cx| fx.ws.read(cx).active_pane());
+        cx.update_window(fx.handle, |_, w, cx| {
+            let focus = pane.read(cx).focus_handle_ref().clone();
+            focus.focus(w, cx);
+        })
+        .unwrap();
+        cx.simulate_keystrokes(fx.handle, "ctrl-end");
+        settle(cx, &fx);
+        let last = entries(cx).pop().unwrap();
+        assert!(
+            last.bottom() <= status.top() + px(1.),
+            "{view:?}: {last:?} {status:?}"
+        );
+        assert!(last.bottom() > status.top() - px(60.), "{view:?}: {last:?}");
+    }
+}
+
 /// #2700: in a split each of Frame's panes is one opening: its Miller
 /// column meets its files, and the strip between them still resizes it. A
 /// lone pane keeps them apart.

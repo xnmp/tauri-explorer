@@ -91,14 +91,25 @@ impl WorkspaceView {
             top_left_room: self.nav_measures.get(&id).map(|m| m.nav.clone()),
         };
         let pane = self.panes[&id].read(cx);
+        let home = self.pane_at_home(id, cx);
+        let files = match home && pane.cutout.has_bottom {
+            true => (div().size_full())
+                .pb(tk.px(cutout.status_notch_height))
+                .child(files)
+                .into_any_element(),
+            false => files,
+        };
         let cutout = Cutout {
             notch_height: pane.cutout.top_height,
             ..cutout
         };
-        let panels = (!self.pane_at_home(id, cx) && pane.has_inline_left(cx))
-            .then(|| pane.cutout.notches.clone());
-        if let Some(measured) = panels.clone().filter(|_| pane.cutout.apart) {
-            return overlay_notches(name, cutout, files, notches, measured, tk);
+        let noted = pane.cutout.notches.clone();
+        let panels = !home && pane.has_inline_left(cx);
+        if panels && pane.cutout.apart {
+            return overlay_notches(name, cutout, files, notches, noted, tk);
+        }
+        if !panels {
+            noted.before_files.set(0.0);
         }
         let focused = id == self.model.active_pane();
         let under = lt.app.color;
@@ -109,7 +120,8 @@ impl WorkspaceView {
             under,
             notches,
             NotchHints {
-                panels,
+                noted: Some(noted),
+                clears_top: panels,
                 ..Default::default()
             },
             files,

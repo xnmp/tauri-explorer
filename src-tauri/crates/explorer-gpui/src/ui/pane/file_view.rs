@@ -912,13 +912,13 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.height + self.clipboard_room))
+                    .h(tk.px(layout.height + self.end_room))
                     .child(self.scroller_probe())
                     // Connectors first, so every tile paints over them.
                     .children(lines)
                     .children(tiles),
             );
-        crate::ui::scrollbar::with_vertical(content, "tiles-vbar", &self.files.scroll, tk)
+        self.with_vertical(content, "tiles-vbar", &self.files.scroll, tk)
     }
 
     /// What stays where it is on screen when the layout changes: the first

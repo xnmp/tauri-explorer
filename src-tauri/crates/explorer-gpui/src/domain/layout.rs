@@ -3462,7 +3462,7 @@ mod tests {
         assert_eq!(c.notch_outer_radius, 12.0);
         assert_eq!(c.notch_inner_radius, 15.0);
         assert_eq!((c.notch_height, c.title_notch_height), (38.0, 24.0));
-        assert_eq!(c.status_notch_height, 32.0);
+        assert_eq!(c.status_notch_height, 28.0);
         assert_eq!(c.edge_width, 1.5);
         assert!(c.edge.3 > 0);
         assert!(c.shadow.3 > 0);

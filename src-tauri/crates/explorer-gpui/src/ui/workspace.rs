@@ -77,6 +77,7 @@ mod large_preview;
 mod miller_island;
 mod notices;
 mod pane_drop;
+pub(crate) mod pane_memory;
 mod preview_dock;
 mod status_bar;
 mod tabs;
@@ -644,6 +645,7 @@ impl WorkspaceView {
             view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
+            pane_memory::recall(&mut state, &start, cx);
             if let Some(mode) = view_mode {
                 state.view = mode;
             }
@@ -1548,8 +1550,9 @@ impl WorkspaceView {
         (self.model.other_pane(id)).filter(|other| !self.pane_at_home(*other, cx))
     }
 
-    fn remove_pane_entities(&mut self, ids: &[PaneId]) {
+    fn remove_pane_entities(&mut self, ids: &[PaneId], cx: &mut App) {
         for id in ids {
+            self.remember_panels(*id, cx);
             self.panes.remove(id);
             self._pane_subs.remove(id);
             self.nav_measures.remove(id);
@@ -1617,7 +1620,7 @@ impl WorkspaceView {
                 return;
             }
             if let Closed::Panes(ids) = self.model.close_tab(index) {
-                self.remove_pane_entities(&ids);
+                self.remove_pane_entities(&ids, cx);
             }
             closed_any = true;
         }
@@ -1706,7 +1709,7 @@ impl WorkspaceView {
             push_closed_pane(&mut self.closed_panes, record);
         }
         if let Closed::Panes(ids) = self.model.close_pane(pane) {
-            self.remove_pane_entities(&ids);
+            self.remove_pane_entities(&ids, cx);
         }
         self.focus_active(window, cx);
         self.persist_session(cx);
@@ -1745,7 +1748,7 @@ impl WorkspaceView {
                         .map_or(vec![], |(leaves, ..)| leaves);
                     self.show_split(&beside, was_active, window, cx);
                 } else {
-                    self.remove_pane_entities(&[id]);
+                    self.remove_pane_entities(&[id], cx);
                 }
             }
             return;
@@ -1794,8 +1797,8 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab follows Settings rather than inheriting per-pane Miller or
-        // address bar overrides from the active pane (#2648).
+        // The active pane's Miller columns and address bar are not inherited
+        // (#2648): a new tab has the folder's own ([`pane_memory`]).
         let source = self.panes.get(&self.model.active_pane()).cloned();
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
@@ -1806,6 +1809,7 @@ impl WorkspaceView {
             Some(Some(seeded)) => seeded,
             _ => self.initial_pane_state(path, cx),
         };
+        pane_memory::recall(&mut state, path, cx);
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -1845,11 +1849,13 @@ impl WorkspaceView {
     fn open_beside(
         &mut self,
         beside: &[PaneId],
-        state: PaneState,
+        mut state: PaneState,
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = state.path().to_string();
+        pane_memory::recall(&mut state, &folder, cx);
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
         self.place_beside(beside, id, side, window, cx);
@@ -1946,7 +1952,7 @@ impl WorkspaceView {
                 if removed.is_empty() {
                     self.split(Some(Side::Right), window, cx);
                 } else {
-                    self.remove_pane_entities(&removed);
+                    self.remove_pane_entities(&removed, cx);
                     self.focus_active(window, cx);
                     self.persist_session(cx);
                 }
@@ -2297,7 +2303,7 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         let old = self.model.all_panes();
         self.apply_saved_window(saved, window, cx);
-        self.remove_pane_entities(&old);
+        self.remove_pane_entities(&old, cx);
         // Tab ids restart with the new tabs: old records would name them.
         self.closed_panes.clear();
         self.tabs.clear_reveal();

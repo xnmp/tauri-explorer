@@ -727,8 +727,8 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pb(tk.px(self.clipboard_room));
-        crate::ui::scrollbar::with_vertical(
+        .pb(tk.px(self.end_room));
+        self.with_vertical(
             div()
                 .size_full()
                 .relative()
@@ -837,11 +837,11 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(total + 2.0 * GRID_TOP + self.clipboard_room))
+                    .h(tk.px(total + 2.0 * GRID_TOP + self.end_room))
                     .child(self.scroller_probe())
                     .children(children),
             );
-        crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &handle, tk)
+        self.with_vertical(panels, "tiles-vbar", &handle, tk)
     }
 
     /// An open folder's panel: its grid of tiles scrolling inside the box,

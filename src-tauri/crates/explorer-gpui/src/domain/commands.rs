@@ -169,7 +169,6 @@ pub enum CommandId {
     OpenSettings,
     OpenKeybindings,
     ShortcutCheatsheet,
-    FileRecovery,
     About,
     CheckForUpdates,
     ReportIssue,
@@ -1170,13 +1169,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         "ctrl-k ctrl-s",
         ["keybindings", "hotkeys", "rebind"]
-    ),
-    cmd!(
-        FileRecovery,
-        "general.fileRecovery",
-        "File Recovery",
-        General,
-        ["recover", "interrupted", "restore", "crash"]
     ),
     cmd!(
         ReportIssue,

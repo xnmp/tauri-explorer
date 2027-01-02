@@ -22,11 +22,9 @@ fi
 cargo clippy --manifest-path "$manifest" --all-targets --features "${RUST_CLIPPY_FEATURES:?}" -- -D warnings
 cargo test --manifest-path "$manifest" --features "${RUST_TEST_FEATURES:?}" -p tauri-explorer
 if [ "$RUST_SUITE" = opt-in ]; then
-  # The root package's --all-targets lints only the platform's lib. Its
-  # feature-gated tests (durable copy/move sessions, the recovery seed) moved
-  # there with the recovery runtime (#2043); lint and run them with the
-  # features they need against the shipped GPUI lockfile (#2554). The platform
-  # defines no `avif`, so name its features explicitly.
-  cargo clippy --manifest-path "$gpui_manifest" -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings
-  cargo test --manifest-path "$gpui_manifest" --features durable-recovery,e2e-hooks -p explorer-platform
+  # The root package's --all-targets lints only the platform's lib. Lint and run
+  # its feature-gated tests against the shipped GPUI lockfile (#2554); the
+  # platform defines no `avif`, so name its features explicitly.
+  cargo clippy --manifest-path "$gpui_manifest" -p explorer-platform --all-targets --features e2e-renderer-recovery,e2e-hooks -- -D warnings
+  cargo test --manifest-path "$gpui_manifest" --features e2e-hooks -p explorer-platform
 fi

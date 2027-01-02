@@ -17,7 +17,7 @@ const pathScoped = [
 ];
 // The WebView shell's suites, and one that repeats others: by hand only (#2306).
 const manual = [
-  "macos-native-ui.yml", "macos-smoke.yml", "windows-soak.yml", "perf.yml", "native-recovery.yml", "image-crop.yml",
+  "macos-native-ui.yml", "macos-smoke.yml", "windows-soak.yml", "perf.yml", "image-crop.yml",
 ];
 
 describe("CI admission policy (#1133)", () => {

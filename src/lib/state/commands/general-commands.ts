@@ -427,13 +427,6 @@ export const generalDialogCommands: Command[] = [
     handler: () => dialogStore.openKeybindings(),
   },
   {
-    id: "general.fileRecovery",
-    scope: "window",
-    label: "File Recovery",
-    category: "general",
-    handler: () => dialogStore.openFileRecovery(),
-  },
-  {
     id: "help.reportIssue",
     scope: "window",
     label: "Report Issue",

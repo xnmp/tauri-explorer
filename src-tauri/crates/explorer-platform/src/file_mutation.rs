@@ -148,12 +148,6 @@ pub fn copy_inverse(receipt: &FileMutationReceipt) -> Option<Action> {
     if receipt.recovery.is_some() {
         return None;
     }
-    if let Some(replacement) = &receipt.replacement {
-        return Some(Action::Replacement {
-            path: receipt.path.clone(),
-            recovery: Some(replacement.history.clone()),
-        });
-    }
     let publication = receipt.publication.as_ref()?;
     Some(Action::Copy {
         copied_path: crate::wire_path::encode_path(&publication.path).into_owned(),
@@ -312,7 +306,7 @@ fn copied(_: &str, receipt: &FileMutationReceipt, affected: &mut Vec<String>) ->
     // publication adapter is qualified. Never downgrade a replacement.
     #[cfg(not(target_os = "linux"))]
     let action = action.or_else(|| {
-        (receipt.replacement.is_none() && receipt.recovery.is_none()).then(|| Action::Copy {
+        receipt.recovery.is_none().then(|| Action::Copy {
             copied_path: receipt.path.clone(),
             parent_dir: parent(&receipt.path).pop().unwrap_or_default(),
             restore_supported: platform::TRASH_RESTORE_SUPPORTED,
@@ -349,19 +343,8 @@ fn moved(
     affected: &mut Vec<String>,
 ) -> Option<Action> {
     affected.extend(parent(source));
-    if let Some(relocation) = &receipt.relocation {
-        // The durable record IS the inverse. Never pair it with a
-        // path-only action: replaying one can destroy the last copy.
-        return Some(Action::Replacement {
-            path: receipt.path.clone(),
-            recovery: Some(relocation.history.clone()),
-        });
-    }
-    // Without the durable journal there is no record to name, so this
-    // is the pre-existing renderer inverse moved into native history
-    // rather than a new hazard. `move_session.rs` refuses to produce a
-    // receipt whose source removal did not finish, so the only paths
-    // reaching here are complete relocations.
+    // `move_session.rs` refuses to produce a receipt whose source removal did
+    // not finish, so the only paths reaching here are complete relocations.
     let action = Action::Move {
         source_path: source.to_owned(),
         dest_path: receipt.path.clone(),

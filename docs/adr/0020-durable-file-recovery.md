@@ -1,8 +1,16 @@
 # ADR 0020: Durable file recovery
 
-Status: Proposed for default enablement and cross-platform support. Durable
-copy and move recovery are implemented on Linux behind one opt-in feature;
-Windows/macOS recovery adapters and final platform acceptance remain
+Status: Retired (2026-12-31, #2553). Durable copy/move recovery was never
+enabled in any shipped build and has been deleted. The path-overlap admission
+coordinator (`explorer-platform/src/files/recovery/{coordinator,journal,locks,resources,runtime,storage}.rs`)
+is retained so concurrent mutations on the same path still serialize cleanly.
+Leftover durable records from opt-in dev builds (`catalog/` files or
+`RecordKind::Operation` journal rows) still fence admission rather than being
+executed or silently deleted.
+
+Previous status: Proposed for default enablement and cross-platform support. Durable
+copy and move recovery were implemented on Linux behind one opt-in feature;
+Windows/macOS recovery adapters and final platform acceptance remained
 outstanding.
 
 Release policy (2026-09-09, amended 2026-10-01 by the decision below): creation

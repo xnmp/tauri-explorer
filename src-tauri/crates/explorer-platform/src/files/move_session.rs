@@ -4,10 +4,8 @@
 //! owns ordering, conflict pauses, cancellation and the completed prefix, so a
 //! move session cannot drift into a weaker retention contract than a copy.
 //!
-//! A move has two hazards a copy does not. It removes the source, so the
-//! session must never begin an effect it has not first admitted; and its
-//! inverse is the durable record, never a path, so a receipt that carries a
-//! relocation record must not also produce a path-only Move action.
+//! A move removes the source, so the session must never begin an effect it
+//! has not first admitted through the path-overlap coordinator.
 use super::{
     admission,
     copy_session::{inspect, Control, Inspecting, Inspection, Removed, Resolution, Work},
@@ -120,41 +118,11 @@ impl Work for MoveWork {
             };
         }
 
-        #[cfg(target_os = "linux")]
-        if files::recovery::Runtime::DURABLE {
-            // The durable path decides overwriting from the target it observes,
-            // so an un-prompted conflict must fail closed here. A target that
-            // appears after this check is still safe: the durable overwrite
-            // retains the displaced original rather than discarding it.
-            if displace.is_none() && fs::symlink_metadata(&target).is_ok() {
-                return WorkerCompletion {
-                    result: Err(AppError::AlreadyExists(target.display().to_string())),
-                    warning: None,
-                };
-            }
-            let completion = files::run_blocking_context(
-                DurableRelocateWork {
-                    runtime: self.runtime.clone(),
-                    control: control.clone(),
-                    progress: progress.clone(),
-                    job_id: self.job_id,
-                    bytes: inspection.bytes,
-                    source: source.to_path_buf(),
-                    target: target.clone(),
-                },
-                DurableRelocateWork::execute,
-            )
-            .await;
-            return map_completion(completion, &inspection);
-        }
-
-        // Non-durable: admit the resolved source/target through the same
-        // seam the native history move adapter uses (`admission::admitted_execute`
-        // plus the shared `move_execution` worker), so a session item can never run
-        // while a recovery claim on either path is held (lesson 680; ADR 0024
-        // level 3). Plugin moves used to lose this admission when they went
-        // through the single-item `move_entry` command's own plan instead of
-        // this session's `file_ops::move_entry_impl` shortcut (#881 follow-up).
+        // Admit the resolved source/target through the same seam the native
+        // history move adapter uses (`admission::admitted_execute` plus the
+        // shared `move_execution` worker), so a session item can never run
+        // while an overlapping operation holds either path (lesson 680;
+        // ADR 0024 level 3).
         let plan = match MovePlan::new(inspection.source.clone(), inspection.destination.clone()) {
             Ok(plan) => plan.into_target(target, displace),
             Err(error) => {
@@ -207,40 +175,6 @@ const MOVE: Inspecting = Inspecting {
     #[cfg(target_os = "linux")]
     observes: false,
 };
-
-/// The real blocking effect for the durable journal branch only. The
-/// non-durable branch is admitted through `move_execution::execute` instead
-/// (see `MoveWork::apply`), which owns its own blocking worker.
-#[cfg(target_os = "linux")]
-struct DurableRelocateWork {
-    runtime: admission::Runtime,
-    control: Arc<Control>,
-    progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
-    job_id: u64,
-    bytes: u64,
-    source: std::path::PathBuf,
-    target: std::path::PathBuf,
-}
-
-#[cfg(target_os = "linux")]
-impl DurableRelocateWork {
-    fn execute(&mut self) -> Result<FileMutationReceipt, AppError> {
-        let mut tracker = ProgressTracker::new(
-            None,
-            "move-progress",
-            "Move cancelled",
-            self.job_id,
-            self.bytes,
-            Some(self.control.cancelled.cancellation_flag()),
-        )
-        .report_to(self.progress.as_ref());
-        // The blocking worker may sit queued after the async supervisor's
-        // final cancellation check. Fence the native effect at worker entry.
-        tracker.check_cancelled()?;
-        self.runtime
-            .move_entry(&self.source, &self.target, &mut tracker)
-    }
-}
 
 /// A destination that committed while its source removal did not finish is
 /// not a success: the entry may still exist at both names, and an inverse

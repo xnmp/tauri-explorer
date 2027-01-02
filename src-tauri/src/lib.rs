@@ -480,12 +480,6 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             file_mutation::restore_trash_items_to,
             file_mutation::delete_trash_items,
             files::trash_inventory::list_trash,
-            files::recovery::commands::file_recovery_list,
-            files::recovery::commands::file_recovery_retire_eligible,
-            files::recovery::commands::file_recovery_subscribe,
-            files::recovery::commands::file_recovery_unsubscribe,
-            files::recovery::commands::file_recovery_inspect,
-            files::recovery::commands::file_recovery_resolve,
             open_recycle_bin,
             // File operations — directory listing
             files::dir_listing::list_directory,
@@ -742,8 +736,6 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                 }
                 Err(error) => log::error!("File recovery storage is unavailable: {error}"),
             }
-            #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
-            files::recovery::native_probe::seed(app.handle())?;
 
             // Persist panics locally so the next launch can offer a
             // pre-filled GitHub issue (#184). Local files only — no telemetry.

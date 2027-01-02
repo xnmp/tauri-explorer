@@ -331,18 +331,9 @@ pub struct AppState {
     /// settle until they are equal (`ui::mutations::settled`).
     pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
     pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
-    /// Listings the recovery runtime changed, from its workers; `ui::init`
-    /// drains it into [`AppState::dirs_changed`].
-    pub(crate) runtime_changes: Option<futures::channel::mpsc::UnboundedReceiver<Vec<String>>>,
-    /// Interrupted operations the recovery runtime lists (`ui::recovery`).
-    pub recovery: crate::model::recovery::Recovery,
-    /// The lifetime of the app's recovery subscription.
-    pub(crate) recovery_owner: Option<explorer_platform::lifetime::Owner>,
-    /// Where the recovery runtime keeps its records.
+    /// Where the admission coordinator keeps its lock/journal files.
     pub recovery_storage: PathBuf,
-    /// The recovery runtime's directory-change port.
-    changed_dirs: crate::model::mutations::ChangedDirs,
-    /// The private recovery storage, removed with the state.
+    /// The private admission storage, removed with the state.
     private_storage: Option<PrivateStorage>,
     /// File operations, image jobs and package jobs (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
@@ -703,16 +694,11 @@ impl AppState {
             .as_ref()
             .and_then(|d| d.parent())
             .map(|d| d.join("layouts"));
-        let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
-        let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
-            let _ = changes_tx.unbounded_send(dirs);
-        });
-        // A private recovery storage per state, and default budgets: tests
-        // (even those with a store path) never touch the user's recovery
-        // records. The app switches to the shared ones (`with_app_recovery`).
+        // A private admission storage per state: tests never touch the user's
+        // coordinator files. The app switches to the shared one (`with_app_recovery`).
         let private_storage = PrivateStorage::new();
         let storage = private_storage.0.clone();
-        let runtime = crate::model::mutations::runtime(storage.clone(), false, changed.clone());
+        let runtime = crate::model::mutations::runtime(storage.clone());
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
@@ -808,11 +794,7 @@ impl AppState {
             closed_tabs,
             platform_work: Default::default(),
             platform_prompts: Default::default(),
-            runtime_changes: Some(changes_rx),
-            recovery: Default::default(),
-            recovery_owner: None,
             recovery_storage: storage,
-            changed_dirs: changed,
             private_storage: Some(private_storage),
             jobs: Default::default(),
             manual_hidden,
@@ -953,8 +935,7 @@ impl AppState {
     /// directory the private storage stays.
     pub fn with_app_recovery(mut self) -> Self {
         if let Some(storage) = crate::model::mutations::app_recovery_storage() {
-            let runtime =
-                crate::model::mutations::runtime(storage.clone(), true, self.changed_dirs.clone());
+            let runtime = crate::model::mutations::runtime(storage.clone());
             self.mutations = crate::model::mutations::Mutations::new(runtime);
             self.recovery_storage = storage;
             self.private_storage = None;

@@ -40,9 +40,6 @@ impl Prepared {
                         add_parent(path);
                         add_parent(target);
                     }
-                    Request::Replacement { history, .. } => {
-                        directories.extend(history.refresh_dirs.iter().cloned())
-                    }
                     Request::Trash(paths) => paths.iter().for_each(|path| add_parent(path)),
                     Request::TrashPublication(publication) => {
                         if let Some(path) = publication.path.parent() {
@@ -68,18 +65,8 @@ impl Prepared {
 }
 
 pub enum Request {
-    Replacement {
-        history: crate::files::recovery::ReplacementHistory,
-        direction: crate::files::recovery::ReplacementDirection,
-    },
-    Rename {
-        path: String,
-        name: String,
-    },
-    Move {
-        path: String,
-        target: String,
-    },
+    Rename { path: String, name: String },
+    Move { path: String, target: String },
     Trash(Vec<String>),
     TrashPublication(std::sync::Arc<crate::files::mutation::PublishedEntry>),
     Restore(Vec<RestoreRequest>),
@@ -153,15 +140,6 @@ fn request(action: &Action, direction: Direction) -> Result<Request, String> {
             };
             Ok(Request::Move { path, target })
         }
-        Action::Replacement { recovery, .. } => Ok(Request::Replacement {
-            history: recovery
-                .clone()
-                .ok_or("Replacement history lacks native authority")?,
-            direction: match direction {
-                Direction::Undo => crate::files::recovery::ReplacementDirection::Restore,
-                Direction::Redo => crate::files::recovery::ReplacementDirection::Reapply,
-            },
-        }),
         Action::Copy {
             copied_path,
             restore_supported,

@@ -1,7 +1,8 @@
 # ADR 0023: Recovery artifact retention and durable retirement
 
-Status: Proposed — Linux only; Windows/macOS adapters and native acceptance
-outstanding.
+Status: Retired (2026-12-31, #2553) alongside [ADR 0020](0020-durable-file-recovery.md).
+Durable copy/move recovery and its artifact retention/retirement machinery were
+removed; no shipped build ever created durable recovery records.
 
 Governs: `src-tauri/src/files/recovery/retention.rs`,
 `src-tauri/crates/explorer-platform/src/files/recovery/retirement.rs` (amended by

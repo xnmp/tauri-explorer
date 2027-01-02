@@ -30,7 +30,6 @@ import { keybindingsStore } from "./keybindings.svelte";
 import { getCommand, executeCommand, refreshCommandHistory } from "./commands.svelte";
 import { dialogStore } from "./dialogs.svelte";
 import { windowSizeStore } from "./window-size.svelte";
-import { createFileRecoverySession } from "./file-recovery-session.svelte";
 import { markStartup } from "./startup-timing";
 import { startNativeLaunchReceiver } from "./native-launch";
 import { createDeferredFocusRequest } from "./deferred-focus";
@@ -48,7 +47,6 @@ export interface WindowSessionOptions {
 export function startWindowSession(options: WindowSessionOptions) {
   const lifetime = new AbortController();
   const stops: Array<() => void> = [];
-  const recovery = options.picker ? null : createFileRecoverySession();
   let warmPrimeTimer: ReturnType<typeof setTimeout> | undefined;
   const reportError = (error: unknown) => console.error("Window session failed:", error);
   const dispose = () => {
@@ -90,18 +88,12 @@ export function startWindowSession(options: WindowSessionOptions) {
       void bookmarksStore.init().catch(reportError);
       void manualHiddenStore.init().catch(reportError);
       void keybindingsStore.init().catch(reportError);
-      return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
+      return { dispose, markCoreReady() {}, markBackgroundReady() {} };
     }
-    stops.push(() => { void recovery?.dispose().catch(reportError); });
 
     if (isTauri()) stops.push(windowTabsManager.observeNativeClose());
     const mode = warmMode();
-    let backgroundReady = false;
-    const startRecovery = () => {
-      if (backgroundReady && pageForeground.isForeground && !lifetime.signal.aborted) void recovery?.start();
-    };
-    const markBackgroundReady = () => { backgroundReady = true; startRecovery(); };
-    stops.push(pageForeground.whenForeground(startRecovery));
+    const markBackgroundReady = () => {};
     const warmWindow = mode !== "off" ? runWarmWindow(mode === "measure") : null;
     if (warmWindow) stops.push(() => warmWindow.dispose());
 
@@ -190,7 +182,7 @@ export function startWindowSession(options: WindowSessionOptions) {
     }));
     windowSizeStore.sync();
     window.addEventListener("resize", windowSizeStore.sync, { signal: lifetime.signal });
-    return { dispose, recovery, markCoreReady, markBackgroundReady };
+    return { dispose, markCoreReady, markBackgroundReady };
   } catch (error) {
     dispose();
     throw error;

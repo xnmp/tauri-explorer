@@ -53,7 +53,6 @@ pub mod plugins_dialog;
 pub mod portal;
 pub mod preview;
 pub mod raster_cache;
-pub mod recovery;
 pub mod report;
 pub mod resolutions;
 pub mod scm;
@@ -161,8 +160,6 @@ pub fn init(store: AppState, cx: &mut App) {
     open_with::bind(cx);
     image_editor::bind(cx);
     watch_settings(cx);
-    drain_runtime_changes(cx);
-    recovery::start(cx);
     plugins::start(cx);
     plugins::refresh_installed_packages(cx);
     drain_plugin_events(cx);
@@ -207,22 +204,6 @@ fn drain_plugin_events(cx: &mut App) {
                     Err(e) => log::warn!("malformed plugin file view update: {e}"),
                 }
             }
-        }
-    })
-    .detach();
-}
-
-/// The recovery runtime's directory-change port (`model::mutations::runtime`)
-/// reports, from its workers, the listings a completed effect changed; every
-/// view showing one re-reads it.
-fn drain_runtime_changes(cx: &mut App) {
-    use futures::StreamExt as _;
-    let Some(mut changes) = cx.global_mut::<AppState>().runtime_changes.take() else {
-        return;
-    };
-    cx.spawn(async move |cx| {
-        while let Some(dirs) = changes.next().await {
-            cx.update(|cx| mutations::publish(dirs, cx));
         }
     })
     .detach();

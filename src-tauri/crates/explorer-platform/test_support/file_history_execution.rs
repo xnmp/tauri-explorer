@@ -13,15 +13,14 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq)]
 enum Call {
-    Replacement(String),
     Rename(String, String),
     Move(String, String),
     TrashMany(Vec<String>),
     Restore(Vec<(String, String)>),
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Reply {
-    Replacement(crate::files::recovery::ReplacementOutcome),
     Unit(Result<(), String>),
     Move(Result<Option<String>, String>),
     Batch(Result<FileBatchOutcome, String>),
@@ -60,7 +59,6 @@ impl FakeOperations {
             Some(Reply::Unit(result)) => result,
             Some(Reply::Move(_)) => panic!("unit operation received a move reply"),
             Some(Reply::Batch(_)) => panic!("unit operation received a batch reply"),
-            Some(Reply::Replacement(_)) => panic!("unexpected replacement reply"),
             None => panic!("unexpected unit operation"),
         }
     }
@@ -76,7 +74,6 @@ impl FakeOperations {
             Some(Reply::Move(result)) => result,
             Some(Reply::Unit(_)) => panic!("move operation received a unit reply"),
             Some(Reply::Batch(_)) => panic!("move operation received a batch reply"),
-            Some(Reply::Replacement(_)) => panic!("unexpected replacement reply"),
             None => panic!("unexpected move operation"),
         }
     }
@@ -92,28 +89,12 @@ impl FakeOperations {
             Some(Reply::Batch(result)) => result,
             Some(Reply::Unit(_)) => panic!("batch operation received a unit reply"),
             Some(Reply::Move(_)) => panic!("batch operation received a move reply"),
-            Some(Reply::Replacement(_)) => panic!("unexpected replacement reply"),
             None => panic!("unexpected batch operation"),
         }
     }
 }
 
 impl Operations for FakeOperations {
-    async fn replacement(
-        &self,
-        history: crate::files::recovery::ReplacementHistory,
-        _: crate::files::recovery::ReplacementDirection,
-    ) -> Result<crate::files::recovery::ReplacementOutcome, OperationError> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(Call::Replacement(history.id));
-        match self.replies.lock().unwrap().pop_front() {
-            Some(Reply::Replacement(outcome)) => Ok(outcome),
-            _ => panic!("unexpected replacement operation"),
-        }
-    }
-
     async fn rename(&self, path: String, name: String) -> super::RenameResult {
         let target = std::path::Path::new(&path).parent().unwrap().join(&name);
         super::RenameResult {
@@ -1310,57 +1291,6 @@ fn nested_batch_redo_runs_forward_and_keeps_nested_shape() {
     assert_eq!(result.opposite, Some(action));
     assert_eq!(result.remaining, None);
     assert_eq!(result.error, None);
-}
-
-#[test]
-fn replacement_inventory_warning_does_not_stop_following_batch_effects() {
-    use crate::files::recovery::{ReplacementHistory, ReplacementOutcome};
-    let token = ReplacementHistory {
-        id: "a".repeat(64),
-        revision: 2,
-        refresh_dirs: vec![path("work")],
-    };
-    let replacement = Action::Replacement {
-        path: path("work/replaced.txt"),
-        recovery: Some(token.clone()),
-    };
-    let following = rename("following");
-    let batch = Action::Batch {
-        actions: vec![replacement.clone(), following.clone()],
-        label: "group".into(),
-    };
-    let mut next = token.clone();
-    next.revision += 1;
-    let operations = FakeOperations::new([
-        Reply::Replacement(ReplacementOutcome {
-            history: next.clone(),
-            warning: Some("Recovery inventory temporarily unavailable".into()),
-            reapplicable: true,
-        }),
-        Reply::Unit(Ok(())),
-    ]);
-    let result = run(execute(batch.clone(), &operations, Direction::Redo));
-    assert_eq!(result.completed, Some(batch));
-    assert!(result.error.is_none());
-    assert!(result.remaining.is_none() && result.uncertain.is_none());
-    assert_eq!(
-        result.opposite,
-        Some(Action::Batch {
-            actions: vec![
-                Action::Replacement {
-                    path: path("work/replaced.txt"),
-                    recovery: Some(next)
-                },
-                following
-            ],
-            label: "group".into()
-        })
-    );
-    assert_eq!(
-        result.warnings,
-        vec!["Recovery inventory temporarily unavailable"]
-    );
-    assert_eq!(operations.calls().len(), 2);
 }
 
 #[test]

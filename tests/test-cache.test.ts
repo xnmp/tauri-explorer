@@ -686,7 +686,7 @@ describe("Turborepo task cache", () => {
 
   it.each([
     ["ci:rust", "rust-default", { RUST_SUITE: "default" }],
-    ["ci:rust", "rust-opt-in", { RUST_SUITE: "opt-in", RUST_TEST_FEATURES: "avif,durable-recovery,e2e-hooks" }],
+    ["ci:rust", "rust-opt-in", { RUST_SUITE: "opt-in", RUST_TEST_FEATURES: "avif,e2e-hooks" }],
     ["ci:e2e", "chromium-1", {}],
     ["ci:e2e", "webkit-1", { E2E_ENGINE: "webkit", WEBKIT: "1", PW_VIDEO_HEADED: "1" }],
   ])("restores the producing environment for %s / %s", async (task, target, selection) => {

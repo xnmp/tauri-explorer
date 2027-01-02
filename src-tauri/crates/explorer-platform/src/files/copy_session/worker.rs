@@ -183,10 +183,6 @@ fn conflict(
 }
 
 fn replaced(target: &Path) -> Replaced {
-    #[cfg(target_os = "linux")]
-    if files::recovery::Runtime::DURABLE {
-        return Replaced::Recovery;
-    }
     // Any other trouble shows when the item is replaced, which then fails.
     match files::trash::probe(target) {
         Err(AppError::TrashUnavailable(_)) => Replaced::Permanent,

@@ -166,32 +166,6 @@ fn validate(
                 }
             }
         }
-        Action::Replacement {
-            path: target,
-            recovery,
-        } => {
-            if origin == Origin::Renderer {
-                return Err(
-                    "Replacement history must be recorded by the native file operation".into(),
-                );
-            }
-            path(target)?;
-            let token = recovery
-                .as_ref()
-                .ok_or("Replacement history lacks native authority")?;
-            if token.id.len() != 64
-                || !token
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                || token.revision == 0
-            {
-                return Err("Replacement history has invalid native identity".into());
-            }
-            for directory in &token.refresh_dirs {
-                path(directory)?;
-            }
-        }
         Action::Batch { actions, .. } => {
             for action in actions {
                 validate(action, depth + 1, nodes, origin)?;
@@ -295,11 +269,6 @@ pub fn affected_dirs(action: &Action) -> Vec<String> {
             Action::Delete { paths, .. } => {
                 for path in paths {
                     dirs.extend(parent(path));
-                }
-            }
-            Action::Replacement { recovery, .. } => {
-                if let Some(token) = recovery {
-                    dirs.extend(token.refresh_dirs.iter().cloned());
                 }
             }
             Action::Batch { actions, .. } => {

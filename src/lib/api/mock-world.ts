@@ -16,7 +16,6 @@ import type { FileEntry } from "$lib/domain/file";
 import { getMockControl, type MockControl } from "./mock-control";
 import { mockDirEmpty, mockFileContent, mockFiles } from "./mock-fixtures";
 import { mockWrittenFiles, seedMockTrash, snapshotMockTrash } from "./mock-files";
-import { clearMockRecoveryRecords } from "./mock-file-recovery";
 import { onMockFsChange } from "./mock-fs-changes";
 import { setMockCommandLayer } from "./mock-dispatch";
 import { setMockFixtureRepos, snapshotMockFixtureRepos, withFixtureRepos } from "./mock-git-fixture";
@@ -74,12 +73,9 @@ function snapshot(): () => void {
 export function installMockWorld(world: DemoWorld): InstalledMockWorld {
   const restoreFixtures = snapshot();
   let stopFollowing = () => {};
-  let restoreRecovery = () => {};
   let restoreLayer = () => {};
-  const restore = () => { restoreLayer(); restoreRecovery(); restoreFixtures(); };
+  const restore = () => { restoreLayer(); restoreFixtures(); };
   try {
-    // The built-in File Recovery records describe the built-in fixtures.
-    restoreRecovery = clearMockRecoveryRecords();
     const media = new Map<string, DemoMedia>(Object.entries(world.media));
     const types = new Map<string, string>(Object.entries(world.types));
     const texts: Record<string, string> = { ...world.texts };

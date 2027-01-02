@@ -94,8 +94,6 @@ pub enum Replaced {
     Trash,
     /// Its volume has no trash.
     Permanent,
-    /// Kept in File Recovery (`durable-recovery` builds).
-    Recovery,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

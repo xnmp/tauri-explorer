@@ -27,7 +27,7 @@ fn a_folder_copy_advances_the_job_before_it_completes() {
     fs::write(source.join("a.bin"), vec![1; 128 << 20]).unwrap();
     fs::write(source.join("nested/b.bin"), vec![2; 2 * 1_024 * 1_024]).unwrap();
 
-    let runtime = mutations::runtime(root.join(".recovery"), false, Arc::new(|_| {}));
+    let runtime = mutations::runtime(root.join(".recovery"));
     let mutations = Mutations::new(runtime);
     mutations.register(CLIENT);
     let seen: Arc<Mutex<Vec<Event>>> = Arc::default();

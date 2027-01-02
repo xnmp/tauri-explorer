@@ -1772,14 +1772,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab takes the Miller and address bar choices of the pane it
-        // opened from; a pane following Settings passes that on by having
-        // none (#1964, #2387).
+        // A new tab follows Settings rather than inheriting per-pane Miller or
+        // address bar overrides from the active pane (#2648).
         let source = self.panes.get(&self.model.active_pane()).cloned();
-        let (miller, address_bar) = source.as_ref().map_or((None, None), |p| {
-            let state = &p.read(cx).state;
-            (state.miller, state.address_bar)
-        });
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
         // view and sort, and selects the row its listing will pick, so it
@@ -1789,8 +1784,6 @@ impl WorkspaceView {
             Some(Some(seeded)) => seeded,
             _ => self.initial_pane_state(path, cx),
         };
-        state.miller = miller;
-        state.address_bar = address_bar;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }

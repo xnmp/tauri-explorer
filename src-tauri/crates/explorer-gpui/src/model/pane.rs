@@ -435,8 +435,6 @@ impl PaneState {
         pane.view = source.pane_view();
         pane.sorts = source.sorts.clone();
         pane.carried = source.carried;
-        pane.miller = source.miller;
-        pane.address_bar = source.address_bar;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
         pane.file_view_choice = source.file_view_choice.clone();

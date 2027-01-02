@@ -111,8 +111,12 @@ The maintainer accepted the switch with the open gates below as known gaps.
 - Still open: B.4 (screen readers) and IME input, which nobody has verified.
 - The WebView shell stays in the tree, unreleased. It backs the browser demo,
   and its suites still guard the shared crates. Points 3 and 4 of the decision
-  above describe the time before this switch; the crate keeps its own
-  workspace.
+  above describe the time before this switch; `explorer-gpui` keeps its own
+  workspace, and from #2554 `explorer-core` and `explorer-platform` are members
+  of it so their gating CI suites (`rust-suite (shared)`, `rust-platforms.yml`)
+  run against `src-tauri/crates/explorer-gpui/Cargo.lock`, the lockfile the
+  released app ships with. `src-tauri/Cargo.toml` stays a standalone
+  single-package manifest for the unreleased WebView shell.
 
 ## Consequences
 

@@ -271,7 +271,7 @@ fn a_root_that_is_deleted_is_rebuilt(cx: &mut TestAppContext) {
 /// Each pane has its own root and open folders, apart from Folder Peek's.
 #[gpui_kit::test]
 fn panes_keep_their_own_trees(cx: &mut TestAppContext) {
-    let fx = fixture_with_columns(cx, CommandId::MillerLayers1);
+    let fx = fixture_with(cx, |s| s.set_miller_layers(1));
     let first = fx.ws.read_with(cx, |ws, _| ws.active_pane());
     run(cx, &fx, CommandId::SplitRight);
     run(cx, &fx, CommandId::GoUp);

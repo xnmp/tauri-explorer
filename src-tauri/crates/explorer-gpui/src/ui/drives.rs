@@ -16,7 +16,6 @@ use crate::domain::address_anchor::Mount;
 use crate::domain::paths::directory_key;
 use crate::model::platform;
 use crate::ui::app_state::AppState;
-use crate::ui::workspace::NavigateTo;
 
 const PUSHED_POLL: Duration = Duration::from_secs(30);
 const UNPUSHED_POLL: Duration = Duration::from_millis(1500);
@@ -138,8 +137,7 @@ pub fn listed_now(drives: Vec<Drive>, cx: &mut App) {
     }
 }
 
-/// Mounts a discovered volume, then opens it in the active pane. While it
-/// runs the volume is in `AppState::mounting` (the caller declines a second
+/// Mounts a discovered volume, then `open`s its folder. While it runs the volume is in `AppState::mounting` (the caller declines a second
 /// request for it). `settled` runs when the mount ends, either way, and the
 /// volume leaves `mounting` even if its window closed meanwhile (#2232).
 pub fn mount(
@@ -147,6 +145,7 @@ pub fn mount(
     window: &mut Window,
     cx: &mut App,
     settled: impl FnOnce(&mut App) + 'static,
+    open: impl FnOnce(String, &mut Window, &mut App) + 'static,
 ) {
     let device = device.to_string();
     cx.global_mut::<AppState>().mounting.insert(device.clone());
@@ -173,7 +172,7 @@ pub fn mount(
                         let _ = refresh.unbounded_send(());
                     }
                     cx.refresh_windows();
-                    window.dispatch_action(Box::new(NavigateTo(path)), cx);
+                    open(path, window, cx);
                 }
                 Err(e) => {
                     if let Some(refresh) = AppState::get(cx).drives_refresh.clone() {

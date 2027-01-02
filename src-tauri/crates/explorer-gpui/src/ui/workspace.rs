@@ -5429,7 +5429,9 @@ impl Render for WorkspaceView {
                 cx.listener(|this, a: &crate::ui::sidebar::SidebarAction, window, cx| {
                     match a {
                         crate::ui::sidebar::SidebarAction::MountDrive(device) => {
-                            this.mount_drive(device, window, cx)
+                            this.mount_drive(device, window, cx, |_, path, window, cx| {
+                                window.dispatch_action(Box::new(NavigateTo(path)), cx)
+                            })
                         }
                         crate::ui::sidebar::SidebarAction::EmptyTrash => {
                             let pane = this.active_pane();

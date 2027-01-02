@@ -2918,7 +2918,7 @@ fn frame_says_that_tiles_hide_their_names(cx: &mut TestAppContext) {
     });
     // Only a folder with pictures hides them.
     fs::write(fx._dir.path().join("Pictures/photo.png"), "x").unwrap();
-    let pictures = explorer_gpui::domain::wire::canonicalize(&fx._dir.path().join("Pictures"));
+    let pictures = explorer_gpui::domain::wire::canonicalize(fx._dir.path().join("Pictures"));
     let pictures = explorer_gpui::domain::wire::to_wire(&pictures.unwrap());
     cx.update(|cx| {
         let pane = fx.ws.read(cx).active_pane();

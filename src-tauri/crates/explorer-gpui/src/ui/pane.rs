@@ -152,12 +152,10 @@ pub struct PluginColumn {
     pub cells: Cells,
 }
 
-/// Details grid inset: `.column-headers` and `.file-item` pad 16px each
-/// side, and rows add their 3px selection border on the left.
+/// Details' inset on the right, `.file-item`'s 16px.
 pub const DETAILS_INSET: f32 = 16.0;
-/// `.file-item { padding: 4px 16px 4px 18px; border: 1px solid transparent }`
-/// (#2261): keeps row content at the same x as the old 3px bar + 16px inset.
-pub const DETAILS_INSET_LEFT: f32 = 18.0;
+/// On the left the caret's own box is most of the margin (#2702).
+pub const DETAILS_INSET_LEFT: f32 = 6.0;
 pub const ROW_BORDER: f32 = 1.0;
 
 /// The navigation bar's buttons that take the keyboard: Back, Forward, Up
@@ -5008,8 +5006,7 @@ impl PaneView {
         let shown = self.shown_columns(cx);
         let plugin_cells = self.plugin_cells(&range, &shown, window, cx);
         let peek = self.state.capability() != PeekCapability::None;
-        let carets = self.carets_shown(cx);
-        let row_h = self.state.row_metrics.details_row;
+        let row_inset = self.layout.as_ref().map_or(0.0, |lt| lt.row_style.inset);
         let shows = |column| shown.iter().any(|&(_, c)| c == column);
         let (shows_resolution, shows_length, shows_opened) = (
             shows(Column::Resolution),
@@ -5032,9 +5029,11 @@ impl PaneView {
                         ..
                     }) => (pos, depth, expanded, is_dir),
                     Some(ViewRow::Note(note)) => {
-                        return self
-                            .peek_note(note, Some(vix), &tk, cx)
-                            .unwrap_or_else(|| div().into_any_element())
+                        return div()
+                            .size_full()
+                            .px(tk.px(row_inset))
+                            .children(self.peek_note(note, Some(vix), &tk, cx))
+                            .into_any_element()
                     }
                     None => return div().into_any_element(),
                 };
@@ -5059,7 +5058,6 @@ impl PaneView {
                 let cell_fg = sel_ink
                     .map(hsla)
                     .or_else(|| selected.then(|| tk.c(|t| t.selected_muted())));
-                let row_inset = row_style.map_or(0.0, |rs| rs.inset);
                 let name_size = row_style.map_or(13.0, |rs| rs.details_font_size);
                 let cell_size = row_style.map_or(11.0, |rs| rs.cell_font_size);
                 let cell_mono = row_style.is_some_and(|rs| rs.cell_mono);
@@ -5072,7 +5070,7 @@ impl PaneView {
                 deco.chip_at_end = true;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
-                    self.guides(vix, carets, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
+                    self.guides(vix, &tk, cx)
                 } else {
                     Vec::new()
                 };
@@ -5381,7 +5379,7 @@ impl PaneView {
     ) -> impl IntoElement {
         let sort = self.state.sort();
         let meta = self.state.meta_sort();
-        // `.column-headers`: 6px/(16px + --layout-row-inset) padding on the
+        // `.column-headers`: 6px padding, and the rows' at the sides, on the
         // layout's header fill over a hairline; overridden for Compact / Terminal.
         let header = self.marquee.header.clone();
         let header_h = self.details_header_h.clone();
@@ -5422,7 +5420,8 @@ impl PaneView {
             .items_center()
             .when(min_h > 0.0, |d| d.min_h(tk.px(min_h)))
             .py(tk.px(pad_y))
-            .px(tk.px(DETAILS_INSET + row_inset))
+            .pl(tk.px(DETAILS_INSET_LEFT - 2.0 + row_inset))
+            .pr(tk.px(DETAILS_INSET + row_inset))
             .bg(hdr_bg)
             .border_b_1()
             .border_color(hdr_rule)

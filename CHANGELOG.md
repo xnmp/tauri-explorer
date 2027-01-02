@@ -35,6 +35,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
 - In Frame, the address tab grows smoothly into the field for typing a path, and back
   (#2692).
 - `Ctrl+Shift+T` opens a closed pane with the animation a new one has (#2701).
+- Details starts nearer the pane's left edge, and the line beside an open folder's contents
+  is unbroken and sits under its caret (#2702).
 - Windows: the pointer turns into a hand over what can be dragged (#2672).
 
 ### Fixed

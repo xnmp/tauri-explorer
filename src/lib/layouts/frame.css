@@ -262,7 +262,7 @@
 
 /* Rows inset slightly inside the opening. */
 :root {
-  --layout-row-inset: 10px;
+  --layout-row-inset: 6px;
 }
 
 :root [data-region="row"] {

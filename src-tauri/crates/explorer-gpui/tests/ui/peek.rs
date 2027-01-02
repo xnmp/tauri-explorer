@@ -3569,6 +3569,46 @@ fn a_list_card_draws_its_folders_guide_and_the_nested_one(cx: &mut TestAppContex
     }
 }
 
+/// #2702: in Details a folder's line is centred under its caret and runs
+/// unbroken beside all it holds.
+#[gpui_kit::test]
+fn a_details_guide_runs_unbroken_under_its_caret(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let (alpha, inner) = (fx.root.join("alpha"), fx.root.join("alpha/inner"));
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &inner));
+    let row = |cx: &mut TestAppContext, path: &Path| bounds(cx, &fx, id("entry", path));
+    let deep = row(cx, &inner.join("deep.txt"));
+    let caret = bounds(cx, &fx, id("caret", &alpha)).center().x;
+    let (quads, scale) = cx
+        .update_window(fx.handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+        .unwrap();
+    let mut parts: Vec<(f32, f32)> = (quads.iter())
+        .filter(|q| !q.background.is_transparent())
+        .map(|q| q.bounds)
+        .filter(|b| b.size.width.0 / scale <= 2.0)
+        .filter(|b| {
+            let middle = (b.origin.x.0 + b.size.width.0 / 2.0) / scale;
+            (middle - f32::from(caret)).abs() <= 0.5
+        })
+        .map(|b| {
+            let top = b.origin.y.0 / scale;
+            (top, top + b.size.height.0 / scale)
+        })
+        .collect();
+    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut end, last) = (f32::from(row(cx, &inner).top()), f32::from(deep.bottom()));
+    for (top, bottom) in parts {
+        assert!(
+            (top - end).abs() < 0.1,
+            "the line goes on from {end}, not {top}"
+        );
+        end = bottom;
+    }
+    assert!(end >= last, "the line stops at {end}, before {last}");
+}
+
 /// L:1294, `1a1503a20`: a Tiles panel's tiles are the grid's own tiles,
 /// as wide and as tall as the tiles of the folder around it.
 #[gpui_kit::test]

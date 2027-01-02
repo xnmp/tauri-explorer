@@ -8,7 +8,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::peek::{scroll_fades, CaretGeometry, Grip};
+use super::peek::{guide, scroll_fades, CaretGeometry, Grip};
 use super::spring::Zone;
 use super::tiles::Grid;
 use super::{EmptyDrag, InlineEdit, PaneView};
@@ -829,20 +829,11 @@ impl PaneView {
                 g.start_row >= card.start && g.end_row <= card.end && g.end_row > g.start_row
             })
             .map(|g| {
-                let height = (g.end_row - g.start_row) as f32 * slot - 5.0;
-                let fade = (height * 0.6).min(64.0) / height.max(1.0);
-                div()
-                    .absolute()
+                let base = if carets { 17.5 } else { 18.5 };
+                let height = (g.end_row - g.start_row) as f32 * slot;
+                guide(base + g.depth as f32 * folder_peek::LIST_INDENT, tk)
                     .top(tk.px((g.start_row - card.start) as f32 * slot - 3.0 - top))
-                    .h(tk.px(height))
-                    .left(tk.px((if carets { 17.25 } else { 18.25 })
-                        + g.depth as f32 * folder_peek::LIST_INDENT))
-                    .w(tk.px(1.5))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(tk.c(|t| t.accent), 0.),
-                        linear_color_stop(tk.c(|t| t.divider), fade.min(1.0)),
-                    ))
+                    .h(tk.px(height - 5.0))
                     .into_any_element()
             });
         let rows = (first..last)

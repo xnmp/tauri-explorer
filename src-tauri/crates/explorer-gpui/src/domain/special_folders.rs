@@ -41,8 +41,8 @@ pub enum SpecialFolderKind {
 
 use SpecialFolderKind as K;
 
-use crate::domain::file_icons::{symbol, Sprite};
-use crate::domain::theme::Rgba;
+use crate::domain::file_icons::{rgb, symbol, Sprite};
+use crate::domain::theme::{Rgba, ThemeTokens};
 
 /// `KINDS`: the names (matched case-insensitively) and badge hue per kind,
 /// in the WebView's order.
@@ -268,26 +268,26 @@ pub struct BadgePaint {
 }
 
 impl BadgePaint {
-    /// Material and Classic: the kind's hue (or the theme's file tint)
-    /// mixed 70% with the text colour, so it reads on light and dark; the
-    /// Drive glyph keeps its three hues.
+    /// Material and Classic: the kind's hue in the theme's own
+    /// ([`ThemeTokens::icon_palette`]), mixed 70% with the text colour, so it
+    /// reads on light and dark; the Drive glyph keeps three colours.
     pub fn tinted(
         kind: SpecialFolderKind,
         large: bool,
-        file_tint: Option<Rgba>,
+        t: &ThemeTokens,
         text: Rgba,
         surface: String,
     ) -> Self {
-        let hue = file_tint.unwrap_or(Rgba::hex(kind.hue()));
-        let ink = rgba_hex(hue.mix(text, 70.0));
+        let hues = t.icon_palette();
+        let own = |hex| (t.icons.file_tint).unwrap_or_else(|| Rgba::hex(hex).in_palette(&hues));
+        let hue = own(kind.hue());
+        let ink = rgb(hue.mix(text, 70.0));
         BadgePaint {
             surface,
             outline: ink.clone(),
             ink,
             stroke: if large { "2.2" } else { "3.2" }.into(),
-            palette: kind
-                .palette()
-                .map(|p| p.map(|h| rgba_hex(file_tint.unwrap_or(Rgba::hex(h))))),
+            palette: kind.palette().map(|p| p.map(|h| rgb(own(h)))),
         }
     }
 
@@ -301,10 +301,6 @@ impl BadgePaint {
             palette: None,
         }
     }
-}
-
-fn rgba_hex(c: Rgba) -> String {
-    crate::domain::file_icons::hex((c.0, c.1, c.2))
 }
 
 /// The badge as an SVG fragment for the folder's own `<svg>`
@@ -349,6 +345,7 @@ pub fn bookmark_icon(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::theme::ThemeCatalog;
 
     #[test]
     fn the_name_table_matches_the_webview() {
@@ -408,9 +405,10 @@ mod tests {
     #[test]
     fn every_badge_parses_at_both_sizes() {
         let opts = usvg::Options::default();
+        let t = ThemeCatalog::default().tokens("light", false);
         for (kind, _, _) in KINDS {
             for large in [false, true] {
-                let paint = BadgePaint::tinted(*kind, large, None, Rgba::hex(0), "#f5f5f7".into());
+                let paint = BadgePaint::tinted(*kind, large, &t, Rgba::hex(0), "#f5f5f7".into());
                 let svg = crate::domain::file_icons::folder_svg(
                     crate::domain::file_icons::IconPack::Material,
                     large,
@@ -427,11 +425,15 @@ mod tests {
     }
 
     #[test]
-    fn the_drive_glyph_keeps_its_three_colours() {
-        let paint = BadgePaint::tinted(K::Gdrive, false, None, Rgba::hex(0), "#ffffff".into());
+    fn the_drive_glyph_has_three_colours() {
+        let mut t = ThemeCatalog::default().tokens("light", false);
+        let paint = BadgePaint::tinted(K::Gdrive, false, &t, Rgba::hex(0), "#ffffff".into());
         let svg = badge_svg(K::Gdrive, false, &paint);
-        for hue in ["#43a047", "#ffb300", "#1e88e5"] {
-            assert!(svg.contains(hue), "{hue} in {svg}");
+        let mut hues = paint.palette.clone().unwrap().to_vec();
+        hues.dedup();
+        assert_eq!(hues.len(), 3, "{hues:?}");
+        for hue in hues {
+            assert!(svg.contains(&hue), "{hue} in {svg}");
         }
         // Minimal draws it in one ink; a theme's file tint flattens it.
         let minimal = badge_svg(
@@ -443,13 +445,8 @@ mod tests {
             !minimal.contains("#43a047") && minimal.contains("#123456"),
             "{minimal}"
         );
-        let tinted = BadgePaint::tinted(
-            K::Gdrive,
-            false,
-            Some(Rgba::hex(0x00cc33)),
-            Rgba::hex(0),
-            "#fff".into(),
-        );
+        t.icons.file_tint = Some(Rgba::hex(0x00cc33));
+        let tinted = BadgePaint::tinted(K::Gdrive, false, &t, Rgba::hex(0), "#fff".into());
         assert_eq!(
             tinted.palette,
             Some(["#00cc33".to_string(), "#00cc33".into(), "#00cc33".into()])

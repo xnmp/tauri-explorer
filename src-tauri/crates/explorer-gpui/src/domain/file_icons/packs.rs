@@ -8,8 +8,8 @@
 //! time, never copied.
 
 use super::{
-    extension_label, file_identity, folder_svg, hex, material_svg, resolve_css_vars_with,
-    symbol_entry, xml_escape, FolderDecoration, RepositoryGlyph, Sprite, Symbol,
+    extension_label, file_identity, folder_svg, in_palette, material_svg, resolve_css_vars_with,
+    rgb, symbol_entry, xml_escape, FolderDecoration, RepositoryGlyph, Sprite, Symbol,
 };
 use crate::domain::file_types::{self, IconCategory};
 use crate::domain::special_folders::{self, SpecialFolderKind};
@@ -169,12 +169,9 @@ impl IconColors {
 /// the SVG.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryArt {
-    /// A Material file, recoloured by the theme's `--icon-pack-tint` when it
-    /// sets one.
-    Material {
-        id: &'static str,
-        tint: Option<String>,
-    },
+    /// A Material file in the theme's `--icon-pack-tint` when it sets one,
+    /// else its own colours in the theme's hues.
+    Material { id: &'static str, paint: Paint },
     /// One Classic or Minimal artwork file in `color`, with its text label
     /// and, at 64px, its baked shadow.
     Glyph(Glyph),
@@ -184,6 +181,13 @@ pub enum EntryArt {
     Catppuccin(Catppuccin),
     /// A Pixel file or folder.
     Pixel(super::pixel::Pixel),
+}
+
+/// What colours a Material file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    One(Rgba),
+    Hues([Rgba; 5]),
 }
 
 /// An artwork file: its pack directory and name (`classic/badge.svg`).
@@ -416,7 +420,7 @@ impl EntryArt {
                         special_folders::BadgePaint::tinted(
                             kind,
                             large,
-                            c.file_tint,
+                            t,
                             t.text_primary.over(t.background),
                             rgb(t.background),
                         )
@@ -439,10 +443,9 @@ impl EntryArt {
                 } else {
                     id
                 };
-                EntryArt::Material {
-                    id,
-                    tint: c.tint(id, t.folder).map(rgb),
-                }
+                let paint =
+                    (c.tint(id, t.folder)).map_or(Paint::Hues(t.icon_palette()), Paint::One);
+                EntryArt::Material { id, paint }
             }
             IconPack::Classic | IconPack::Minimal => {
                 EntryArt::Glyph(file_glyph(pack == IconPack::Minimal, t, name, large))
@@ -454,11 +457,14 @@ impl EntryArt {
     /// missing.
     pub fn svg(&self) -> Option<String> {
         match self {
-            EntryArt::Material { id, tint } => {
+            EntryArt::Material { id, paint } => {
                 let svg = material_svg(id)?;
-                Some(resolve_css_vars_with(&svg, &|name| {
-                    (name == "--icon-pack-tint").then(|| tint.clone()).flatten()
-                }))
+                Some(match paint {
+                    Paint::One(tint) => resolve_css_vars_with(&svg, &|name| {
+                        (name == "--icon-pack-tint").then(|| rgb(*tint))
+                    }),
+                    Paint::Hues(palette) => in_palette(&super::resolve_css_vars(&svg), palette),
+                })
             }
             EntryArt::Glyph(g) => g.svg(),
             EntryArt::Folder(f) => Some(folder_svg(
@@ -501,10 +507,6 @@ impl EntryArt {
     }
 }
 
-fn rgb(c: Rgba) -> String {
-    hex((c.0, c.1, c.2))
-}
-
 /// Classic's or Minimal's file (`FileIcon.svelte` after the plugin,
 /// Material and Catppuccin branches).
 fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph {
@@ -517,11 +519,14 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
     let ink = rgb(c.file_tint.unwrap_or(t.text_secondary));
     // `.icon-<kind>`: `var(--icon-file-tint, var(--icon-<kind>))`, else the
     // row's own colour (`getFileIconColor`), which it inherits.
+    let themed = |color: &str| {
+        Rgba::parse(color).map_or_else(String::new, |own| rgb(own.in_palette(&t.icon_palette())))
+    };
     let tinted = |own: Option<Rgba>| {
         c.file_tint
             .or(own)
             .map(rgb)
-            .or_else(|| file_types::icon_color(name, false).map(str::to_string))
+            .or_else(|| file_types::icon_color(name, false).map(themed))
             .unwrap_or_default()
     };
     let pack = if minimal {
@@ -550,7 +555,7 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
     if let Some((id, color)) = lang.filter(|_| !minimal) {
         if langs.brands.contains(id) {
             if let Some((file, _)) = artwork(("classic", id)) {
-                return glyph(file, color.clone(), None);
+                return glyph(file, themed(color), None);
             }
         }
         if let Some((text, ink)) = langs.badges.get(id) {
@@ -558,11 +563,11 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
                 style: LabelStyle::Badge { ink: ink.clone() },
                 text: text.clone(),
             };
-            return glyph("badge", color.clone(), Some(label));
+            return glyph("badge", themed(color), Some(label));
         }
     }
     if let Some((_, color)) = lang.filter(|(id, _)| id == "html") {
-        return glyph("html", if minimal { ink } else { color.clone() }, None);
+        return glyph("html", if minimal { ink } else { themed(color) }, None);
     }
     let text = |style| {
         (!label.is_empty()).then(|| Label {
@@ -589,7 +594,7 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
         IconCategory::Archive => ("archive", tinted(c.category(IconCategory::Archive))),
         _ if lang.is_some() => (
             "lang",
-            lang.map(|(_, color)| color.clone()).unwrap_or_default(),
+            lang.map(|(_, color)| themed(color)).unwrap_or_default(),
         ),
         IconCategory::Code => ("code", tinted(c.category(IconCategory::Code))),
         IconCategory::Media => ("media", tinted(c.category(IconCategory::Media))),
@@ -810,6 +815,43 @@ mod tests {
         }
     }
 
+    /// #2711: on a theme of one hue no file keeps a colour of another, its
+    /// white marks stay, and a colour the theme names still wins.
+    #[test]
+    fn files_take_the_hues_of_the_colour_theme() {
+        let red = "[data-theme=\"reds\"] { color-scheme: dark; --theme-name: \"Reds\"; --accent: #da7a6f; --icon-folder: #ecbeb9; \
+                   --system-critical: #9b584d; --system-success: #9f6769; --system-caution: #bb6d6c; }";
+        let themes = crate::domain::theme::ThemeCatalog::new(&[("reds.css".into(), red.into())]);
+        let mut t = themes.tokens("reds", true);
+        let none = FolderDecoration::None;
+        for pack in [IconPack::Material, IconPack::Classic] {
+            for name in ["a.md", "a.ts", "a.py", "a.png", "a.xlsx"] {
+                let art = |t: &ThemeTokens| {
+                    EntryArt::of(pack, t, name, false, none, true)
+                        .svg()
+                        .unwrap()
+                };
+                let colors = |svg: String| -> Vec<Rgba> {
+                    (svg.match_indices('#'))
+                        .filter_map(|(i, _)| Rgba::parse(svg.get(i..i + 7)?))
+                        .filter(|c| c.0.abs_diff(c.1).max(c.1.abs_diff(c.2)) > 24)
+                        .collect()
+                };
+                let drawn = colors(art(&t));
+                assert!(
+                    drawn.iter().all(|c| c.0 > c.1 && c.0 > c.2),
+                    "{pack:?} {name}: {drawn:?}"
+                );
+                let light = colors(art(&themes.tokens("light", false)));
+                assert!(!drawn.is_empty() && drawn != light, "{pack:?} {name}");
+            }
+        }
+        t.icons.file_tint = Some(Rgba::hex(0x00cc33));
+        let svg = EntryArt::of(IconPack::Material, &t, "a.md", false, none, true).svg();
+        let svg = svg.unwrap();
+        assert!(svg.contains("#00cc33") && svg.contains("#fff"), "{svg}");
+    }
+
     #[test]
     fn follow_color_theme_resolves_the_suggestion() {
         let resolve = |choice: &str, raw: &str| pack_for(choice, suggested_pack(raw));
@@ -910,9 +952,12 @@ mod tests {
             _ => unreachable!(),
         };
         assert_eq!(g(&u, "a.zip"), "#d65d0e");
-        assert_eq!(g(&tokens(true), "a.pdf"), "#d13438");
-        // Language colours are the language's own.
-        assert_eq!(g(&t, "main.rs"), "#dea584");
+        let dark = tokens(true);
+        let own = Rgba::hex(0xd13438).in_palette(&dark.icon_palette());
+        assert_eq!(g(&dark, "a.pdf"), rgb(own));
+        // So are language colours.
+        let rust = Rgba::hex(0xdea584).in_palette(&t.icon_palette());
+        assert_eq!(g(&t, "main.rs"), rgb(rust));
         let m = EntryArt::of(
             IconPack::Material,
             &t,

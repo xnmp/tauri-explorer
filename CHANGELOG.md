@@ -41,6 +41,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   is unbroken and sits under its caret (#2702).
 - A new pane or tab shows a folder with the address bar and Miller columns it had when a
   pane there was last closed (#2704).
+- Material and Classic file icons, and the badges on special folders, take the colour
+  theme's hues: an all-red theme no longer has blue icons (#2711).
 - The Minimal icon theme draws folders with a bolder, rounded outline and a faint fill
   (#2707).
 - Linux: **Open with…** shows each application's icon and what it is, and lists one with two

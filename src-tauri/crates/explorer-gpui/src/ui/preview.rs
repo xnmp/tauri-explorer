@@ -1037,11 +1037,25 @@ impl PreviewView {
         }));
     }
 
+    /// Goes to the previous or next file. The viewer that had the keyboard
+    /// goes with its file, so the preview takes it, for the next step (#2706).
+    fn step(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        cx.emit(PreviewEvent::StepSibling(delta));
+    }
+
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &e.keystroke;
         if !self.fullscreen {
+            if let (Some(FullscreenKey::Step(delta)), false) = (
+                fullscreen_key(&ks.key, PreviewKind::Unsupported),
+                ks.modifiers.modified(),
+            ) {
+                cx.stop_propagation();
+                self.step(delta, window, cx);
+            }
             return;
         }
-        let ks = &e.keystroke;
         // The shortcut that opened the card closes it (#2602), but for the
         // repeats of holding it. It is read here, not bound: an action does
         // not say that it is a repeat.
@@ -1124,7 +1138,7 @@ impl PreviewView {
         }
         match fullscreen_key(&ks.key, kind) {
             Some(FullscreenKey::Exit) => self.step_back(window, cx),
-            Some(FullscreenKey::Step(delta)) => cx.emit(PreviewEvent::StepSibling(delta)),
+            Some(FullscreenKey::Step(delta)) => self.step(delta, window, cx),
             Some(FullscreenKey::Scroll(dy)) => {
                 let off = self.text_scroll.offset();
                 let max = self.text_scroll.max_offset().y;
@@ -1890,7 +1904,7 @@ impl PreviewView {
             let events =
                 cx.subscribe_in(&viewer, window, |this, _, event, window, cx| match *event {
                     pdf::PdfEvent::ToggleFullscreen => this.toggle_fill(window, cx),
-                    pdf::PdfEvent::StepSibling(delta) => cx.emit(PreviewEvent::StepSibling(delta)),
+                    pdf::PdfEvent::StepSibling(delta) => this.step(delta, window, cx),
                 });
             self.pdf = Some((self.generation, viewer.clone(), events));
             viewer
@@ -1923,9 +1937,7 @@ impl PreviewView {
                         let on = this.fullscreen;
                         player.update(cx, |p, _| p.set_fullscreen(on));
                     }
-                    video::VideoEvent::StepSibling(delta) => {
-                        cx.emit(PreviewEvent::StepSibling(delta))
-                    }
+                    video::VideoEvent::StepSibling(delta) => this.step(delta, window, cx),
                 }
             });
             self.video = Some((self.generation, player.clone(), events));

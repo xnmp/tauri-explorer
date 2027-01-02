@@ -41,6 +41,7 @@ impl PaneView {
         let bar = self
             .layout
             .as_ref()
+            .filter(|lt| lt.cutout.is_none())
             .and_then(|lt| lt.row_style.other_selected.fg)
             .filter(|_| active)
             .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));

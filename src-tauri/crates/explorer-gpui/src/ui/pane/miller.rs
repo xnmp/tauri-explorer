@@ -436,8 +436,10 @@ impl PaneView {
             // `title={column.path}`.
             .gtk_tooltip(full_path.clone())
             .flex_none()
-            .px(tk.px(8.))
-            .py(tk.px(6.))
+            // In line with the entries, inset in an opening's rounded corners.
+            .px(tk.px(if lt.cutout.is_some() { 17. } else { 8. }))
+            .pt(tk.px(if lt.cutout.is_some() { 10. } else { 6. }))
+            .pb(tk.px(6.))
             // `.col-header { font-size: var(--font-size-caption) }`, 11px
             // (`+page.svelte`), on the body's 1.5 line (`<div>`s inherit
             // it): 6px + 16.5px + 6px = 28.5px tall. 10px on a 1.2 line made
@@ -462,9 +464,10 @@ impl PaneView {
                     .text_color(tk.c(|t| t.text_primary))
             })
             .child({
-                let name = match tk.bevel {
-                    Some(_) => spec.name.clone(),
-                    None => spec.name.to_uppercase(),
+                let name = if lt.miller_caps && tk.bevel.is_none() {
+                    spec.name.to_uppercase()
+                } else {
+                    spec.name.clone()
                 };
                 name.clone().test_text(name)
             });
@@ -494,7 +497,7 @@ impl PaneView {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
-                    .px(tk.px(4.))
+                    .px(tk.px(if lt.cutout.is_some() { 8. } else { 4. }))
                     .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
                         d.pr(tk.px(4. + tk.scrollbar().gutter))
                     })

@@ -2715,9 +2715,7 @@ fn a_narrow_window_shrinks_the_miller_island_before_the_list(cx: &mut TestAppCon
 /// top-left notch, and the status bar in the bottom-right notch. Opening a
 /// second tab reveals the tab strip and moves window controls up to it.
 #[gpui_kit::test]
-fn frame_places_address_bar_status_bar_and_single_tab_controls_in_notches(
-    cx: &mut TestAppContext,
-) {
+fn frame_places_address_bar_status_bar_and_single_tab_controls_in_notches(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, 1280., "frame", |s| {
         s.zoom_level = 100.;
         s.show_window_controls = true;
@@ -2810,11 +2808,50 @@ fn frame_shows_titles_and_preview_header_in_notches(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(find(cx, &fx, "nav-bar").is_none());
     let preview = get(cx, &fx, "preview-dock");
-    if let Some(hdr) = find(cx, &fx, "preview-header") {
-        assert!(
-            hdr.top() <= preview.top() + px(2.),
-            "preview header sits in the top-left notch above preview content: hdr={hdr:?} preview={preview:?}"
-        );
+    let header = get(cx, &fx, "preview-header");
+    assert!(
+        header.top() <= preview.top() + px(2.),
+        "the preview header sits in its notch: {header:?} {preview:?}"
+    );
+}
+
+/// #2628: in a narrow split the address bar ends before the window's buttons
+/// and still shows the folder it is in.
+#[gpui_kit::test]
+fn frame_address_bar_gives_way_to_the_window_controls(cx: &mut TestAppContext) {
+    for window in [800., 900.] {
+        let fx = fixture_with(cx, window, "frame", |s| {
+            s.zoom_level = 100.;
+            s.show_window_controls = true;
+            s.show_address_bar = true;
+        });
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        let docs = explorer_gpui::domain::wire::to_wire(&root.join("Documents"));
+        cx.update(|cx| {
+            let pane = fx.ws.read(cx).active_pane();
+            pane.update(cx, |p, cx| p.navigate(&docs, cx));
+        });
+        run(cx, &fx, CommandId::SplitRight);
+        settle(cx, &fx);
+        let controls = get(cx, &fx, "window-controls");
+        let (bars, last) = cx
+            .update_window(fx.handle, |_, w, _| {
+                let bars: Vec<_> = (w.find_all("nav-bar").iter())
+                    .map(|bar| bar.bounds())
+                    .collect();
+                let last = (0..32)
+                    .flat_map(|i| w.find_all(SharedString::from(format!("crumb-{i}"))))
+                    .map(|crumb| crumb.bounds())
+                    .max_by(|a, b| a.right().partial_cmp(&b.right()).unwrap())
+                    .expect("a crumb");
+                (bars, last)
+            })
+            .unwrap();
+        let case = format!("{window}: {bars:?} {last:?} {controls:?}");
+        assert_eq!(bars.len(), 2, "{case}");
+        assert!(bars.iter().all(|b| b.right() <= controls.left()), "{case}");
+        assert!(last.size.width >= px(40.), "{case}");
+        assert!(last.right() <= controls.left(), "{case}");
     }
 }
 

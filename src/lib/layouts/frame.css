@@ -33,34 +33,50 @@
   --layout-crumb-active-pill: focused;
   --layout-split-grip-style: dots;
 
-  /* Solid window frame surface (opaque, derived from the colour theme). */
+  /* The frame: solid, a shade off the theme's base. */
   --layout-cutout-frame: light-dark(
-    color-mix(in srgb, var(--background-solid) 96%, var(--text-primary)),
-    color-mix(in srgb, var(--background-solid) 88%, #000000)
+    color-mix(in srgb, var(--background-solid) 97%, var(--accent)),
+    color-mix(in srgb, var(--background-solid) 90%, #000000)
   );
 
-  /* Opening glass tints (opaque fallback when no window material / wallpaper). */
+  /* What the glass looks onto: the Background Image where one is set, under
+     this tint, else the theme's base with the tint on it. */
+  --layout-app-surface: light-dark(
+    color-mix(in srgb, var(--accent) 24%, transparent),
+    color-mix(in srgb, var(--accent) 12%, transparent)
+  );
+
+  /* The glass itself, always see-through. The focused pane's is the most
+     solid; the tab strip's the least. */
   --layout-cutout-fill-focused: light-dark(
-    color-mix(in srgb, #ffffff 92%, var(--background-solid)),
-    color-mix(in srgb, var(--background-card, var(--background-solid)) 92%, #ffffff)
+    color-mix(in srgb, #ffffff 84%, transparent),
+    color-mix(in srgb, color-mix(in srgb, var(--background-solid) 96%, #ffffff) 80%, transparent)
   );
   --layout-cutout-fill-unfocused: light-dark(
-    color-mix(in srgb, #ffffff 42%, var(--layout-cutout-frame)),
-    color-mix(in srgb, var(--background-solid) 96%, #000000)
+    color-mix(in srgb, #ffffff 56%, transparent),
+    color-mix(in srgb, var(--background-solid) 62%, transparent)
+  );
+  --layout-cutout-strip-fill: light-dark(
+    color-mix(in srgb, var(--background-solid) 28%, transparent),
+    color-mix(in srgb, var(--background-solid) 24%, transparent)
   );
 
-  /* Rim line and recessed inner shadow inside every opening. */
+  /* A lit edge line, and the shadow the frame casts on the glass. */
   --layout-cutout-edge: light-dark(
-    color-mix(in srgb, var(--text-primary) 16%, transparent),
-    color-mix(in srgb, #ffffff 16%, transparent)
+    color-mix(in srgb, #ffffff 92%, transparent),
+    color-mix(in srgb, #ffffff 17%, transparent)
   );
   --layout-cutout-edge-width: 1.5px;
   --layout-cutout-shadow: light-dark(
-    color-mix(in srgb, var(--text-primary) 13%, transparent),
+    color-mix(in srgb, color-mix(in srgb, var(--text-primary) 60%, var(--accent)) 24%, transparent),
     rgba(0, 0, 0, 0.42)
   );
   --layout-cutout-shadow-blur: 14px;
   --layout-cutout-shadow-dy: 2px;
+
+  /* The frame swells round a split divider's grip. */
+  --layout-cutout-grip-rise: 8px;
+  --layout-cutout-grip-length: 78px;
 
   /* Cutout geometry radii and notch heights (app scale ≈ mock / 1.2). */
   --layout-cutout-window-radius: 22px;
@@ -74,15 +90,8 @@
   --layout-cutout-tab-radius: 14px;
   --layout-cutout-tab-fillet: 16px;
 
-  /* Glass tab strip fill behind inactive tabs (opaque fallback). */
-  --layout-cutout-strip-fill: light-dark(
-    color-mix(in srgb, var(--background-solid) 82%, var(--text-primary)),
-    color-mix(in srgb, var(--background-solid) 76%, #000000)
-  );
-
   --layout-surface: transparent;
   --layout-chrome-surface: transparent;
-  --layout-app-surface: var(--layout-cutout-frame);
   --layout-hairline: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --layout-sidebar-dividers: none;
 
@@ -93,21 +102,8 @@
   --breadcrumb-bg: transparent;
 }
 
-/* Under native window translucency / compositor blur: openings and tab strip
-   become translucent glass while the frame itself stays solid. */
+/* A native material is its own backdrop. */
 :root[data-material] {
-  --layout-cutout-fill-focused: light-dark(
-    color-mix(in srgb, #ffffff 74%, transparent),
-    color-mix(in srgb, var(--background-card, var(--background-solid)) 76%, transparent)
-  );
-  --layout-cutout-fill-unfocused: light-dark(
-    color-mix(in srgb, #ffffff 50%, transparent),
-    color-mix(in srgb, var(--background-card, var(--background-solid)) 52%, transparent)
-  );
-  --layout-cutout-strip-fill: light-dark(
-    color-mix(in srgb, var(--background-solid) 58%, transparent),
-    color-mix(in srgb, var(--background-solid) 54%, transparent)
-  );
   --layout-app-surface: transparent;
 }
 
@@ -117,6 +113,7 @@
   --layout-inset: 10px;
   --pane-divider-size: 12px;
   --layout-cutout-opening-radius: 12px;
+  --layout-cutout-grip-rise: 6px;
   --layout-cutout-notch-outer-radius: 10px;
   --layout-cutout-notch-inner-radius: 12px;
   --layout-cutout-notch-height: 32px;
@@ -126,19 +123,10 @@
   --layout-cutout-tab-fillet: 12px;
 }
 
-:root,
-:root body,
 :root [data-region="app"] {
-  background: var(--layout-cutout-frame);
-}
-
-:root[data-material] [data-region="app"] {
-  background: transparent;
-}
-
-:root [data-region="app"] {
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--layout-app-surface);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
 }
 
 /* Tab strip: one glass strip along the top, active tab part of the solid frame. */
@@ -193,6 +181,7 @@
   padding: 8px 10px 4px;
   font-size: 12px;
   font-weight: 600;
+  text-transform: none;
   color: var(--text-tertiary);
 }
 
@@ -200,6 +189,15 @@
   min-height: 30px;
   padding: 0 10px;
   border-radius: 8px;
+}
+
+:root [data-region="sidebar-item"][aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: light-dark(color-mix(in srgb, var(--accent) 82%, #000000), var(--accent));
+}
+
+:root [data-region="miller-header"] {
+  text-transform: none;
 }
 
 /* Panes, preview, Miller, SCM, terminal: cutout openings own their shape,

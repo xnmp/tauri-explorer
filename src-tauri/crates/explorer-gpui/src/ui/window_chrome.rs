@@ -111,7 +111,7 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
             .h_full()
             .map(|d| {
                 if lt.cutout.is_some() {
-                    d.items_end().pb(tk.px(2.))
+                    d.items_center()
                 } else {
                     d.items_start()
                 }

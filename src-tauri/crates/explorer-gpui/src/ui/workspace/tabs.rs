@@ -1245,6 +1245,19 @@ impl WorkspaceView {
         }
     }
 
+    /// Whether the strip ends after its last button, leaving the desktop
+    /// beside it: there is nothing at its far end, and the window can be seen
+    /// through.
+    pub(super) fn strip_stops_at_last_tab(
+        lt: &crate::domain::layout::LayoutTokens,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        lt.placement.tab_strip_extent == crate::domain::layout::TabStripExtent::TightWhenNoControls
+            && !window_chrome::draws_controls(cx)
+            && crate::ui::layout::window_material(window, cx).is_some()
+    }
+
     /// Whether the tab strip shows under `lt`. A file picker has a header in its place.
     pub(super) fn shows_tab_strip_for(
         &self,
@@ -1311,12 +1324,16 @@ impl WorkspaceView {
         // so no overlay colour can fade into it (`tab_title`), and so it is
         // over a wallpaper where the tabs stand on the bare body (Terminal).
         let faded = crate::ui::layout::window_material(window, cx).is_none()
-            && !(lt.frame.is_some() && lt.backdrop.shown());
+            && !((lt.frame.is_some() || lt.cutout.is_some()) && lt.backdrop.shown());
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
-        let tab_h = if let Some(c) = lt.cutout {
-            bar_h - c.tab_raise
+        // The open tab rises above the strip only where the desktop shows
+        // beside it; an opaque window's strip fills the row to the top.
+        let see_through = crate::ui::layout::window_material(window, cx).is_some();
+        let tab_raise = (lt.cutout.filter(|_| see_through)).map_or(0., |c| c.tab_raise);
+        let tab_h = if lt.cutout.is_some() {
+            bar_h - tab_raise
         } else {
             lt.tab.tab_height
         };
@@ -1383,7 +1400,7 @@ impl WorkspaceView {
         };
         let filled = !raster && lt.tab.active_fill.is_some();
         let strip = if let Some(c) = lt.cutout {
-            c.strip_fill
+            c.strip_fill.over(body)
         } else if raster {
             lt.tab.shade.over(under_tab)
         } else if lt.tab.shade.3 > 0 {
@@ -1918,7 +1935,12 @@ impl WorkspaceView {
                 .flex_none()
                 .size(tk.px(btn_h))
                 .ml(tk.px(margin))
-                .mb(tk.px(2. + base_row))
+                .mb(tk.px(if cutout_mode {
+                    // Level with the tabs' titles.
+                    (bar_h - tab_raise - btn_h) / 2.
+                } else {
+                    2. + base_row
+                }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2076,10 +2098,7 @@ impl WorkspaceView {
         let seam = if let Some(cutout) = lt.cutout {
             let active_cell = self.tabs.active_bounds.clone();
             let end_cell = self.tabs.strip_end_bounds.clone();
-            let tight = lt.placement.tab_strip_extent
-                == crate::domain::layout::TabStripExtent::TightWhenNoControls
-                && !window_chrome::draws_controls(cx)
-                && crate::ui::layout::window_material(window, cx).is_some();
+            let tight = Self::strip_stops_at_last_tab(&lt, window, cx);
             let left_inset = if self.integrated_title_bar {
                 crate::domain::titlebar::TRAFFIC_LIGHT_INSET
             } else {
@@ -2094,14 +2113,12 @@ impl WorkspaceView {
             };
             let client_rounded =
                 gpui_kit::component::window_corner_radii(window, cx).top_left > px(0.);
-            let total_h = tk.px(
-                bar_h
-                    + if tight {
-                        cutout.surface_radius.max(cutout.window_radius)
-                    } else {
-                        cutout.surface_radius
-                    },
-            );
+            let total_h = tk.px(bar_h
+                + if tight {
+                    cutout.surface_radius.max(cutout.window_radius)
+                } else {
+                    cutout.surface_radius
+                });
             Some(crate::ui::cutout::tab_strip_layer(
                 scale,
                 total_h,
@@ -2114,9 +2131,9 @@ impl WorkspaceView {
                         (l, r)
                     });
                     let strip_end_x = if tight {
-                        end_cell
-                            .get()
-                            .map(|b| (f32::from(b.right() - bounds.left()) / scale + 10.0).min(w_css))
+                        end_cell.get().map(|b| {
+                            (f32::from(b.right() - bounds.left()) / scale + 10.0).min(w_css)
+                        })
                     } else {
                         None
                     };
@@ -2128,7 +2145,7 @@ impl WorkspaceView {
                     Some(crate::domain::cutout_shape::TabStripShape {
                         width: w_css,
                         base: bar_h,
-                        tab_raise: cutout.tab_raise,
+                        tab_raise,
                         window_radius: wr,
                         surface_radius: cutout.surface_radius,
                         active_tab,

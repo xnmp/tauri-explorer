@@ -7252,7 +7252,8 @@ impl PaneView {
                             .flex()
                             .flex_col()
                             .when_some(top_band, |d, h| {
-                                d.border_t(h).border_color(crate::ui::theme::hsla(cutout.frame))
+                                d.border_t(h)
+                                    .border_color(crate::ui::theme::hsla(cutout.frame))
                             })
                             .child(div().flex().flex_col().flex_1().min_h_0().child(el))
                             .into_any_element()

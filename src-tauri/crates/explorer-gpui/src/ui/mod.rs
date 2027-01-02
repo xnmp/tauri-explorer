@@ -297,6 +297,19 @@ pub fn redraw_after_frame(window: &Window) {
     window.on_next_frame(|window, _| window.refresh());
 }
 
+/// Keeps a measured width in design pixels, drawing again when it changed.
+pub fn record_width(
+    cell: &std::cell::Cell<f32>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    scale: f32,
+    window: &mut Window,
+) {
+    let width = f32::from(bounds.size.width) / scale;
+    if cell.replace(width) != width {
+        redraw_after_frame(window);
+    }
+}
+
 /// The options every explorer window is built with. As in the WebView
 /// (`src-tauri/src/lib.rs` creates its window with
 /// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS

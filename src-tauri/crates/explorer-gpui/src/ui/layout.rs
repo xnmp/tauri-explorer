@@ -21,7 +21,7 @@ use crate::domain::file_icons::pixel::Picture;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
     over_any, BackdropInputs, Background, Bevel, Context as LayoutContext, Frame, LayoutTokens,
-    Panel, ResizeHandle, Shadow, SplitDivider, ThemeVars,
+    Panel, ResizeHandle, Shadow, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -457,8 +457,12 @@ fn handle_mark(axis: Axis, scale: f32, colour: Rgba, girth: f32, len: Option<f32
 /// turns into a wider accent bar while hovered or dragged), and its grip.
 /// The handle's content box is a 1px line centred in the gutter between
 /// the panes; the marks are centred on it.
-pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
-    let d = d.clone();
+///
+/// `bulges`: the sides (first, second) a cutout frame may bulge into round the
+/// grip (`ui::cutout::grip_bulge`).
+pub fn split_handle(lt: &LayoutTokens, bulges: [bool; 2], tk: &Tokens) -> ResizeHandleRenderer {
+    let d = lt.split_divider.clone();
+    let (cutout, gutter) = (lt.cutout, lt.pane_divider);
     let scale = tk.scale;
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
         let hot = handle.state() != ResizeHandleState::Idle;
@@ -482,8 +486,8 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
                 if colour.3 == 0 {
                     return None;
                 }
-                let dot = px(3.0 * scale);
-                let gap = px(3.0 * scale);
+                let dot = px(4.0 * scale);
+                let gap = px(5.0 * scale);
                 let row = handle.axis() == Axis::Vertical;
                 return Some(
                     div()
@@ -502,7 +506,13 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
             mark(colour, g.girth, Some(len)).map(|d| d.into_any_element())
         });
         let el = div().flex_none().relative().size_full();
-        Some(el.children(line).children(grip).into_any_element())
+        let bulge = cutout.and_then(|c| {
+            let across = handle.axis() == Axis::Vertical;
+            crate::ui::cutout::grip_bulge(c, gutter, bulges, across, scale)
+        });
+        let line = line.map(|d| d.into_any_element());
+        let marks = [line, bulge, grip].into_iter().flatten();
+        Some(el.children(marks).into_any_element())
     })
 }
 

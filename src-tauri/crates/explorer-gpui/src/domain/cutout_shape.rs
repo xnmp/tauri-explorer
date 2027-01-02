@@ -75,6 +75,16 @@ pub struct OpeningPaint {
 }
 
 impl OpeningPaint {
+    /// The inner shadow's alpha `dist` CSS px inside the opening's boundary.
+    fn shadow_alpha(&self, dist: f32) -> f32 {
+        if self.shadow.3 == 0 || self.shadow_blur <= 0.0 {
+            return 0.0;
+        }
+        let sigma = (self.shadow_blur * 0.5).max(0.5);
+        let t = (dist.max(0.0) / (sigma * 2.6)).min(1.0);
+        (1.0 - t).powi(3) * self.shadow.3 as f32 / 255.0
+    }
+
     /// How far inside the opening the edge line and inner shadow reach (CSS px).
     pub fn interior_reach(&self) -> f32 {
         let shadow_reach = if self.shadow.3 > 0 && self.shadow_blur > 0.0 {
@@ -104,11 +114,25 @@ pub struct ResolvedOpening {
 /// A single axis-aligned segment or 90° circular arc on the opening boundary.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Primitive {
-    HSeg { y: f32, x0: f32, x1: f32 },
-    VSeg { x: f32, y0: f32, y1: f32 },
+    HSeg {
+        y: f32,
+        x0: f32,
+        x1: f32,
+    },
+    VSeg {
+        x: f32,
+        y0: f32,
+        y1: f32,
+    },
     /// Quarter-circle centred at `(cx, cy)` with radius `r` spanning the
     /// quadrant where `(x - cx) * sx >= 0` and `(y - cy) * sy >= 0`.
-    Arc { cx: f32, cy: f32, r: f32, sx: f32, sy: f32 },
+    Arc {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        sx: f32,
+        sy: f32,
+    },
 }
 
 impl Primitive {
@@ -319,7 +343,13 @@ impl ResolvedOpening {
 /// Checks whether local corner point `(lx, ly)` (measured inward from one
 /// corner of the opening's bounding box) lies inside the opening.
 #[inline]
-fn corner_contains(lx: f32, ly: f32, r_open: f32, notch: Option<Notch>, radii: OpeningRadii) -> bool {
+fn corner_contains(
+    lx: f32,
+    ly: f32,
+    r_open: f32,
+    notch: Option<Notch>,
+    radii: OpeningRadii,
+) -> bool {
     match notch {
         None => {
             if lx < r_open && ly < r_open {
@@ -379,26 +409,58 @@ fn build_primitives(
     let (tl_top_x, tl_left_y) = match notches.top_left {
         None => {
             if r > 0.0 {
-                out.push(Primitive::Arc { cx: r, cy: y0 + r, r, sx: -1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: r,
+                    cy: y0 + r,
+                    r,
+                    sx: -1.0,
+                    sy: -1.0,
+                });
             }
             (r, y0 + r)
         }
         Some(n) => {
             let c = clamp_notch(n, radii);
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: c.r_in, cy: y0 + c.h + c.r_in, r: c.r_in, sx: -1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.r_in,
+                    cy: y0 + c.h + c.r_in,
+                    r: c.r_in,
+                    sx: -1.0,
+                    sy: -1.0,
+                });
             }
             if c.w - c.r_out > c.r_in {
-                out.push(Primitive::HSeg { y: y0 + c.h, x0: c.r_in, x1: c.w - c.r_out });
+                out.push(Primitive::HSeg {
+                    y: y0 + c.h,
+                    x0: c.r_in,
+                    x1: c.w - c.r_out,
+                });
             }
             if c.r_out > 0.0 {
-                out.push(Primitive::Arc { cx: c.w - c.r_out, cy: y0 + c.h - c.r_out, r: c.r_out, sx: 1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.w - c.r_out,
+                    cy: y0 + c.h - c.r_out,
+                    r: c.r_out,
+                    sx: 1.0,
+                    sy: 1.0,
+                });
             }
             if c.h - c.r_out > c.r_in {
-                out.push(Primitive::VSeg { x: c.w, y0: y0 + c.r_in, y1: y0 + c.h - c.r_out });
+                out.push(Primitive::VSeg {
+                    x: c.w,
+                    y0: y0 + c.r_in,
+                    y1: y0 + c.h - c.r_out,
+                });
             }
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: c.w + c.r_in, cy: y0 + c.r_in, r: c.r_in, sx: -1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.w + c.r_in,
+                    cy: y0 + c.r_in,
+                    r: c.r_in,
+                    sx: -1.0,
+                    sy: -1.0,
+                });
             }
             (c.w + c.r_in, y0 + c.h + c.r_in)
         }
@@ -408,26 +470,58 @@ fn build_primitives(
     let (tr_top_x, tr_right_y) = match notches.top_right {
         None => {
             if r > 0.0 {
-                out.push(Primitive::Arc { cx: width - r, cy: y0 + r, r, sx: 1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - r,
+                    cy: y0 + r,
+                    r,
+                    sx: 1.0,
+                    sy: -1.0,
+                });
             }
             (width - r, y0 + r)
         }
         Some(n) => {
             let c = clamp_notch(n, radii);
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.r_in, cy: y0 + c.h + c.r_in, r: c.r_in, sx: 1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.r_in,
+                    cy: y0 + c.h + c.r_in,
+                    r: c.r_in,
+                    sx: 1.0,
+                    sy: -1.0,
+                });
             }
             if c.w - c.r_out > c.r_in {
-                out.push(Primitive::HSeg { y: y0 + c.h, x0: width - c.w + c.r_out, x1: width - c.r_in });
+                out.push(Primitive::HSeg {
+                    y: y0 + c.h,
+                    x0: width - c.w + c.r_out,
+                    x1: width - c.r_in,
+                });
             }
             if c.r_out > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.w + c.r_out, cy: y0 + c.h - c.r_out, r: c.r_out, sx: -1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.w + c.r_out,
+                    cy: y0 + c.h - c.r_out,
+                    r: c.r_out,
+                    sx: -1.0,
+                    sy: 1.0,
+                });
             }
             if c.h - c.r_out > c.r_in {
-                out.push(Primitive::VSeg { x: width - c.w, y0: y0 + c.r_in, y1: y0 + c.h - c.r_out });
+                out.push(Primitive::VSeg {
+                    x: width - c.w,
+                    y0: y0 + c.r_in,
+                    y1: y0 + c.h - c.r_out,
+                });
             }
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.w - c.r_in, cy: y0 + c.r_in, r: c.r_in, sx: 1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.w - c.r_in,
+                    cy: y0 + c.r_in,
+                    r: c.r_in,
+                    sx: 1.0,
+                    sy: -1.0,
+                });
             }
             (width - c.w - c.r_in, y0 + c.h + c.r_in)
         }
@@ -437,26 +531,58 @@ fn build_primitives(
     let (bl_bot_x, bl_left_y) = match notches.bottom_left {
         None => {
             if r > 0.0 {
-                out.push(Primitive::Arc { cx: r, cy: y1 - r, r, sx: -1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: r,
+                    cy: y1 - r,
+                    r,
+                    sx: -1.0,
+                    sy: 1.0,
+                });
             }
             (r, y1 - r)
         }
         Some(n) => {
             let c = clamp_notch(n, radii);
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: c.r_in, cy: y1 - c.h - c.r_in, r: c.r_in, sx: -1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.r_in,
+                    cy: y1 - c.h - c.r_in,
+                    r: c.r_in,
+                    sx: -1.0,
+                    sy: 1.0,
+                });
             }
             if c.w - c.r_out > c.r_in {
-                out.push(Primitive::HSeg { y: y1 - c.h, x0: c.r_in, x1: c.w - c.r_out });
+                out.push(Primitive::HSeg {
+                    y: y1 - c.h,
+                    x0: c.r_in,
+                    x1: c.w - c.r_out,
+                });
             }
             if c.r_out > 0.0 {
-                out.push(Primitive::Arc { cx: c.w - c.r_out, cy: y1 - c.h + c.r_out, r: c.r_out, sx: 1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.w - c.r_out,
+                    cy: y1 - c.h + c.r_out,
+                    r: c.r_out,
+                    sx: 1.0,
+                    sy: -1.0,
+                });
             }
             if c.h - c.r_out > c.r_in {
-                out.push(Primitive::VSeg { x: c.w, y0: y1 - c.h + c.r_out, y1: y1 - c.r_in });
+                out.push(Primitive::VSeg {
+                    x: c.w,
+                    y0: y1 - c.h + c.r_out,
+                    y1: y1 - c.r_in,
+                });
             }
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: c.w + c.r_in, cy: y1 - c.r_in, r: c.r_in, sx: -1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: c.w + c.r_in,
+                    cy: y1 - c.r_in,
+                    r: c.r_in,
+                    sx: -1.0,
+                    sy: 1.0,
+                });
             }
             (c.w + c.r_in, y1 - c.h - c.r_in)
         }
@@ -466,26 +592,58 @@ fn build_primitives(
     let (br_bot_x, br_right_y) = match notches.bottom_right {
         None => {
             if r > 0.0 {
-                out.push(Primitive::Arc { cx: width - r, cy: y1 - r, r, sx: 1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - r,
+                    cy: y1 - r,
+                    r,
+                    sx: 1.0,
+                    sy: 1.0,
+                });
             }
             (width - r, y1 - r)
         }
         Some(n) => {
             let c = clamp_notch(n, radii);
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.r_in, cy: y1 - c.h - c.r_in, r: c.r_in, sx: 1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.r_in,
+                    cy: y1 - c.h - c.r_in,
+                    r: c.r_in,
+                    sx: 1.0,
+                    sy: 1.0,
+                });
             }
             if c.w - c.r_out > c.r_in {
-                out.push(Primitive::HSeg { y: y1 - c.h, x0: width - c.w + c.r_out, x1: width - c.r_in });
+                out.push(Primitive::HSeg {
+                    y: y1 - c.h,
+                    x0: width - c.w + c.r_out,
+                    x1: width - c.r_in,
+                });
             }
             if c.r_out > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.w + c.r_out, cy: y1 - c.h + c.r_out, r: c.r_out, sx: -1.0, sy: -1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.w + c.r_out,
+                    cy: y1 - c.h + c.r_out,
+                    r: c.r_out,
+                    sx: -1.0,
+                    sy: -1.0,
+                });
             }
             if c.h - c.r_out > c.r_in {
-                out.push(Primitive::VSeg { x: width - c.w, y0: y1 - c.h + c.r_out, y1: y1 - c.r_in });
+                out.push(Primitive::VSeg {
+                    x: width - c.w,
+                    y0: y1 - c.h + c.r_out,
+                    y1: y1 - c.r_in,
+                });
             }
             if c.r_in > 0.0 {
-                out.push(Primitive::Arc { cx: width - c.w - c.r_in, cy: y1 - c.r_in, r: c.r_in, sx: 1.0, sy: 1.0 });
+                out.push(Primitive::Arc {
+                    cx: width - c.w - c.r_in,
+                    cy: y1 - c.r_in,
+                    r: c.r_in,
+                    sx: 1.0,
+                    sy: 1.0,
+                });
             }
             (width - c.w - c.r_in, y1 - c.h - c.r_in)
         }
@@ -493,16 +651,32 @@ fn build_primitives(
 
     // Straight outer edges connecting the four corners
     if tr_top_x > tl_top_x {
-        out.push(Primitive::HSeg { y: y0, x0: tl_top_x, x1: tr_top_x });
+        out.push(Primitive::HSeg {
+            y: y0,
+            x0: tl_top_x,
+            x1: tr_top_x,
+        });
     }
     if br_bot_x > bl_bot_x {
-        out.push(Primitive::HSeg { y: y1, x0: bl_bot_x, x1: br_bot_x });
+        out.push(Primitive::HSeg {
+            y: y1,
+            x0: bl_bot_x,
+            x1: br_bot_x,
+        });
     }
     if bl_left_y > tl_left_y {
-        out.push(Primitive::VSeg { x: 0.0, y0: tl_left_y, y1: bl_left_y });
+        out.push(Primitive::VSeg {
+            x: 0.0,
+            y0: tl_left_y,
+            y1: bl_left_y,
+        });
     }
     if br_right_y > tr_right_y {
-        out.push(Primitive::VSeg { x: width, y0: tr_right_y, y1: br_right_y });
+        out.push(Primitive::VSeg {
+            x: width,
+            y0: tr_right_y,
+            y1: br_right_y,
+        });
     }
 
     out
@@ -513,7 +687,13 @@ fn build_primitives(
 /// compositing each 4×4 subsample before averaging in premultiplied space so
 /// boundary pixels never bleed background colour through.
 #[inline]
-fn eval_opening_pixel(opening: &ResolvedOpening, paint: &OpeningPaint, x: f32, y: f32, inv_scale: f32) -> [u8; 4] {
+fn eval_opening_pixel(
+    opening: &ResolvedOpening,
+    paint: &OpeningPaint,
+    x: f32,
+    y: f32,
+    inv_scale: f32,
+) -> [u8; 4] {
     // Fast interior reject: far inside the opening, completely transparent.
     let reach = paint.interior_reach() + 1.0;
     let d_center = opening.sdf(x + 0.5 * inv_scale, y + 0.5 * inv_scale);
@@ -527,10 +707,8 @@ fn eval_opening_pixel(opening: &ResolvedOpening, paint: &OpeningPaint, x: f32, y
     let total = (SS * SS) as f32;
     let step = inv_scale / SS as f32;
     let has_shadow = paint.shadow.3 > 0 && paint.shadow_blur > 0.0;
-    let sigma = (paint.shadow_blur * 0.5).max(0.5);
     let frame_alpha = paint.frame.3 as f32 / 255.0;
     let edge_alpha = paint.edge.3 as f32 / 255.0;
-    let shadow_max = paint.shadow.3 as f32 / 255.0;
 
     let mut r_sum = 0.0_f32;
     let mut g_sum = 0.0_f32;
@@ -556,9 +734,7 @@ fn eval_opening_pixel(opening: &ResolvedOpening, paint: &OpeningPaint, x: f32, y
                 let mut a = 0.0_f32;
                 if has_shadow {
                     let ds = opening.sdf(px, py - paint.shadow_dy);
-                    let dist_in = (-ds).max(0.0);
-                    let t = (dist_in / (sigma * 2.6)).min(1.0);
-                    let sa = (1.0 - t) * (1.0 - t) * (1.0 - t) * shadow_max;
+                    let sa = paint.shadow_alpha(-ds);
                     r = paint.shadow.0 as f32 * sa;
                     g = paint.shadow.1 as f32 * sa;
                     b = paint.shadow.2 as f32 * sa;
@@ -604,8 +780,9 @@ pub fn rasterize_region(
     scale: f32,
 ) -> Pixels {
     let scale = scale.max(0.01);
-    let pw = (w * scale).ceil().max(1.0) as u32;
-    let ph = (h * scale).ceil().max(1.0) as u32;
+    // A hair under, so a whole number of pixels is not rounded up to one more.
+    let pw = (w * scale - 0.01).ceil().max(1.0) as u32;
+    let ph = (h * scale - 0.01).ceil().max(1.0) as u32;
     let inv = 1.0 / scale;
     let mut rgba = vec![0u8; (pw * ph * 4) as usize];
     for py in 0..ph {
@@ -672,16 +849,22 @@ pub enum SlicePlan {
     Full(SliceRect),
 }
 
-/// Plans the 9-slice (or full fallback) decomposition for `opening`.
-pub fn plan_slices(opening: &ResolvedOpening, paint: &OpeningPaint) -> SlicePlan {
+/// Plans the 9-slice (or full fallback) decomposition for `opening`, in pieces
+/// of whole device pixels at `scale` device pixels per CSS pixel.
+pub fn plan_slices(opening: &ResolvedOpening, paint: &OpeningPaint, scale: f32) -> SlicePlan {
     let (y0, y1) = opening.opening_y();
     let w = opening.width;
     let h = y1 - y0;
-    let reach = paint.interior_reach().ceil().max(2.0);
-    let (tl_w, tl_h) = corner_piece_size(opening.notches.top_left, opening.radii, reach);
-    let (tr_w, tr_h) = corner_piece_size(opening.notches.top_right, opening.radii, reach);
-    let (bl_w, bl_h) = corner_piece_size(opening.notches.bottom_left, opening.radii, reach);
-    let (br_w, br_h) = corner_piece_size(opening.notches.bottom_right, opening.radii, reach);
+    let whole = |css: f32| (css * scale - 0.01).ceil() / scale;
+    let reach = whole(paint.interior_reach().max(2.0));
+    let piece = |notch| {
+        let (w, h) = corner_piece_size(notch, opening.radii, reach);
+        (whole(w), whole(h))
+    };
+    let (tl_w, tl_h) = piece(opening.notches.top_left);
+    let (tr_w, tr_h) = piece(opening.notches.top_right);
+    let (bl_w, bl_h) = piece(opening.notches.bottom_left);
+    let (br_w, br_h) = piece(opening.notches.bottom_right);
 
     let top_overlap = tl_w + tr_w > w;
     let bot_overlap = bl_w + br_w > w;
@@ -689,13 +872,38 @@ pub fn plan_slices(opening: &ResolvedOpening, paint: &OpeningPaint) -> SlicePlan
     let right_overlap = tr_h + br_h > h;
 
     if top_overlap || bot_overlap || left_overlap || right_overlap {
-        return SlicePlan::Full(SliceRect { x: 0.0, y: y0, w, h });
+        return SlicePlan::Full(SliceRect {
+            x: 0.0,
+            y: y0,
+            w,
+            h,
+        });
     }
 
-    let tl = SliceRect { x: 0.0, y: y0, w: tl_w, h: tl_h };
-    let tr = SliceRect { x: w - tr_w, y: y0, w: tr_w, h: tr_h };
-    let bl = SliceRect { x: 0.0, y: y1 - bl_h, w: bl_w, h: bl_h };
-    let br = SliceRect { x: w - br_w, y: y1 - br_h, w: br_w, h: br_h };
+    let tl = SliceRect {
+        x: 0.0,
+        y: y0,
+        w: tl_w,
+        h: tl_h,
+    };
+    let tr = SliceRect {
+        x: w - tr_w,
+        y: y0,
+        w: tr_w,
+        h: tr_h,
+    };
+    let bl = SliceRect {
+        x: 0.0,
+        y: y1 - bl_h,
+        w: bl_w,
+        h: bl_h,
+    };
+    let br = SliceRect {
+        x: w - br_w,
+        y: y1 - br_h,
+        w: br_w,
+        h: br_h,
+    };
 
     let top = (tr.x > tl.w).then_some(SliceRect {
         x: tl.w,
@@ -732,6 +940,102 @@ pub fn plan_slices(opening: &ResolvedOpening, paint: &OpeningPaint) -> SlicePlan
         left,
         right,
         reach,
+    }
+}
+
+/// The frame's bulge into the openings beside a split divider, round its grip.
+/// Drawn along `y`, across `x`, centred on the gutter; the openings' own
+/// straight edges are already painted under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GripBulge {
+    /// The gutter between the two openings.
+    pub gutter: f32,
+    /// How far the frame reaches into an opening.
+    pub rise: f32,
+    /// Length along the divider, its two sloped shoulders included.
+    pub len: f32,
+    pub shoulder: f32,
+    /// Which sides have one unbroken opening edge to reach into.
+    pub sides: [bool; 2],
+}
+
+impl GripBulge {
+    /// The bulge's height and slope `y` along its length.
+    fn profile(&self, y: f32) -> (f32, f32) {
+        let shoulder = self.shoulder.max(0.01);
+        let (along, sign) = if y <= self.len * 0.5 {
+            (y, 1.0)
+        } else {
+            (self.len - y, -1.0)
+        };
+        let t = (along / shoulder).clamp(0.0, 1.0);
+        let height = self.rise * t * t * (3.0 - 2.0 * t);
+        let slope = sign * self.rise * 6.0 * t * (1.0 - t) / shoulder;
+        (height, slope)
+    }
+
+    /// The raster's size across the divider.
+    pub fn across(&self, paint: &OpeningPaint) -> f32 {
+        self.gutter + 2.0 * (self.rise + paint.interior_reach())
+    }
+}
+
+/// Rasterises a divider's bulge: frame, edge line, and the part of the inner
+/// shadow the straight edge under it has not already drawn.
+pub fn rasterize_grip_bulge(bulge: &GripBulge, paint: &OpeningPaint, scale: f32) -> Pixels {
+    let scale = scale.max(0.01);
+    let across = bulge.across(paint);
+    let width = (across * scale).round().max(1.0) as u32;
+    let height = (bulge.len * scale).round().max(1.0) as u32;
+    let step = 1.0 / (scale * SS as f32);
+    let total = (SS * SS) as f32;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for py in 0..height {
+        for px in 0..width {
+            let mut sum = [0.0_f32; 4];
+            for s in 0..SS * SS {
+                let x = (px as usize * SS + s % SS) as f32 * step + step * 0.5;
+                let y = (py as usize * SS + s / SS) as f32 * step + step * 0.5;
+                let x = x - width as f32 / scale * 0.5;
+                // Into the opening from its straight edge.
+                let inward = x.abs() - bulge.gutter * 0.5;
+                // A little of the gutter too: its edge can be a pixel off this
+                // raster's.
+                if inward < -2.0 || !bulge.sides[usize::from(x > 0.0)] {
+                    continue;
+                }
+                let (rise, slope) = bulge.profile(y);
+                let d = (inward - rise) / slope.hypot(1.0);
+                let under_edge = inward < paint.edge_width;
+                let (c, a) = if d < 0.0 && rise > paint.edge_width {
+                    (paint.frame, paint.frame.3 as f32 / 255.0)
+                } else if under_edge {
+                    continue;
+                } else if d < paint.edge_width {
+                    (paint.edge, paint.edge.3 as f32 / 255.0)
+                } else {
+                    let drawn = paint.shadow_alpha(inward);
+                    let wanted = paint.shadow_alpha(d);
+                    (paint.shadow, (wanted - drawn) / (1.0 - drawn).max(0.01))
+                };
+                sum[0] += c.0 as f32 * a;
+                sum[1] += c.1 as f32 * a;
+                sum[2] += c.2 as f32 * a;
+                sum[3] += a;
+            }
+            let a = sum[3].max(1e-6);
+            rgba.extend([
+                (sum[0] / a).round() as u8,
+                (sum[1] / a).round() as u8,
+                (sum[2] / a).round() as u8,
+                (sum[3] / total * 255.0).round() as u8,
+            ]);
+        }
+    }
+    Pixels {
+        width,
+        height,
+        rgba,
     }
 }
 
@@ -849,7 +1153,11 @@ impl TabStripShape {
                 }
                 // If first tab is NOT active, round the top-right of the traffic-light block.
                 if !self.first_tab_active {
-                    let rr = self.tab_radius.min(li * 0.5).min((span - fillet).max(0.0)).max(0.0);
+                    let rr = self
+                        .tab_radius
+                        .min(li * 0.5)
+                        .min((span - fillet).max(0.0))
+                        .max(0.0);
                     if x > li - rr && y < top + rr {
                         let dx = x - (li - rr);
                         let dy = (top + rr) - y;
@@ -859,7 +1167,12 @@ impl TabStripShape {
                 return true;
             }
             // Concave foot on the right of the traffic-light block (when first tab isn't active)
-            if !self.first_tab_active && fillet > 0.0 && x > li && x <= li + fillet && y >= base - fillet {
+            if !self.first_tab_active
+                && fillet > 0.0
+                && x > li
+                && x <= li + fillet
+                && y >= base - fillet
+            {
                 let dx = x - (li + fillet);
                 let dy = y - (base - fillet);
                 return dx * dx + dy * dy >= fillet * fillet;
@@ -896,7 +1209,12 @@ impl TabStripShape {
                     return true;
                 }
                 // Left concave foot (none when first tab is active)
-                if !self.first_tab_active && fillet > 0.0 && x >= tl - fillet && x < tl && y >= base - fillet {
+                if !self.first_tab_active
+                    && fillet > 0.0
+                    && x >= tl - fillet
+                    && x < tl
+                    && y >= base - fillet
+                {
                     let dx = x - (tl - fillet);
                     let dy = y - (base - fillet);
                     return dx * dx + dy * dy >= fillet * fillet;
@@ -1040,8 +1358,17 @@ pub fn rasterize_tab_strip(shape: &TabStripShape, paint: &TabStripPaint, scale: 
                 for sx in 0..SS {
                     let x = x0 + (sx as f32 + 0.5) * step;
                     let c = if shape.in_frame(x, y) {
-                        if paint.edge_width > 0.0 && paint.edge.3 > 0 && shape.on_join_edge(x, y, paint.edge_width) {
+                        if paint.edge_width > 0.0
+                            && paint.edge.3 > 0
+                            && shape.on_join_edge(x, y, paint.edge_width)
+                        {
                             paint.edge.over(paint.frame)
+                        } else if y >= shape.base + inv {
+                            // The frame under the strip paints itself: painted
+                            // again here it would cover the openings' top edge.
+                            // One pixel laps over it, as `base` may fall inside
+                            // a pixel.
+                            Rgba(0, 0, 0, 0)
                         } else {
                             paint.frame
                         }
@@ -1176,10 +1503,71 @@ mod tests {
             ..Default::default()
         };
         let wide = ResolvedOpening::resolve(800.0, 500.0, RADII, notches);
-        assert!(matches!(plan_slices(&wide, &paint), SlicePlan::NineSlice { .. }));
+        assert!(matches!(
+            plan_slices(&wide, &paint, 2.0),
+            SlicePlan::NineSlice { .. }
+        ));
 
         let tiny = ResolvedOpening::resolve(60.0, 50.0, RADII, Notches::default());
-        assert!(matches!(plan_slices(&tiny, &paint), SlicePlan::Full(_)));
+        assert!(matches!(
+            plan_slices(&tiny, &paint, 2.0),
+            SlicePlan::Full(_)
+        ));
+    }
+
+    /// A zoomed window's pieces still land on whole device pixels, or the edge
+    /// line steps where a corner meets a straight run.
+    #[test]
+    fn slices_are_whole_device_pixels_at_a_fractional_scale() {
+        let paint = OpeningPaint {
+            frame: Rgba(240, 244, 248, 255),
+            edge: Rgba(255, 255, 255, 220),
+            edge_width: 1.5,
+            shadow: Rgba(20, 30, 50, 40),
+            shadow_blur: 10.0,
+            shadow_dy: 2.0,
+        };
+        for scale in [1.1_f32, 1.25, 1.4, 2.8] {
+            let (w, h) = (900.0 / scale, 700.0 / scale);
+            let o = ResolvedOpening::resolve(w, h, RADII, Notches::default());
+            let SlicePlan::NineSlice { tl, tr, bl, br, .. } = plan_slices(&o, &paint, scale) else {
+                panic!("{scale}: wide enough for slices");
+            };
+            for v in [tl, tr, bl, br].iter().flat_map(|r| [r.x, r.y, r.w, r.h]) {
+                let device = v * scale;
+                assert!((device - device.round()).abs() < 0.01, "{scale}: {device}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_grip_bulge_reaches_only_into_the_sides_it_may() {
+        let paint = OpeningPaint {
+            frame: Rgba(240, 244, 248, 255),
+            edge: Rgba(255, 255, 255, 200),
+            edge_width: 1.5,
+            shadow: Rgba(20, 30, 50, 40),
+            shadow_blur: 10.0,
+            shadow_dy: 2.0,
+        };
+        let bulge = GripBulge {
+            gutter: 16.0,
+            rise: 8.0,
+            len: 76.0,
+            shoulder: 14.0,
+            sides: [true, false],
+        };
+        let px = rasterize_grip_bulge(&bulge, &paint, 1.0);
+        let mid = px.width / 2;
+        // Level with the grip, the frame covers `rise` of the left opening,
+        // then its edge line; the right opening is untouched.
+        assert_eq!(px.at(mid - 8 - 4, 38), paint.frame);
+        assert_eq!(px.at(mid - 8 - 9, 38), paint.edge);
+        assert_eq!(px.at(mid + 8 + 4, 38).3, 0);
+        // The ends meet the straight edge: nothing of the frame is left.
+        assert_eq!(px.at(mid - 8 - 4, 0).3, 0);
+        // The gutter is the frame's own.
+        assert_eq!(px.at(mid, 38).3, 0);
     }
 
     #[test]
@@ -1207,14 +1595,17 @@ mod tests {
         let px = rasterize_tab_strip(&shape, &paint, 1.0);
         // Active tab interior is solid frame.
         assert_eq!(px.at(60, 20), paint.frame);
-        // Active tab's base is open (solid frame, not stroked by edge line).
-        assert_eq!(px.at(60, 38), paint.frame);
+        // Active tab's base is open: no edge line crosses it.
+        assert_eq!(px.at(60, 37), paint.frame);
+        assert_eq!(px.at(60, 40).3, 0);
         // Inactive tab area inside strip is glass strip tint.
         assert_eq!(px.at(200, 20), paint.strip);
         // Past the tight strip's curved right end is transparent (desktop shows).
         assert_eq!(px.at(450, 20), Rgba(0, 0, 0, 0));
-        // Below the base to the right of the strip is solid frame.
-        assert_eq!(px.at(450, 44), paint.frame);
+        // Below the strip the raster leaves the frame, and the openings in it,
+        // alone.
+        assert!(shape.in_frame(450.0, 44.0));
+        assert_eq!(px.at(450, 44).3, 0);
     }
 
     #[test]

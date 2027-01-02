@@ -1297,6 +1297,8 @@ impl Render for TerminalPanel {
                 .child(restart)
         });
         let own_background = palette.background != tk.t.card.over(tk.t.background);
+        // A frame's panel or an opening's glass shows through it.
+        let see_through = lt.frame.is_some() || lt.cutout.is_some();
         let drop_fill = hsla(tk.t.accent.mix_transparent(8.0).over(palette.background));
         let accent = tk.c(|t| t.accent);
         div()
@@ -1310,7 +1312,7 @@ impl Render for TerminalPanel {
             .h((tk.px(height) - outline * 2.0).max(px(0.0)))
             // Framed, the terminal sits on the window's one surface, unless
             // the theme gives its terminal a colour of its own.
-            .when(lt.frame.is_none() || own_background, |d| {
+            .when(!see_through || own_background, |d| {
                 d.bg(hsla(palette.background))
             })
             .rounded(inner)

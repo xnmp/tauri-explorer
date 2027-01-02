@@ -630,6 +630,8 @@ pub struct LayoutTokens {
     /// `--miller-bg`, card-secondary; transparent in Floating Islands, where
     /// the island or pane shows through).
     pub miller_fill: Rgba,
+    /// Column titles are set in capitals (`[data-region="miller-header"]`).
+    pub miller_caps: bool,
     /// The islands arrangement (`layout-theme.ts`: the base, not the CSS,
     /// owns it): a single-pane tab hoists its Miller
     /// columns into their own left island (`millerHoistedToIsland`, #434).
@@ -770,6 +772,10 @@ pub struct Cutout {
     pub tab_radius: f32,
     pub tab_fillet: f32,
     pub strip_fill: Rgba,
+    /// The frame's bulge round a split divider's grip: how far it reaches into
+    /// the openings, and its length along the divider.
+    pub grip_rise: f32,
+    pub grip_length: f32,
 }
 
 impl Cutout {
@@ -2328,35 +2334,39 @@ impl LayoutTokens {
                 }),
             }
         };
-        let cutout = r.var_color("layout-cutout-frame").map(|frame_color| Cutout {
-            frame: frame_color,
-            fill_focused: r
-                .var_color("layout-cutout-fill-focused")
-                .unwrap_or(base_color),
-            fill_unfocused: r
-                .var_color("layout-cutout-fill-unfocused")
-                .unwrap_or(base_color),
-            edge: r.var_color("layout-cutout-edge").unwrap_or(CLEAR),
-            edge_width: r.var_px("layout-cutout-edge-width").unwrap_or(1.5),
-            shadow: r.var_color("layout-cutout-shadow").unwrap_or(CLEAR),
-            shadow_blur: r.var_px("layout-cutout-shadow-blur").unwrap_or(14.0),
-            shadow_dy: r.var_px("layout-cutout-shadow-dy").unwrap_or(2.0),
-            window_radius: r.var_px("layout-cutout-window-radius").unwrap_or(22.0),
-            surface_radius: r.var_px("layout-cutout-surface-radius").unwrap_or(16.0),
-            opening_radius: r.var_px("layout-cutout-opening-radius").unwrap_or(16.0),
-            notch_outer_radius: r.var_px("layout-cutout-notch-outer-radius").unwrap_or(12.0),
-            notch_inner_radius: r.var_px("layout-cutout-notch-inner-radius").unwrap_or(15.0),
-            notch_height: r.var_px("layout-cutout-notch-height").unwrap_or(38.0),
-            status_notch_height: r
-                .var_px("layout-cutout-status-notch-height")
-                .unwrap_or(32.0),
-            tab_raise: r.var_px("layout-cutout-tab-raise").unwrap_or(5.0),
-            tab_radius: r.var_px("layout-cutout-tab-radius").unwrap_or(14.0),
-            tab_fillet: r.var_px("layout-cutout-tab-fillet").unwrap_or(16.0),
-            strip_fill: r
-                .var_color("layout-cutout-strip-fill")
-                .unwrap_or(frame_color),
-        });
+        let cutout = r
+            .var_color("layout-cutout-frame")
+            .map(|frame_color| Cutout {
+                frame: frame_color,
+                fill_focused: r
+                    .var_color("layout-cutout-fill-focused")
+                    .unwrap_or(base_color),
+                fill_unfocused: r
+                    .var_color("layout-cutout-fill-unfocused")
+                    .unwrap_or(base_color),
+                edge: r.var_color("layout-cutout-edge").unwrap_or(CLEAR),
+                edge_width: r.var_px("layout-cutout-edge-width").unwrap_or(1.5),
+                shadow: r.var_color("layout-cutout-shadow").unwrap_or(CLEAR),
+                shadow_blur: r.var_px("layout-cutout-shadow-blur").unwrap_or(14.0),
+                shadow_dy: r.var_px("layout-cutout-shadow-dy").unwrap_or(2.0),
+                window_radius: r.var_px("layout-cutout-window-radius").unwrap_or(22.0),
+                surface_radius: r.var_px("layout-cutout-surface-radius").unwrap_or(16.0),
+                opening_radius: r.var_px("layout-cutout-opening-radius").unwrap_or(16.0),
+                notch_outer_radius: r.var_px("layout-cutout-notch-outer-radius").unwrap_or(12.0),
+                notch_inner_radius: r.var_px("layout-cutout-notch-inner-radius").unwrap_or(15.0),
+                notch_height: r.var_px("layout-cutout-notch-height").unwrap_or(38.0),
+                status_notch_height: r
+                    .var_px("layout-cutout-status-notch-height")
+                    .unwrap_or(32.0),
+                tab_raise: r.var_px("layout-cutout-tab-raise").unwrap_or(5.0),
+                tab_radius: r.var_px("layout-cutout-tab-radius").unwrap_or(14.0),
+                tab_fillet: r.var_px("layout-cutout-tab-fillet").unwrap_or(16.0),
+                strip_fill: r
+                    .var_color("layout-cutout-strip-fill")
+                    .unwrap_or(frame_color),
+                grip_rise: r.var_px("layout-cutout-grip-rise").unwrap_or(0.0),
+                grip_length: r.var_px("layout-cutout-grip-length").unwrap_or(0.0),
+            });
         let var_eq = |name: &str, want: &str| {
             r.var(name)
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
@@ -2429,6 +2439,7 @@ impl LayoutTokens {
             preview,
             miller,
             miller_fill: r.fill(&[region!("miller")]),
+            miller_caps: r.caps(&[region!("miller-header")]),
             hoists_miller: islands,
             title_raise,
             scm: r.panel(&[SCM]),
@@ -3708,7 +3719,8 @@ mod tests {
         assert!(mc.strip_fill.3 < 255, "tab strip is translucent glass");
 
         // User layout with @extends frame inherits Frame's cutout and placement.
-        let user_css = "/*\n * @name Wide Frame\n * @extends frame\n */\n:root { --layout-gap: 20px; }\n";
+        let user_css =
+            "/*\n * @name Wide Frame\n * @extends frame\n */\n:root { --layout-gap: 20px; }\n";
         let cat = LayoutCatalog::new(&[("wide-frame.css".into(), user_css.into())]);
         let themes = crate::domain::theme::ThemeCatalog::new(&[]);
         let def = themes.resolve("light", false);
@@ -3723,6 +3735,9 @@ mod tests {
         assert_eq!(user.base, Base::Frame);
         assert_eq!(user.gap, 20.0);
         assert!(user.cutout.is_some());
-        assert_eq!(user.placement.status_bar, StatusBarPlace::FocusedPaneBottomRightNotch);
+        assert_eq!(
+            user.placement.status_bar,
+            StatusBarPlace::FocusedPaneBottomRightNotch
+        );
     }
 }

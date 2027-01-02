@@ -2617,7 +2617,9 @@ impl PreviewView {
             crate::domain::preview::vertical_header_limit(f32::from(frame) / tk.scale.max(0.01))
         });
         let header_in_notch = !self.fullscreen
-            && crate::ui::layout::tokens(window, cx).placement.preview_header
+            && crate::ui::layout::tokens(window, cx)
+                .placement
+                .preview_header
                 == crate::domain::layout::PreviewHeaderPlace::TopLeftNotch;
         let header = (show_info && !header_in_notch)
             .then(|| self.render_header(row_limit, &tk))
@@ -2665,6 +2667,7 @@ impl PreviewView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .when(header_in_notch, |d| d.pt(tk.px(8.)))
             .map(|d| {
                 if self.fullscreen {
                     // `.preview-pane.fullscreen`: an opaque backdrop over the

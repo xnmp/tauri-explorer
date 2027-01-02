@@ -3212,6 +3212,11 @@ impl WorkspaceView {
         shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
     }
 
+    /// Where a pane's address bar reads the room it has in a notch.
+    fn nav_room(&self, id: PaneId) -> Option<std::rc::Rc<std::cell::Cell<f32>>> {
+        self.nav_measures.get(&id).map(|m| m.nav.clone())
+    }
+
     /// Folder title placed inside a pane's top-left cutout notch when the
     /// address bar is hidden (`Placement::pane_title == TopLeftNotch`).
     fn title_notch(
@@ -3304,7 +3309,8 @@ impl WorkspaceView {
                 if let Some(cutout) = lt.cutout {
                     if split {
                         let pane_ent = self.panes[id].clone();
-                        let inline = !self.pane_at_home(*id, cx) && pane_ent.read(cx).has_inline_left(cx);
+                        let inline =
+                            !self.pane_at_home(*id, cx) && pane_ent.read(cx).has_inline_left(cx);
                         let tl = head.nav.take().or_else(|| head.title_notch.take());
                         let tr = head.controls.take();
                         let br = head.status.take();
@@ -3331,7 +3337,11 @@ impl WorkspaceView {
                         let open = if inline {
                             let (tl_m, tr_m, br_m) = {
                                 let p = pane_ent.read(cx);
-                                (p.cutout_tl.clone(), p.cutout_tr.clone(), p.cutout_br.clone())
+                                (
+                                    p.cutout_tl.clone(),
+                                    p.cutout_tr.clone(),
+                                    p.cutout_br.clone(),
+                                )
                             };
                             crate::ui::cutout::overlay_notches(
                                 SharedString::from(format!("pane-cutout-{id}")),
@@ -3341,6 +3351,7 @@ impl WorkspaceView {
                                     top_left: tl,
                                     top_right: tr,
                                     bottom_right: br,
+                                    top_left_room: self.nav_room(*id),
                                 },
                                 tl_m,
                                 tr_m,
@@ -3357,6 +3368,7 @@ impl WorkspaceView {
                                     top_left: tl,
                                     top_right: tr,
                                     bottom_right: br,
+                                    top_left_room: self.nav_room(*id),
                                 },
                                 crate::ui::cutout::NotchHints {
                                     pad_x: 6.0,
@@ -3744,7 +3756,22 @@ impl WorkspaceView {
                                 .ok();
                         }
                     })
-                    .with_handle_appearance(layout::split_handle(&lt.split_divider, tk))
+                    .with_handle_appearance(layout::split_handle(
+                        lt,
+                        // Above a horizontal divider the focused pane's status
+                        // notch may stand where the bulge would, and below it
+                        // the address bar's does.
+                        if row {
+                            [
+                                first.unbroken_edge(*axis, true),
+                                second.unbroken_edge(*axis, false),
+                            ]
+                        } else {
+                            let status = first.leaves().contains(&&self.model.active_pane());
+                            [!status && first.unbroken_edge(*axis, true), false]
+                        },
+                        tk,
+                    ))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
                         resizable_panel()
@@ -4154,8 +4181,8 @@ impl WorkspaceView {
             crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
                 .into_any_element()
         });
-        let notch_nav = lt.placement.address_bar
-            == crate::domain::layout::AddressBarPlace::TopLeftNotch;
+        let notch_nav =
+            lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch;
         let center: AnyElement = if let Some((input, _)) = address {
             // `.breadcrumbs-container.editing`: the address bar's own pill
             // (the layout's height, radius and padding) around a
@@ -4198,41 +4225,44 @@ impl WorkspaceView {
                         .child(field::pill_input(input, tk, cx)),
                 )
                 .when(!self.suggestions.is_empty(), |d| {
-                    d.child(deferred(
-                        anchored().snap_to_window_with_margin(px(8.)).child(
-                            div()
-                                .mt(tk.px(32.))
-                                .w(tk.px(480.))
-                                .p(tk.px(4.))
-                                .rounded(px(8.))
-                                .bg(tk.c(|t| t.acrylic.over(t.background)))
-                                .border_1()
-                                .border_color(tk.c(|t| t.divider))
-                                .shadow_lg()
-                                .children(self.suggestions.iter().enumerate().map(|(i, s)| {
-                                    let target = s.clone();
-                                    div()
-                                        .id(("suggestion", i))
-                                        .px(tk.px(8.))
-                                        .py(tk.px(4.))
-                                        .rounded(px(4.))
-                                        .text_size(tk.text_px(13.))
-                                        // `<button class="suggestion-item">`
-                                        // (`BreadcrumbAutocomplete.svelte:153`).
-                                        .letter_spacing(theme::FORM_CONTROL_TRACKING)
-                                        .when(self.suggestion == Some(i), |d| {
-                                            d.bg(tk.c(|t| t.selection().over(t.background)))
-                                        })
-                                        .hover(move |s| s.bg(hover))
-                                        .on_click(cx.listener(move |this, _, w, cx| {
-                                            let t = target.clone();
-                                            this.end_address_edit(w, cx);
-                                            this.navigate_active(&t, cx);
-                                        }))
-                                        .child(s.clone())
-                                })),
-                        ),
-                    ))
+                    d.relative().child(
+                        div().absolute().top_0().left_0().child(deferred(
+                            anchored().snap_to_window_with_margin(px(8.)).child(
+                                div()
+                                    .mt(tk.px(ab.height + 4.))
+                                    .w(tk.px(480.))
+                                    .p(tk.px(4.))
+                                    .rounded(px(8.))
+                                    .bg(tk.c(|t| t.acrylic.over(t.background)))
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.divider))
+                                    .shadow_lg()
+                                    .children(self.suggestions.iter().enumerate().map(|(i, s)| {
+                                        let target = s.clone();
+                                        div()
+                                            .id(("suggestion", i))
+                                            .test_support()
+                                            .px(tk.px(8.))
+                                            .py(tk.px(4.))
+                                            .rounded(px(4.))
+                                            .text_size(tk.text_px(13.))
+                                            // `<button class="suggestion-item">`
+                                            // (`BreadcrumbAutocomplete.svelte:153`).
+                                            .letter_spacing(theme::FORM_CONTROL_TRACKING)
+                                            .when(self.suggestion == Some(i), |d| {
+                                                d.bg(tk.c(|t| t.selection().over(t.background)))
+                                            })
+                                            .hover(move |s| s.bg(hover))
+                                            .on_click(cx.listener(move |this, _, w, cx| {
+                                                let t = target.clone();
+                                                this.end_address_edit(w, cx);
+                                                this.navigate_active(&t, cx);
+                                            }))
+                                            .child(s.clone())
+                                    })),
+                            ),
+                        )),
+                    )
                 })
                 .test_support()
                 .into_any_element()
@@ -4247,11 +4277,16 @@ impl WorkspaceView {
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
             let notch_mode = notch_nav;
-            // In notch mode the breadcrumb box shrink-wraps its content, so
-            // feeding its own width back into `truncate_crumbs` would ratchet
-            // deep paths down permanently; budget against the viewport instead.
+            // A notch is as wide as its crumbs, so they are budgeted against
+            // the room it may take, less the buttons and the anchor.
             let avail = if notch_mode {
-                (f32::from(window.viewport_size().width) * 0.45).max(200.0 * tk.scale)
+                let width = measure.nav.get();
+                let buttons = if paths::nav_controls_fit(width) {
+                    130.0
+                } else {
+                    0.0
+                };
+                (width - buttons - 70.0) * tk.scale
             } else {
                 measure.crumbs.get() - 40.0
             };
@@ -4312,6 +4347,7 @@ impl WorkspaceView {
                     .py(tk.px(3.))
                     .rounded(tk.radius(crumb_radius))
                     .whitespace_nowrap()
+                    .when(current, |d| d.min_w_0().truncate())
                     .cursor_pointer()
                     .on_prepaint({
                         let boxes = measure.crumb_boxes.clone();
@@ -4505,6 +4541,8 @@ impl WorkspaceView {
                         Some(i) => div()
                             .flex()
                             .items_center()
+                            // The current folder's name ellipsises last of all.
+                            .when(i == last, |d| d.min_w_0())
                             .gap(tk.px(ab.crumb_gap))
                             .child({
                                 // `.caret-btn`: lists the folder before this
@@ -4577,7 +4615,7 @@ impl WorkspaceView {
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
         let scale = tk.scale;
-        let nav_controls = (notch_nav || paths::nav_controls_fit(nav_width)).then(|| {
+        let nav_controls = paths::nav_controls_fit(nav_width).then(|| {
             let mut btns: Vec<AnyElement> = Vec::new();
             for (show, id, icon, enabled, tip, cmd) in [
                 (
@@ -4626,21 +4664,18 @@ impl WorkspaceView {
             // A press anywhere on another pane's bar makes it the active
             // pane, as a press on that pane does.
             .on_click(cx.listener(move |this, _, w, cx| this.activate_pane(pane_id, w, cx)))
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let width = f32::from(bounds.size.width) / scale;
-                        if measured.replace(width) != width {
-                            crate::ui::redraw_after_frame(window);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            // In a notch the bar hugs its contents: the room it may take is
+            // measured (`OpeningNotches::top_left_room`).
+            .when(!notch_nav, |d| {
+                d.on_prepaint(move |b, window, _| {
+                    crate::ui::record_width(&measured, b, scale, window)
+                })
+            })
             .flex()
-            .flex_none()
+            .map(|d| match notch_nav {
+                true => d.min_w_0().overflow_x_hidden(),
+                false => d.flex_none(),
+            })
             .items_center()
             // `.navigation-bar`: 40px (Terminal 34px, Compact 32px).
             .gap(tk.px(6.))
@@ -4764,11 +4799,30 @@ impl WorkspaceView {
             .when_some(status_mono, |d, f| d.font_family(f))
             .text_color(tk.c(|t| t.text_secondary))
             .whitespace_nowrap()
-            .when(!home, |d| d.child(status_item(listing, detail)))
+            .max_w_full()
+            // In a narrow pane the counts' details give way first.
+            .when(!home, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .child(listing.head.clone().test_text(listing.head))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_color(detail)
+                                .child(listing.detail.clone().test_text(listing.detail)),
+                        ),
+                )
+            })
             .children(selected.map(|sel| {
-                status_item(sel, detail)
+                let accent = tk.c(|t| t.accent);
+                status_item(sel, accent)
+                    .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.accent))
+                    .text_color(accent)
             }))
             .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx)))
             .when(show_path && !path.is_empty(), |d| {
@@ -5207,6 +5261,7 @@ impl WorkspaceView {
                     top_left: preview_notch,
                     top_right: controls_notch,
                     bottom_right: None,
+                    top_left_room: None,
                 },
                 crate::ui::cutout::NotchHints {
                     pad_x: 6.0,
@@ -5640,7 +5695,11 @@ impl Render for WorkspaceView {
             let open = if inline {
                 let (tl_m, tr_m, br_m) = {
                     let p = pane_ent.read(cx);
-                    (p.cutout_tl.clone(), p.cutout_tr.clone(), p.cutout_br.clone())
+                    (
+                        p.cutout_tl.clone(),
+                        p.cutout_tr.clone(),
+                        p.cutout_br.clone(),
+                    )
                 };
                 crate::ui::cutout::overlay_notches(
                     "lone-pane-cutout",
@@ -5650,6 +5709,7 @@ impl Render for WorkspaceView {
                         top_left: tl,
                         top_right: tr,
                         bottom_right: br,
+                        top_left_room: self.nav_room(active_id),
                     },
                     tl_m,
                     tr_m,
@@ -5666,6 +5726,7 @@ impl Render for WorkspaceView {
                         top_left: tl,
                         top_right: tr,
                         bottom_right: br,
+                        top_left_room: self.nav_room(active_id),
                     },
                     crate::ui::cutout::NotchHints {
                         pad_x: 6.0,
@@ -5723,6 +5784,20 @@ impl Render for WorkspaceView {
             _ => radii,
         };
         let backdrop = layout::body(&lt, radii);
+        // The frame's own top corners: under the tab strip, curved where the
+        // strip wraps round them (`TabStripShape::in_frame`); else the window's.
+        let frame_top = match (&lt.cutout, &tabs) {
+            (Some(c), Some(_)) if self.file_picker.is_none() => {
+                let curve = tk.px(c.surface_radius);
+                let first = self.model.active_index() == 0 || self.integrated_title_bar;
+                let tight = Self::strip_stops_at_last_tab(&lt, window, cx);
+                [
+                    if first { px(0.) } else { curve },
+                    if tight { radii.top_right } else { curve },
+                ]
+            }
+            _ => [radii.top_left, radii.top_right],
+        };
         let frame_drag = lt.cutout.is_some() && tabs.is_none();
         let frame_move = window.use_keyed_state("frame-window-move", cx, |_, _| false);
         let (f_down, f_up, f_out) = (frame_move.clone(), frame_move.clone(), frame_move.clone());
@@ -5917,6 +5992,12 @@ impl Render for WorkspaceView {
                                             .border_r(tk.px(lt.inset[1]))
                                             .when(!has_terminal, |d| d.border_b(tk.px(lt.inset[2])))
                                             .border_l(tk.px(lt.inset[3]))
+                                            .rounded_tl(frame_top[0])
+                                            .rounded_tr(frame_top[1])
+                                            .when(!has_terminal, |d| {
+                                                d.rounded_bl(radii.bottom_left)
+                                                    .rounded_br(radii.bottom_right)
+                                            })
                                             .border_color(theme::hsla(c.frame)),
                                         None => d
                                             .pt(tk.px(lt.inset[0]))

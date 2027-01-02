@@ -21,12 +21,15 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::*;
 
 use crate::domain::cutout_shape::{
-    plan_slices, rasterize_region, rasterize_tab_strip, Notch, Notches, OpeningPaint,
-    ResolvedOpening, SlicePlan, SliceRect, TabStripPaint, TabStripShape,
+    plan_slices, rasterize_grip_bulge, rasterize_region, rasterize_tab_strip, GripBulge, Notch,
+    Notches, OpeningPaint, ResolvedOpening, SlicePlan, SliceRect, TabStripPaint, TabStripShape,
 };
 use crate::domain::layout::{over_any, Cutout};
 use crate::domain::theme::Rgba;
 use crate::ui::theme::{hsla, Tokens};
+
+/// Room between a top notch's contents and its curved side.
+const NOTCH_PAD: f32 = 10.0;
 
 /// Notch children placed into an opening's corners.
 #[derive(Default)]
@@ -34,6 +37,8 @@ pub struct OpeningNotches {
     pub top_left: Option<AnyElement>,
     pub top_right: Option<AnyElement>,
     pub bottom_right: Option<AnyElement>,
+    /// Told how wide `top_left` may grow, in design pixels.
+    pub top_left_room: Option<Rc<Cell<f32>>>,
 }
 
 /// Optional overrides when notches are rendered by a parent container
@@ -64,6 +69,7 @@ enum Slot {
     Corner,
     Full,
     TabStrip,
+    Grip,
 }
 
 impl Slot {
@@ -72,6 +78,7 @@ impl Slot {
             Slot::Corner => 48,
             Slot::Full => 4,
             Slot::TabStrip => 1,
+            Slot::Grip => 4,
         }
     }
 }
@@ -110,6 +117,24 @@ enum CacheKey {
         edge_w: i32,
         scale_milli: u32,
     },
+    Grip {
+        bulge: [i32; 4],
+        sides: [bool; 2],
+        across: bool,
+        paint: PaintKey,
+        scale_milli: u32,
+    },
+}
+
+/// `bounds` on whole device pixels: an opening's pieces are drawn apart, and
+/// on fractions of a pixel (a zoomed window's) their edge lines miss each
+/// other by one.
+fn snapped(bounds: Bounds<Pixels>, device: f32) -> Bounds<Pixels> {
+    let snap = |v: Pixels| px((f32::from(v) * device).round() / device);
+    Bounds::from_corners(
+        point(snap(bounds.left()), snap(bounds.top())),
+        point(snap(bounds.right()), snap(bounds.bottom())),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,42 +248,51 @@ pub fn attach_notches(
     if notches.bottom_right.is_none() {
         br_m.set(None);
     }
-    let record = move |cell: Rc<Cell<Option<Bounds<Pixels>>>>, b: Bounds<Pixels>, window: &mut Window| {
-        let prev = cell.replace(Some(b));
-        if redraw_on_change && prev.map(|p| p.size.width) != Some(b.size.width) {
-            crate::ui::redraw_after_frame(window);
-        }
-    };
-    if let Some(tl) = notches.top_left {
-        let m = tl_m;
+    let record =
+        move |cell: Rc<Cell<Option<Bounds<Pixels>>>>, b: Bounds<Pixels>, window: &mut Window| {
+            let prev = cell.replace(Some(b));
+            if redraw_on_change && prev.map(|p| p.size.width) != Some(b.size.width) {
+                crate::ui::redraw_after_frame(window);
+            }
+        };
+    // One row, so a long address bar gives way to the window's buttons.
+    let (tl, tr) = (notches.top_left, notches.top_right);
+    let (room, scale) = (notches.top_left_room, tk.scale);
+    if tl.is_some() || tr.is_some() {
+        let side = || div().h_full().flex().items_center();
         el = el.child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
-                .h(tk.px(cutout.notch_height))
-                .max_w_full()
-                .flex()
-                .items_center()
-                .pr(tk.px(10.0))
-                .on_prepaint(move |b, w, _| record(m.clone(), b, w))
-                .child(tl),
-        );
-    }
-    if let Some(tr) = notches.top_right {
-        let m = tr_m;
-        el = el.child(
-            div()
-                .absolute()
-                .top_0()
                 .right_0()
                 .h(tk.px(cutout.notch_height))
-                .max_w_full()
                 .flex()
-                .items_center()
-                .pl(tk.px(10.0))
-                .on_prepaint(move |b, w, _| record(m.clone(), b, w))
-                .child(tr),
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .on_prepaint(move |b, w, _| {
+                            if let Some(room) = &room {
+                                crate::ui::record_width(room, b, scale, w);
+                            }
+                        })
+                        .children(tl.map(|tl| {
+                            side()
+                                .min_w_0()
+                                .pr(tk.px(NOTCH_PAD))
+                                .on_prepaint(move |b, w, _| record(tl_m.clone(), b, w))
+                                .child(tl)
+                        })),
+                )
+                .children(tr.map(|tr| {
+                    side()
+                        .flex_none()
+                        .pl(tk.px(NOTCH_PAD))
+                        .on_prepaint(move |b, w, _| record(tr_m.clone(), b, w))
+                        .child(tr)
+                })),
         );
     }
     if let Some(br) = notches.bottom_right {
@@ -333,9 +367,7 @@ pub fn opening(
     tk: &Tokens,
 ) -> Stateful<Div> {
     let zoom = tk.scale;
-    let has_top = notches.top_left.is_some()
-        || notches.top_right.is_some()
-        || hints.reserve_top;
+    let has_top = notches.top_left.is_some() || notches.top_right.is_some() || hints.reserve_top;
     let has_bottom = notches.bottom_right.is_some() || hints.reserve_bottom;
 
     let tl_measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
@@ -356,36 +388,56 @@ pub fn opening(
     };
 
     let resolve_from_measured = {
-        let tl_m = hints.tl_override.clone().unwrap_or_else(|| tl_measured.clone());
-        let tr_m = hints.tr_override.clone().unwrap_or_else(|| tr_measured.clone());
-        let br_m = hints.br_override.clone().unwrap_or_else(|| br_measured.clone());
+        let tl_m = hints
+            .tl_override
+            .clone()
+            .unwrap_or_else(|| tl_measured.clone());
+        let tr_m = hints
+            .tr_override
+            .clone()
+            .unwrap_or_else(|| tr_measured.clone());
+        let br_m = hints
+            .br_override
+            .clone()
+            .unwrap_or_else(|| br_measured.clone());
         let tl_offset = hints.top_left_offset_x;
         let pad_x = hints.pad_x;
-        move |bounds: Bounds<Pixels>| -> ResolvedOpening {
+        move |bounds: Bounds<Pixels>, device: f32| -> ResolvedOpening {
+            let whole = |css: f32| (css * zoom * device).ceil() / (zoom * device);
             let w_css = (f32::from(bounds.size.width) / zoom).max(0.0);
             let h_css = (f32::from(bounds.size.height) / zoom).max(0.0);
             let tl_w = tl_m.get().map(|b| {
-                (f32::from(b.size.width) / zoom + pad_x - tl_offset)
-                    .max(0.0)
-                    .ceil()
+                let w = f32::from(b.size.width) / zoom + pad_x - tl_offset;
+                if tl_offset <= 0.0 {
+                    return whole(w.max(0.0));
+                }
+                // What is left of a notch the panels beside this one already
+                // cover: nothing while only its padding reaches over, else
+                // room for its two curves.
+                let curves = cutout.notch_outer_radius + cutout.notch_inner_radius;
+                if w <= pad_x + NOTCH_PAD {
+                    0.0
+                } else {
+                    whole(w.max(curves))
+                }
             });
             let tr_w = tr_m
                 .get()
-                .map(|b| (f32::from(b.size.width) / zoom + pad_x).ceil());
+                .map(|b| whole(f32::from(b.size.width) / zoom + pad_x));
             let br_w = br_m
                 .get()
-                .map(|b| (f32::from(b.size.width) / zoom + pad_x).ceil());
+                .map(|b| whole(f32::from(b.size.width) / zoom + pad_x));
             let req = Notches {
                 top_left: tl_w
                     .filter(|&w| w > 0.5)
-                    .map(|w| Notch::new(w, cutout.notch_height)),
+                    .map(|w| Notch::new(w, whole(cutout.notch_height))),
                 top_right: tr_w
                     .filter(|&w| w > 0.5)
-                    .map(|w| Notch::new(w, cutout.notch_height)),
+                    .map(|w| Notch::new(w, whole(cutout.notch_height))),
                 bottom_left: None,
                 bottom_right: br_w
                     .filter(|&w| w > 0.5)
-                    .map(|w| Notch::new(w, cutout.status_notch_height)),
+                    .map(|w| Notch::new(w, whole(cutout.status_notch_height))),
             };
             ResolvedOpening::resolve(w_css, h_css, cutout.radii(), req)
         }
@@ -396,7 +448,8 @@ pub fn opening(
     let bg_layer = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let resolved = bg_resolve(bounds);
+            let bounds = snapped(bounds, window.scale_factor());
+            let resolved = bg_resolve(bounds, window.scale_factor());
             let (y0, y1) = resolved.opening_y();
             let rect = Bounds::from_corners(
                 point(bounds.origin.x, bounds.origin.y + px(y0 * zoom)),
@@ -424,7 +477,8 @@ pub fn opening(
     let overlay_layer = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let resolved = ov_resolve(bounds);
+            let bounds = snapped(bounds, window.scale_factor());
+            let resolved = ov_resolve(bounds, window.scale_factor());
             paint_opening_overlay(bounds, &resolved, &cutout.paint(), zoom, window);
         },
     )
@@ -466,7 +520,16 @@ pub fn opening(
         )
         .child(overlay_layer);
 
-    attach_notches(el, cutout, notches, tl_measured, tr_measured, br_measured, false, tk)
+    attach_notches(
+        el,
+        cutout,
+        notches,
+        tl_measured,
+        tr_measured,
+        br_measured,
+        false,
+        tk,
+    )
 }
 
 fn paint_opening_overlay(
@@ -523,7 +586,7 @@ fn paint_opening_overlay(
         let _ = window.paint_image(dst, dst, Corners::default(), img, 0, false);
     };
 
-    match plan_slices(resolved, paint) {
+    match plan_slices(resolved, paint, scale) {
         SlicePlan::Full(rect) => {
             let n_key = |n: Option<Notch>| {
                 n.map_or((0, 0), |n| {
@@ -573,7 +636,10 @@ fn paint_opening_overlay(
             ];
             for (which, rect, notch) in corners {
                 let (nw, nh) = notch.map_or((0, 0), |n| {
-                    (n.width.round() as i32, n.height.round() as i32)
+                    (
+                        (n.width * 100.0).round() as i32,
+                        (n.height * 100.0).round() as i32,
+                    )
                 });
                 let key = CacheKey::Corner {
                     which,
@@ -584,9 +650,8 @@ fn paint_opening_overlay(
                     scale_milli,
                 };
                 let img = cached_image(window, Slot::Corner, key, || {
-                    let p = rasterize_region(
-                        resolved, paint, rect.x, rect.y, rect.w, rect.h, scale,
-                    );
+                    let p =
+                        rasterize_region(resolved, paint, rect.x, rect.y, rect.w, rect.h, scale);
                     Some((p.width, p.height, p.rgba))
                 });
                 paint_rect(rect, img, window);
@@ -662,6 +727,76 @@ fn paint_opening_overlay(
     }
 }
 
+/// The frame's bulge round a split divider's grip, filling the divider's
+/// handle. `across`: the divider is horizontal, so the bulge lies on its side.
+pub fn grip_bulge(
+    cutout: Cutout,
+    gutter: f32,
+    sides: [bool; 2],
+    across: bool,
+    zoom: f32,
+) -> Option<AnyElement> {
+    if !sides.contains(&true) {
+        return None;
+    }
+    let paint = cutout.paint();
+    let bulge = GripBulge {
+        gutter,
+        rise: cutout.grip_rise,
+        len: cutout.grip_length,
+        shoulder: cutout.grip_length * 0.2,
+        sides,
+    };
+    let layer = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let device = window.scale_factor();
+            let scale = zoom * device;
+            let run = if across {
+                bounds.size.width
+            } else {
+                bounds.size.height
+            };
+            // Too short a divider has no straight edge for the bulge.
+            if f32::from(run) / zoom < bulge.len + 4.0 * cutout.notch_height {
+                return;
+            }
+            let hundredths = |v: f32| (v * 100.0).round() as i32;
+            let key = CacheKey::Grip {
+                bulge: [bulge.gutter, bulge.rise, bulge.len, bulge.shoulder].map(hundredths),
+                sides,
+                across,
+                paint: PaintKey::from(&paint),
+                scale_milli: (scale * 1000.0).round() as u32,
+            };
+            let image = cached_image(window, Slot::Grip, key, || {
+                let p = rasterize_grip_bulge(&bulge, &paint, scale);
+                let (w, h) = (p.width as usize, p.height as usize);
+                if !across {
+                    return Some((p.width, p.height, p.rgba));
+                }
+                // On its side: the first (left) opening is the one above.
+                let pixel = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
+                let turned = (0..w).flat_map(|x| (0..h).flat_map(move |y| pixel(x, y)));
+                Some((p.height, p.width, turned.copied().collect()))
+            });
+            if let Some(image) = image {
+                let size = image.size(0).map(|v| px(i32::from(v) as f32 / device));
+                // The handle's 1px box starts on the gutter's middle.
+                let middle = if across {
+                    point(bounds.center().x, bounds.top())
+                } else {
+                    point(bounds.left(), bounds.center().y)
+                };
+                let at = Bounds::centered_at(middle, size);
+                let at = Bounds::new(snapped(at, device).origin, size);
+                let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
+            }
+        },
+    );
+    Some(layer.absolute().inset_0().into_any_element())
+}
+
 /// Paints the Frame layout's glass tab strip, rising active tab, corner wraps
 /// and continuous rim edge line. `build` constructs the [`TabStripShape`] at
 /// paint time after tab bounds have been recorded in prepaint.
@@ -707,10 +842,7 @@ pub fn tab_strip_layer(
             if let Some(img) = img {
                 let dst = Bounds::new(
                     bounds.origin,
-                    size(
-                        px(shape.width * zoom),
-                        px(shape.raster_height() * zoom),
-                    ),
+                    size(px(shape.width * zoom), px(shape.raster_height() * zoom)),
                 );
                 let _ = window.paint_image(dst, dst, Corners::default(), img, 0, false);
             }

@@ -12,7 +12,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{load_error, PaneEvent, PaneView, ToastKind};
+use super::{load_error, PaneEvent, PaneView, ToastKind, DETAILS_INSET_LEFT, ROW_BORDER};
 use crate::domain::commands::CommandId;
 use crate::domain::folder_peek::{self, BranchEnd, PeekCapability, PeekRow};
 use crate::domain::list_flow::{self, GripKey};
@@ -285,7 +285,7 @@ impl PaneView {
     }
 
     fn request_filter_scan(&mut self, cx: &mut Context<Self>) {
-        if self.state.capability() == PeekCapability::None
+        if (self.state.capability() == PeekCapability::None && !self.state.shows_results())
             || self.state.filter().trim().is_empty()
             || self.state.listing().is_none()
         {
@@ -388,16 +388,16 @@ impl PaneView {
 
     /// Opens or closes a folder's peek (caret, click, command).
     /// Tiles keeps the toggled row in place and reveals the opened panel
-    /// (`ui::pane::tile_anchor`) instead of revealing the cursor.
+    /// (`tile_anchor`); the others reveal the cursor if it is there (#2680).
     pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
         self.before_peek_change();
-        self.state.toggle_peek(path);
-        self.note_peek_change(path, true);
-        if !self.state.is_expanded(path) {
+        if !self.state.toggle_peek(path) {
             self.peek.card_scroll.borrow_mut().remove(path);
         }
+        self.note_peek_change(path, true);
         self.pump_peeks(cx);
-        if self.state.drawn_view() != ViewMode::Tiles {
+        let list = self.state.drawn_view() != ViewMode::Tiles;
+        if list && self.state.selection.cursor() == Some(path) {
             self.reveal_cursor();
         }
         cx.notify();
@@ -576,41 +576,29 @@ impl PaneView {
         Self::own_press(el, cx, move |this, cx| this.browse_to(&target, cx)).into_any_element()
     }
 
-    /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the
-    /// row belongs to, under its folder's caret (or icon), fading from the
-    /// accent at the group's top to the divider.
-    pub(super) fn guides(
-        &self,
-        row: usize,
-        carets: bool,
-        base: f32,
-        indent: f32,
-        row_height: f32,
-        tk: &Tokens,
-    ) -> Vec<AnyElement> {
+    /// Guide lines in Details: one per open group the row belongs to, centred
+    /// under its folder's caret (or icon) as the Miller tree's are. Each
+    /// reaches over the row's border, so they join from row to row.
+    pub(super) fn guides(&self, row: usize, tk: &Tokens, cx: &App) -> Vec<AnyElement> {
+        let carets = self.carets_shown(cx);
+        let half = match carets {
+            true => CaretGeometry::DETAILS.caret.0 / 2.0,
+            false => self.state.row_metrics.icon_box / 2.0,
+        };
+        let base = DETAILS_INSET_LEFT + half - 0.5;
+        let indent = CaretGeometry::DETAILS.indent;
         if tk.bevel.is_some() {
             return self.branches(row, carets, base, indent, tk);
         }
         let Some(tree) = self.state.tree() else {
             return Vec::new();
         };
-        tree.rows
-            .groups
-            .iter()
+        (tree.rows.groups.iter())
             .filter(|g| g.start_row <= row && row < g.end_row)
             .map(|g| {
-                let height = (g.end_row - g.start_row) as f32 * row_height;
-                let into = (row - g.start_row) as f32 * row_height;
-                let fade = (height * 0.6).min(64.0);
-                let t = ((into + row_height / 2.0) / fade).clamp(0.0, 1.0);
-                let color = tk.c(|th| th.accent.mix(th.divider, (1.0 - t) * 100.0));
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(tk.px(base + g.depth as f32 * indent))
-                    .w(tk.px(1.5))
-                    .bg(color)
+                guide(base + g.depth as f32 * indent, tk)
+                    .top(px(-ROW_BORDER))
+                    .bottom(px(-ROW_BORDER))
                     .into_any_element()
             })
             .collect()
@@ -711,14 +699,10 @@ impl PaneView {
             .pl(tk.px(pad + depth as f32 * geometry.indent))
             .text_size(tk.text_px(13.));
         match at {
-            Some(row) => el.relative().h_full().children(self.guides(
-                row,
-                self.carets_shown(cx),
-                if self.carets_shown(cx) { 30.0 } else { 26.0 },
-                geometry.indent,
-                metrics.details_row,
-                tk,
-            )),
+            Some(row) => (el.relative().h_full())
+                .border_1()
+                .border_color(transparent_black())
+                .children(self.guides(row, tk, cx)),
             None => el
                 .h(tk.px(metrics.list_entry))
                 .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
@@ -738,8 +722,8 @@ impl PaneView {
     ) -> AnyElement {
         // `.peek-state` and `.list-peek-state`.
         let pad = match (at, self.carets_shown(cx)) {
-            (Some(_), true) => 41.0,
-            (Some(_), false) => 29.0,
+            (Some(_), true) => DETAILS_INSET_LEFT + 22.0,
+            (Some(_), false) => DETAILS_INSET_LEFT + 10.0,
             (None, true) => 27.0,
             (None, false) => 11.0,
         };
@@ -777,7 +761,11 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, pad, caret) = match at {
-            Some(_) => ("details-lineage-group", 21.0, CaretGeometry::DETAILS),
+            Some(_) => (
+                "details-lineage-group",
+                DETAILS_INSET_LEFT,
+                CaretGeometry::DETAILS,
+            ),
             None => ("lineage-group", 11.0, CaretGeometry::LIST),
         };
         let toggle_key = key.to_string();
@@ -849,6 +837,15 @@ impl PaneView {
                 }
             }))
     }
+}
+
+/// A guide line's 1px, `x` in; the view gives it its height.
+pub(super) fn guide(x: f32, tk: &Tokens) -> Div {
+    div()
+        .absolute()
+        .left(tk.px(x))
+        .w(tk.px(1.))
+        .bg(tk.c(|t| t.tree_line))
 }
 
 /// The mask of a List card or Tiles panel (`id`) `height` tall, its

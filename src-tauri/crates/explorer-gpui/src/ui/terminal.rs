@@ -8,13 +8,14 @@
 //! GPUI's binding dispatch, sends every key to the shell except the core
 //! navigation allowlist and the toggle chord.
 
+mod resize;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use gpui_kit::base::{HandleEdge, TestTextExt as _};
-use gpui_kit::component::resize_handle;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -1296,7 +1297,8 @@ impl Render for TerminalPanel {
                 .child("Shell exited".test_text("Shell exited"))
                 .child(restart)
         });
-        let own_background = palette.background != tk.t.card.over(tk.t.background);
+        let solid = (lt.frame.is_none() && lt.cutout.is_none())
+            || palette.background != tk.t.card.over(tk.t.background);
         let drop_fill = hsla(tk.t.accent.mix_transparent(8.0).over(palette.background));
         let accent = tk.c(|t| t.accent);
         div()
@@ -1310,9 +1312,7 @@ impl Render for TerminalPanel {
             .h((tk.px(height) - outline * 2.0).max(px(0.0)))
             // Framed, the terminal sits on the window's one surface, unless
             // the theme gives its terminal a colour of its own.
-            .when(lt.frame.is_none() || own_background, |d| {
-                d.bg(hsla(palette.background))
-            })
+            .when(solid, |d| d.bg(hsla(palette.background)))
             .rounded(inner)
             .when_some(rule, |d, rule| d.border_t_1().border_color(hsla(rule)))
             // The separator's Tab stop, ahead of the header's as the
@@ -1358,44 +1358,6 @@ impl Render for TerminalPanel {
                     .border_color(transparent_black())
                     .drag_over::<EntryDrag>(move |s, _, _, _| s.border_color(accent))
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent)),
-            )
-            .child(
-                resize_handle::<TerminalResize, ResizeGhost>("terminal-resize", Axis::Vertical)
-                    .inside(HandleEdge::Leading)
-                    .with_appearance(crate::ui::layout::edge_handle(
-                        &lt.resize,
-                        &tk,
-                        crate::ui::pane::FocusRing::focus_visible(&self.separator, window, cx),
-                        self.resize_hover.lit(),
-                    ))
-                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        this.resize_hover.set(*over, |p| &mut p.resize_hover, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            // The separator's own press leaves the keyboard
-                            // where it was (`startResize` prevents the
-                            // pointerdown's default).
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            if e.click_count > 1 {
-                                return;
-                            }
-                            let source = dock_resize::terminal_source(&AppState::get(cx).settings);
-                            this.resize_viewport = Some(window.viewport_size());
-                            if let Some(commit) =
-                                this.resize
-                                    .start(f32::from(e.position.y), scale, None, &source)
-                            {
-                                AppState::update_settings(cx, |s| {
-                                    commit.target.write(s, commit.value)
-                                });
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| ResizeGhost)),
             )
             .on_drag_move::<TerminalResize>(cx.listener(
                 move |this, e: &DragMoveEvent<TerminalResize>, _, cx| {

@@ -4,12 +4,6 @@
  * temporary directory, where a move is a rename; here every direction must
  * copy across devices and remove the other side.
  *
- * The contract depends on the build's move policy, which the job declares:
- * - Default build: an ordinary path inverse, so Undo and Redo cycle.
- * - `durable-recovery` (TAURI_E2E_DURABLE_RECOVERY=1): the move is
- *   journaled and its record is the inverse. Undo consumes the record, so no
- *   Redo is offered (ADR 0020, lesson 685).
- *
  * Linux-only: /dev/shm and $HOME are the two mounts.
  */
 import { browser } from "@wdio/globals";
@@ -17,11 +11,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createNativeFixtureDirectory, createNativeSharedMemoryFixtureDirectory } from "../native-qualification";
 import path from "node:path";
-import type { FileRecoverySnapshot } from "../../src/lib/domain/file-recovery";
 import { gatedDescribe } from "./gated-describe";
 import { entryNames, navigateTo } from "./helpers";
-
-const durable = process.env.TAURI_E2E_DURABLE_RECOVERY === "1";
 
 interface HistorySummary {
   undoId: number | null;
@@ -30,8 +21,8 @@ interface HistorySummary {
 }
 
 async function acknowledged<T>(
-  event: "e2e-history-operation" | "e2e-recovery-operation",
-  resultKey: "e2eHistoryResult" | "e2eRecoveryResult",
+  event: "e2e-history-operation" | "e2e-session-operation",
+  resultKey: "e2eHistoryResult" | "e2eSessionResult",
   detail: Record<string, unknown>,
 ): Promise<T> {
   const token = crypto.randomUUID();
@@ -94,19 +85,6 @@ function expectOnlyAt(present: string, absent: string, expected: Record<string, 
   assert.deepEqual(snapshot(present), expected, `${context}: ${present} does not hold the moved entry`);
 }
 
-/** Only this test's own fixture roots; a durable build may leave a read-only
- *  private recovery root behind in either one. */
-function makeFixtureRemovable(root: string): void {
-  if (!fs.existsSync(root)) return;
-  const writable = (directory: string) => {
-    fs.chmodSync(directory, 0o700);
-    for (const child of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (child.isDirectory() && !child.isSymbolicLink()) writable(path.join(directory, child.name));
-    }
-  };
-  writable(root);
-}
-
 gatedDescribe("native cross-device move history", [
   [process.platform === "linux", "Linux"],
   [fs.existsSync("/dev/shm"), "/dev/shm"],
@@ -114,9 +92,9 @@ gatedDescribe("native cross-device move history", [
   before(async () => {
     await browser.waitUntil(async () => browser.execute(() =>
       document.documentElement.dataset.e2eHistoryReady === "true"
-      && document.documentElement.dataset.e2eRecoveryReady === "true"), {
+      && document.documentElement.dataset.e2eSessionReady === "true"), {
       timeout: 30_000,
-      timeoutMsg: "history and recovery probes never became ready",
+      timeoutMsg: "history and session probes never became ready",
     });
   });
 
@@ -128,71 +106,51 @@ gatedDescribe("native cross-device move history", [
 
       const sourceDirectory = createNativeSharedMemoryFixtureDirectory(`tauri-explorer-history-${kind}-`);
       const destination = createNativeFixtureDirectory(`tauri-explorer-history-${kind}-`);
-      try {
-        assert.notEqual(
-          fs.statSync(sourceDirectory).dev, fs.statSync(destination).dev,
-          "the fixture must span two filesystems",
-        );
-        const name = kind === "file" ? "moved.txt" : "moved-tree";
-        const source = path.join(sourceDirectory, name);
-        const target = path.join(destination, name);
-        const marker = crypto.randomUUID();
-        if (kind === "file") {
-          fs.writeFileSync(source, `cross-device ${marker}\n`);
-        } else {
-          fs.mkdirSync(path.join(source, "nested"), { recursive: true });
-          fs.writeFileSync(path.join(source, "top.txt"), `top ${marker}\n`);
-          fs.writeFileSync(path.join(source, "nested", "leaf.txt"), `leaf ${marker}\n`);
-        }
-        const expected = snapshot(source);
+      assert.notEqual(
+        fs.statSync(sourceDirectory).dev, fs.statSync(destination).dev,
+        "the fixture must span two filesystems",
+      );
+      const name = kind === "file" ? "moved.txt" : "moved-tree";
+      const source = path.join(sourceDirectory, name);
+      const target = path.join(destination, name);
+      const marker = crypto.randomUUID();
+      if (kind === "file") {
+        fs.writeFileSync(source, `cross-device ${marker}\n`);
+      } else {
+        fs.mkdirSync(path.join(source, "nested"), { recursive: true });
+        fs.writeFileSync(path.join(source, "top.txt"), `top ${marker}\n`);
+        fs.writeFileSync(path.join(source, "nested", "leaf.txt"), `leaf ${marker}\n`);
+      }
+      const expected = snapshot(source);
 
-        await navigateTo(destination);
-        const moved = await acknowledged<{ ok: boolean; error?: string }>(
-          "e2e-recovery-operation", "e2eRecoveryResult", { op: "move", source, destination },
+      await navigateTo(destination);
+      const moved = await acknowledged<{ ok: boolean; error?: string }>(
+        "e2e-session-operation", "e2eSessionResult", { op: "move", source, destination },
+      );
+      assert.ok(moved.ok, moved.error);
+      expectOnlyAt(target, source, expected, "forward move");
+      await browser.waitUntil(async () => (await entryNames()).includes(name), {
+        timeoutMsg: "the moved entry never appeared in the destination listing",
+      });
+      let state = await waitForSummary((s) => !s.busy && s.undoId !== null, "publish the move's Undo");
+
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await execute("undo", state.undoId!);
+        state = await waitForSummary(
+          (s) => !s.busy && s.undoId === null && s.redoId !== null,
+          "settle Undo",
         );
-        assert.ok(moved.ok, moved.error);
-        expectOnlyAt(target, source, expected, "forward move");
-        await browser.waitUntil(async () => (await entryNames()).includes(name), {
-          timeoutMsg: "the moved entry never appeared in the destination listing",
+        expectOnlyAt(source, target, expected, `Undo ${cycle + 1}`);
+        await browser.waitUntil(async () => !(await entryNames()).includes(name), {
+          timeoutMsg: "the undone entry stayed in the destination listing",
         });
-        if (durable && kind === "file") {
-          const evidence = path.join(process.cwd(), "screenshots/test/native-recovery-suites");
-          fs.mkdirSync(evidence, { recursive: true });
-          await browser.saveScreenshot(path.join(evidence, "cross-device-move-durable.png"));
-        }
-        const inventory = await acknowledged<FileRecoverySnapshot>(
-          "e2e-recovery-operation", "e2eRecoveryResult", { op: "list" },
-        );
-        assert.equal(
-          inventory.items.some((item) => item.originalPath === source), durable,
-          durable
-            ? "the durable build must journal the cross-device move"
-            : "the default build must not journal an ordinary move",
-        );
-        let state = await waitForSummary((s) => !s.busy && s.undoId !== null, "publish the move's Undo");
 
-        for (let cycle = 0; cycle < (durable ? 1 : 2); cycle++) {
-          await execute("undo", state.undoId!);
-          state = await waitForSummary(
-            (s) => !s.busy && s.undoId === null && (durable ? s.redoId === null : s.redoId !== null),
-            durable ? "settle Undo without offering Redo" : "settle Undo",
-          );
-          expectOnlyAt(source, target, expected, `Undo ${cycle + 1}`);
-          await browser.waitUntil(async () => !(await entryNames()).includes(name), {
-            timeoutMsg: "the undone entry stayed in the destination listing",
-          });
-          if (durable) break;
-
-          await execute("redo", state.redoId!);
-          state = await waitForSummary((s) => !s.busy && s.undoId !== null && s.redoId === null, "settle Redo");
-          expectOnlyAt(target, source, expected, `Redo ${cycle + 1}`);
-          await browser.waitUntil(async () => (await entryNames()).includes(name), {
-            timeoutMsg: "the redone entry never returned to the destination listing",
-          });
-        }
-      } finally {
-        makeFixtureRemovable(sourceDirectory);
-        makeFixtureRemovable(destination);
+        await execute("redo", state.redoId!);
+        state = await waitForSummary((s) => !s.busy && s.undoId !== null && s.redoId === null, "settle Redo");
+        expectOnlyAt(target, source, expected, `Redo ${cycle + 1}`);
+        await browser.waitUntil(async () => (await entryNames()).includes(name), {
+          timeoutMsg: "the redone entry never returned to the destination listing",
+        });
       }
     });
   }

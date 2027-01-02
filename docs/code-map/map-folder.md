@@ -481,7 +481,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
   Terminal output/exit/cwd events go through `listenTerminal`: Tauri events natively, `mock-terminal.ts` in the browser.
 - `mock-terminal.ts` — mock PTY: terminal commands with seq-ordered input admission and an in-memory output/exit/cwd event channel; an installed backend (the site demo's shell) answers, otherwise the terminal stays silent.
 - `mock-git-fixture.ts` — fixture repositories for the mock backend: wraps the command table so git commands under an installed fixture repo answer from its commits/diffs plus a live HEAD/index over the mock filesystem (status, diff, stage/unstage, hunk patches, discard, commit, ignore, trash untracked; fs changes inside a repo emit watcher git changes); other mutations refused; everything else falls through to the built-in repo.
-- `mock-world.ts` — installs a converted fixture world into the mock backend (listings, text, trash, home, drives, repos; clears File Recovery records) and per-file media hooks that follow renames/moves/copies; `uninstall()` restores everything it replaced.
+- `mock-world.ts` — installs a converted fixture world into the mock backend (listings, text, trash, home, drives, repos) and per-file media hooks that follow renames/moves/copies; `uninstall()` restores everything it replaced.
 - `mock-fs-changes.ts` — the mock filesystem's change feed: every mock mutation (commands, copy/move sessions, undo/redo) publishes `{op, path, from?}` once; observers run isolated and never change an outcome.
 - `mock-world-media.ts` — fetch-once media loader for fixture assets: downscaled JPEG thumbnails, data URLs and bytes; failures are not cached.
 - `activate.ts` — resolve what double-click/Enter activation targets.
@@ -805,6 +805,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `hairline-ledger.css` — Hairline Ledger, lazy `?inline` sheet injected like a user layout; colours the shared tab seam square, on its paper (#1871); chrome in its monospace, names in the theme face (#1879).
 - `terminal.css` — Terminal (#2362), native app only (`explorer-gpui`'s `domain::layout`): titled 1px frames, monospace throughout, accent bars for the selection.
 - `bevel.css` — Bevel (#2388), native app only (`explorer-gpui`'s `domain::layout`): the 90s layout's edge, title-bar and well colours as `--layout-bevel-*`.
+- `frame.css` — Frame (#2628), native app only (`explorer-gpui`'s `domain::layout`): one solid window frame with rounded glass openings and notches for the address bar, titles, status bar and single-tab window controls, driven by `--layout-place-*` and `--layout-cutout-*`.
 - `compact-density.css` — compact density (#1878, formerly the Compact layout #1548): `:root[data-density="compact"]` rules injected after every layout sheet; shorter title bar, tabs, toolbar, status bar, header, sidebar entries, 22px Details rows and tighter List entries, tunable per layout with `--layout-compact-*`; lazy `?inline` sheet.
 
 ## src/lib/types/
@@ -943,6 +944,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `directory-listing-probe.ts` — times real backend listings of one armed path through the `files.ts` listing interceptor seam.
 - `src/test-support/external-job-probe.ts` — page-session native E2E bridge that starts Nano through the production plugin-jobs controller.
 - `file-history-probe.ts` — opt-in passive native history summaries and tokened calls through the production IPC authority.
+- `file-session-probe.ts` — runs production copy and move sessions for native specs, with the conflict answers and cancellations the page cannot give.
 - `e2e-tauri/specs/session-cancellation.spec.ts` — ungated Linux/Windows smoke outcomes for copy/move cancellation IPC, released admission, rendered listing refresh and native Undo/Redo.
 - `file-mutation-probe.ts` — one-shot E2E hold after successful native create/rename IPC via the `files.ts` mutation interceptor; tokened, re-arm, pagehide and session release.
 - `watcher-listing-probe.ts` — holds a native E2E listing until three real writes receive timestamped watcher acknowledgements; bounded cancellation and cleanup.

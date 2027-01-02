@@ -149,9 +149,9 @@ impl PaneView {
         }
     }
 
-    /// Whether the last column is a tree (#2625).
+    /// Whether the last column is a tree (#2625, #2645).
     fn has_miller_tree(&self, cx: &App) -> bool {
-        self.miller_layers(cx) > 0 && AppState::get(cx).settings.folder_peek
+        self.miller_layers(cx) > 0 && AppState::get(cx).settings.miller_folder_peek
     }
 
     /// Brings the listings, watches and emptiness answers in line with the
@@ -359,6 +359,7 @@ impl PaneView {
         }
         let count = columns.len();
         let id = self.id;
+        let apart = lt.cutout.filter(|_| self.cutout.apart);
         // Inline, the pane's row resolved the width (a narrow pane shrinks
         // it, `domain::inline_panels`); in the island it is the preference.
         let width = rendered.unwrap_or_else(|| self.panel_width(Panel::Miller, cx));
@@ -376,10 +377,13 @@ impl PaneView {
                 d.bg(tk.c(|t| lt.miller_fill.over(t.card.over(t.background))))
             })
             // Inline, a hairline parts the columns from the list; in
-            // its own island the gap does (and a line would paint into
-            // the island's rounded corners).
-            .when(!self.miller_hoisted, |d| {
+            // its own island (or cutout openings) the gap does.
+            .when(!self.miller_hoisted && lt.cutout.is_none(), |d| {
                 d.border_r_1().border_color(tk.c(|t| t.divider))
+            })
+            .when_some(apart, |d, c| {
+                d.border_r(tk.px(super::cutout::PANEL_GAP))
+                    .border_color(crate::ui::theme::hsla(c.frame))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -388,12 +392,22 @@ impl PaneView {
                     cx.emit(PaneEvent::Activated);
                 }),
             )
-            .children(
-                columns
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, window, cx)),
-            );
+            .children(columns.into_iter().enumerate().map(|(i, c)| {
+                let col = self.render_miller_column(i, i + 1 == count, c, tk, lt, window, cx);
+                if let Some(cutout) = apart {
+                    if i + 1 < count {
+                        return div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .border_r(tk.px(super::cutout::PANEL_GAP))
+                            .border_color(crate::ui::theme::hsla(cutout.frame))
+                            .child(col)
+                            .into_any_element();
+                    }
+                }
+                col
+            }));
         Some(
             self.with_panel_handle(panel, Panel::Miller, MillerResize, tk, lt, window, cx)
                 .test_support()
@@ -401,18 +415,32 @@ impl PaneView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_miller_column(
         &self,
         i: usize,
         last: bool,
         column: Column,
         tk: &Tokens,
+        lt: &crate::domain::layout::LayoutTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Column { spec, body } = column;
-        // The pane is in the tree's root, which has no row.
-        let lit = matches!(body, Body::Tree) && self.miller.tree.here == Here::Root;
+        let apart = lt.cutout.filter(|_| self.cutout.apart);
+        // Highlight the tree column's root header (#2647), more strongly when
+        // the pane is in the root itself (which has no row).
+        let is_tree = matches!(body, Body::Tree);
+        let lit = is_tree && self.miller.tree.here == Here::Root;
+        let bar = self
+            .layout
+            .as_ref()
+            .and_then(|lt| lt.row_style.other_selected.fg)
+            .filter(|_| lit)
+            .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));
+        let island = (self.layout.as_ref())
+            .filter(|_| self.miller_hoisted)
+            .map(|lt| tk.radius(lt.miller.radius));
         let id = self.id;
         let full_path = spec.path.clone();
         let header = div()
@@ -421,8 +449,10 @@ impl PaneView {
             // `title={column.path}`.
             .gtk_tooltip(full_path.clone())
             .flex_none()
-            .px(tk.px(8.))
-            .py(tk.px(6.))
+            // In line with the entries, inset in an opening's rounded corners.
+            .px(tk.px(if lt.cutout.is_some() { 17. } else { 8. }))
+            .pt(tk.px(if lt.cutout.is_some() { 10. } else { 6. }))
+            .pb(tk.px(6.))
             // `.col-header { font-size: var(--font-size-caption) }`, 11px
             // (`+page.svelte`), on the body's 1.5 line (`<div>`s inherit
             // it): 6px + 16.5px + 6px = 28.5px tall. 10px on a 1.2 line made
@@ -442,14 +472,36 @@ impl PaneView {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(crate::ui::theme::hsla(b.idle_ink))
             })
-            .when(lit, |d| {
-                d.bg(tk.c(|t| t.accent.mix_transparent(14.0)))
-                    .text_color(tk.c(|t| t.text_primary))
+            .when(is_tree && !lit, |d| {
+                d.bg(tk.c(|t| t.accent.mix_transparent(8.0)))
+                    .text_color(tk.c(|t| t.accent))
+            })
+            .when(lit, |d| match bar {
+                Some((fill, on)) => d.bg(fill).text_color(on.c(|t| t.text_primary)),
+                None => d
+                    .bg(tk.c(|t| t.accent.mix_transparent(14.0)))
+                    .text_color(tk.c(|t| t.accent)),
+            })
+            // In an opening shared with the files it lies in from the line
+            // beside it, as the entries do.
+            .when(lt.cutout.is_some() && apart.is_none(), |d| {
+                d.mx(tk.px(8.))
+                    .mt(tk.px(8.))
+                    .mb(tk.px(4.))
+                    .px(tk.px(9.))
+                    .py(tk.px(4.))
+                    .rounded(tk.radius(lt.row_style.radius))
+            })
+            // At the top of an island of their own, they turn its corners.
+            .when_some(island, |d, r| {
+                d.when(i == 0, |d| d.rounded_tl(r))
+                    .when(last, |d| d.rounded_tr(r))
             })
             .child({
-                let name = match tk.bevel {
-                    Some(_) => spec.name.clone(),
-                    None => spec.name.to_uppercase(),
+                let name = if lt.miller_caps && tk.bevel.is_none() {
+                    spec.name.to_uppercase()
+                } else {
+                    spec.name.clone()
                 };
                 name.clone().test_text(name)
             });
@@ -473,15 +525,16 @@ impl PaneView {
                     .entry(spec.path.clone())
                     .or_default()
                     .clone();
+                let pad = if lt.cutout.is_some() { 8. } else { 4. };
                 let list = div()
                     .id(SharedString::from(format!("miller-entries-{id}-{i}")))
                     .test_support()
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
-                    .px(tk.px(4.))
+                    .px(tk.px(pad))
                     .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-                        d.pr(tk.px(4. + tk.scrollbar().gutter))
+                        d.pr(tk.px(pad + tk.scrollbar().gutter))
                     })
                     .pb(tk.px(4.))
                     .flex()
@@ -529,12 +582,31 @@ impl PaneView {
             .relative()
             .overflow_hidden()
             .children(edge)
-            .when(!last, |d| d.border_r_1().border_color(tk.c(|t| t.divider)))
+            .when(!last && apart.is_none(), |d| {
+                d.border_r_1().border_color(tk.c(|t| t.divider))
+            })
             .child(header)
             .child(body);
         // A drop on a column's background goes into that column's folder
         // (A:024, `miller-background`).
-        self.drop_into(column, spec.path, cx).into_any_element()
+        let col = self.drop_into(column, spec.path, cx).into_any_element();
+        if let Some(cutout) = apart {
+            crate::ui::cutout::opening(
+                SharedString::from(format!("miller-cutout-{id}-{i}")),
+                cutout,
+                false,
+                lt.app.color,
+                Default::default(),
+                Default::default(),
+                col,
+                tk,
+            )
+            .flex_1()
+            .min_w_0()
+            .into_any_element()
+        } else {
+            col
+        }
     }
 }
 

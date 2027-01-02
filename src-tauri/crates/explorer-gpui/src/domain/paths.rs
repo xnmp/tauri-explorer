@@ -331,31 +331,30 @@ pub fn nav_controls_fit(bar_width: f32) -> bool {
     bar_width - 2.0 * NAV_BAR_PADDING > NAV_CONTROLS_MIN
 }
 
-/// Keeps the first crumb plus as many tail crumbs as fit, inserting `None`
-/// for the "…" gap (`breadcrumb-truncation.ts`). `widths[i]` is the measured
-/// width of crumb `i` including its separator.
+/// Keeps as many tail crumbs as fit, after the first one while the last fits
+/// beside it, with `None` for the "…" gap. `widths[i]` is the measured width
+/// of crumb `i` including its separator.
 pub fn truncate_crumbs(widths: &[f32], available: f32) -> Vec<Option<usize>> {
-    let total: f32 = widths.iter().sum();
-    if widths.len() <= 2 || total <= available {
-        return (0..widths.len()).map(Some).collect();
-    }
     const ELLIPSIS: f32 = 28.0;
-    let mut used = widths[0] + ELLIPSIS;
-    let mut tail = Vec::new();
-    for i in (1..widths.len()).rev() {
-        if used + widths[i] > available && !tail.is_empty() {
-            break;
-        }
-        used += widths[i];
-        tail.push(i);
+    let all = (0..widths.len()).map(Some);
+    let [first, .., last] = widths else {
+        return all.collect();
+    };
+    if widths.iter().sum::<f32>() <= available {
+        return all.collect();
     }
-    tail.reverse();
-    let mut out = vec![Some(0)];
-    if tail.first() != Some(&1) {
-        out.push(None);
+    let keeps_first = first + ELLIPSIS + last <= available;
+    let mut used = ELLIPSIS + last + if keeps_first { *first } else { 0.0 };
+    let mut from = widths.len() - 1;
+    while from > 1 && used + widths[from - 1] <= available {
+        from -= 1;
+        used += widths[from];
     }
-    out.extend(tail.into_iter().map(Some));
-    out
+    let head = keeps_first.then_some(Some(0));
+    // A gap hides a folder: the first, or some after it.
+    let gap = (!keeps_first || from > 1).then_some(None);
+    let tail = (from..widths.len()).map(Some);
+    head.into_iter().chain(gap).chain(tail).collect()
 }
 
 /// Tab label for one path (`extractFolderName`): basename, full path at root.
@@ -770,11 +769,12 @@ mod tests {
             truncate_crumbs(&[50.0; 6], 200.0),
             vec![Some(0), None, Some(4), Some(5)]
         );
-        // The last crumb is always kept even when it alone overflows.
-        assert_eq!(
-            truncate_crumbs(&[50.0, 50.0, 900.0], 200.0),
-            vec![Some(0), None, Some(2)]
-        );
+        // The folder you are in outlasts the first one.
+        for widths in [vec![50.0, 50.0, 900.0], vec![50.0, 150.0, 130.0]] {
+            assert_eq!(truncate_crumbs(&widths, 200.0), vec![None, Some(2)]);
+        }
+        assert_eq!(truncate_crumbs(&[80.0, 90.0], 150.0), vec![None, Some(1)]);
+        assert_eq!(truncate_crumbs(&[900.0], 150.0), vec![Some(0)]);
     }
 
     #[test]

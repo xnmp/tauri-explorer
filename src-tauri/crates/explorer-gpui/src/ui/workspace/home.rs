@@ -13,6 +13,7 @@ use super::*;
 use crate::domain::file_icons::pixel::whole_size;
 use crate::domain::file_icons::IconPack;
 use crate::domain::layout::{AddressBar, SidebarStyle};
+use crate::domain::place_icons;
 use crate::domain::quick_open::{match_folders, Hit, RecentEntry};
 use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TILE_ICON_GAP, TILE_NAME_LINE};
 use crate::ui::icons::{artwork_image, entry_icon, glyph, picture};
@@ -134,7 +135,7 @@ fn found(query: &str, cx: &App) -> Vec<Hit> {
     let system = store.system_folders(&state.home).into_iter();
     let places: Vec<String> = visited
         .chain(store.all_bookmarks().cloned())
-        .chain(system.map(|(_, path, _)| path))
+        .chain(system.map(|(_, path)| path))
         .collect();
     let recents: Vec<RecentEntry> = recents.collect();
     match_folders(
@@ -642,7 +643,7 @@ impl Rows<'_> {
             "recycle-bin" if solid => ("recycle-bin-solid", tk.t.folder),
             "bookmark-group" if solid => ("bookmark-group-solid", tk.t.folder),
             name @ ("drive" | "cloud" | "recycle-bin" | "bookmark-group" | "tux") => {
-                (name, row.color.unwrap_or(tk.t.folder))
+                (name, place_icons::color(name, &tk.t))
             }
             "google-drive" => return folder("Google Drive"),
             _ => return folder(&row.label),

@@ -2004,7 +2004,7 @@ impl Render for ScmPanel {
         } else {
             // `ScmPanel.svelte:58`: the panel's surface over the pane, as
             // CSS paints it (`DLGPOS-R1`); transparent under a material.
-            base.border_r_1()
+            base.when(lt.cutout.is_none(), |d| d.border_r_1())
                 .border_color(tk.c(|t| t.divider))
                 .bg(hsla(lt.scm.fill))
         };

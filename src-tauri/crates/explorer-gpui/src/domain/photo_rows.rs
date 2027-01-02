@@ -60,6 +60,13 @@ pub fn own_height(size: Option<(u32, u32)>) -> f32 {
     }
 }
 
+/// The height rows are kept near in a pane `width` wide: as high as `wanted`,
+/// but two wide photos (16:9) fit side by side (#2668).
+pub fn row_height(wanted: f32, width: f32) -> f32 {
+    let two = (width - GAP) / 2.0 * 9.0 / 16.0;
+    wanted.min(two.max(LEAST_HEIGHT))
+}
+
 /// The day of a time in local seconds since 1970, for a real one.
 pub fn day_of(local_seconds: i64) -> Option<NaiveDate> {
     Some(chrono::DateTime::from_timestamp(local_seconds, 0)?.date_naive())
@@ -490,6 +497,25 @@ mod tests {
                 day: date(day),
             })
             .collect()
+    }
+
+    /// #2668
+    #[test]
+    fn two_wide_photos_fit_side_by_side_in_a_narrow_pane() {
+        let wide = photos(&[(16.0 / 9.0, 3), (16.0 / 9.0, 3)]);
+        for width in [300.0, 390.0, 500.0] {
+            let frame = Frame {
+                width,
+                row_height: row_height(200.0, width),
+                ..FRAME
+            };
+            let layout = Layout::build(&[], &wide, frame);
+            let at = rects(&layout);
+            assert_eq!(at[0].y, at[1].y, "{width}");
+        }
+        assert_eq!(row_height(200.0, 1000.0), 200.0, "a wide pane is as it was");
+        assert_eq!(row_height(200.0, 90.0), LEAST_HEIGHT);
+        assert_eq!(row_height(48.0, 90.0), 48.0, "never larger than asked");
     }
 
     fn rects(layout: &Layout) -> Vec<Rect> {

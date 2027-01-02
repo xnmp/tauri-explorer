@@ -3569,6 +3569,46 @@ fn a_list_card_draws_its_folders_guide_and_the_nested_one(cx: &mut TestAppContex
     }
 }
 
+/// #2702: in Details a folder's line is centred under its caret and runs
+/// unbroken beside all it holds.
+#[gpui_kit::test]
+fn a_details_guide_runs_unbroken_under_its_caret(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let (alpha, inner) = (fx.root.join("alpha"), fx.root.join("alpha/inner"));
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &inner));
+    let row = |cx: &mut TestAppContext, path: &Path| bounds(cx, &fx, id("entry", path));
+    let deep = row(cx, &inner.join("deep.txt"));
+    let caret = bounds(cx, &fx, id("caret", &alpha)).center().x;
+    let (quads, scale) = cx
+        .update_window(fx.handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+        .unwrap();
+    let mut parts: Vec<(f32, f32)> = (quads.iter())
+        .filter(|q| !q.background.is_transparent())
+        .map(|q| q.bounds)
+        .filter(|b| b.size.width.0 / scale <= 2.0)
+        .filter(|b| {
+            let middle = (b.origin.x.0 + b.size.width.0 / 2.0) / scale;
+            (middle - f32::from(caret)).abs() <= 0.5
+        })
+        .map(|b| {
+            let top = b.origin.y.0 / scale;
+            (top, top + b.size.height.0 / scale)
+        })
+        .collect();
+    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut end, last) = (f32::from(row(cx, &inner).top()), f32::from(deep.bottom()));
+    for (top, bottom) in parts {
+        assert!(
+            (top - end).abs() < 0.1,
+            "the line goes on from {end}, not {top}"
+        );
+        end = bottom;
+    }
+    assert!(end >= last, "the line stops at {end}, before {last}");
+}
+
 /// L:1294, `1a1503a20`: a Tiles panel's tiles are the grid's own tiles,
 /// as wide and as tall as the tiles of the folder around it.
 #[gpui_kit::test]
@@ -3618,4 +3658,185 @@ fn a_list_cards_header_stays_put_and_keyed_through_a_toggle(cx: &mut TestAppCont
     assert_eq!(selected(cx, &fx), ["alpha"]);
     keys(cx, &fx, "down");
     assert_eq!(cursor(cx, &fx).as_deref(), Some("beta"));
+}
+
+/// #2680: opening a folder by its caret after scrolling away from the cursor
+/// leaves the list where the user put it.
+#[gpui_kit::test]
+fn a_caret_pressed_off_the_cursor_does_not_scroll_the_list(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        for i in 0..60 {
+            fs::create_dir_all(root.join(format!("m{i:02}/inner"))).unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &alpha));
+    keys(cx, &fx, "home");
+    let at = bounds(cx, &fx, "pane-1").center();
+    cx.update_window(fx.handle, |_, w, cx| {
+        let wheel = gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            ..Default::default()
+        };
+        w.dispatch_event(wheel.to_platform_input(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let folder = (0..60)
+        .map(|i| fx.root.join(format!("m{i:02}")))
+        .find(|f| {
+            find(cx, &fx, id("caret", f)).is_some_and(|b| (b.center().y - at.y).abs() < px(40.))
+        })
+        .expect("a folder in the middle of the list");
+    let before = bounds(cx, &fx, id("caret", &folder));
+    click(cx, &fx, id("caret", &folder));
+    assert!(pane(cx, &fx, |p| p.is_expanded(&s(&folder))), "it opened");
+    assert_eq!(bounds(cx, &fx, id("caret", &folder)), before);
+}
+
+// ── The filter's results alone (#2684) ─────────────────────────────────────
+
+const RESULTS_KEY: &str = "secondary-enter";
+
+/// Ctrl+Enter in the filter lists its matches from every folder it reaches,
+/// flat, in every view and with Folder Peek off; typing goes on narrowing
+/// them. Escape brings the filtered folder back, and a second the whole one.
+#[gpui_kit::test]
+fn ctrl_enter_lists_only_the_matches_and_escape_steps_back(cx: &mut TestAppContext) {
+    for (view, peek) in [
+        (CommandId::ViewDetails, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewDetails, false),
+    ] {
+        let fx = fixture(cx);
+        settings(cx, &fx, |s| s.folder_peek = peek);
+        run(cx, &fx, view);
+        let whole = rows(cx, &fx);
+        filter(cx, &fx, "e");
+        let filtered = rows(cx, &fx);
+        keys(cx, &fx, RESULTS_KEY);
+        let case = format!("{view:?} peek {peek}");
+        let results = rows(cx, &fx);
+        for want in ["alpha/inner/deep.txt", "alpha/one.txt", "notes.txt"] {
+            assert!(results.contains(&want.to_string()), "{case}: {results:?}");
+        }
+        assert!(
+            !results.contains(&"alpha".to_string()),
+            "{case}: {results:?}"
+        );
+        assert_eq!(selected(cx, &fx), results[..1], "{case}");
+        let deep = fx.root.join("alpha/inner/deep.txt");
+        assert!(find(cx, &fx, id("entry", &deep)).is_some(), "{case}");
+
+        cx.simulate_input(fx.handle, "ep");
+        settle(cx, &fx);
+        assert_eq!(rows(cx, &fx), ["alpha/inner/deep.txt"], "{case}");
+        keys(cx, &fx, "backspace backspace");
+
+        keys(cx, &fx, "escape");
+        assert_eq!(rows(cx, &fx), filtered, "{case}: the filter stays");
+        assert!(find(cx, &fx, "filter-bar").is_some(), "{case}");
+        keys(cx, &fx, "escape");
+        assert_eq!(rows(cx, &fx), whole, "{case}");
+        assert!(find(cx, &fx, "filter-bar").is_none(), "{case}");
+    }
+}
+
+/// Details says where each result is; one in the pane's own folder needs no
+/// saying. Escape from the list steps back as it does in the box.
+#[gpui_kit::test]
+fn a_result_in_details_shows_the_folder_it_is_in(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, ".txt");
+    keys(cx, &fx, RESULTS_KEY);
+    let inner = format!("alpha{}inner", std::path::MAIN_SEPARATOR);
+    let drawn = texts(cx, &fx);
+    assert!(drawn.contains(&"deep.txt".to_string()), "{drawn:?}");
+    assert!(drawn.contains(&inner), "{drawn:?}");
+    let folders = cx
+        .update_window(fx.handle, |_, w, _| w.find_all("result-folder").len())
+        .unwrap();
+    let (listed, shown) = pane(cx, &fx, |st| (st.listing_counts().files, st.len()));
+    assert_eq!(listed, shown, "the status bar counts the results");
+    let below = rows(cx, &fx).iter().filter(|r| r.contains('/')).count();
+    assert!(below > 0 && below < rows(cx, &fx).len());
+    assert_eq!(folders, below);
+
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "filter-bar").is_some());
+    assert!(!rows(cx, &fx).contains(&"alpha/inner/deep.txt".to_string()));
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "filter-bar").is_none());
+}
+
+/// A result that is gone leaves the list on a refresh, and a renamed file is
+/// renamed where it is.
+#[gpui_kit::test]
+fn results_follow_the_disk_and_rename_in_their_own_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, "deep");
+    keys(cx, &fx, RESULTS_KEY);
+    assert_eq!(rows(cx, &fx), ["alpha/inner/deep.txt"]);
+    keys(cx, &fx, "enter f2");
+    keys(cx, &fx, "secondary-a");
+    cx.simulate_input(fx.handle, "deeper.txt");
+    keys(cx, &fx, "enter");
+    cx.run_until_parked();
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/inner/deeper.txt").exists());
+    assert_eq!(rows(cx, &fx), ["alpha/inner/deeper.txt"]);
+
+    std::fs::remove_file(fx.root.join("alpha/inner/deeper.txt")).unwrap();
+    run(cx, &fx, CommandId::Refresh);
+    settle(cx, &fx);
+    assert!(rows(cx, &fx).is_empty(), "{:?}", rows(cx, &fx));
+}
+
+/// #2696: F5 from the filter box searches again, in the plain filter and in
+/// its results: what came and went since is found, in this folder and in the
+/// ones inside it.
+#[gpui_kit::test]
+fn f5_in_the_filter_searches_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, "deep");
+    assert_eq!(rows(cx, &fx), ["alpha"], "the folder a match is in");
+    std::fs::write(fx.root.join("deep-here.txt"), "").unwrap();
+    std::fs::write(fx.root.join("beta/deep-there.txt"), "").unwrap();
+    keys(cx, &fx, "f5");
+    settle(cx, &fx);
+    assert_eq!(rows(cx, &fx), ["alpha", "beta", "deep-here.txt"]);
+
+    keys(cx, &fx, RESULTS_KEY);
+    std::fs::write(fx.root.join("alpha/inner/deep-new.txt"), "").unwrap();
+    std::fs::remove_file(fx.root.join("deep-here.txt")).unwrap();
+    keys(cx, &fx, "f5");
+    settle(cx, &fx);
+    let found = rows(cx, &fx);
+    for name in [
+        "alpha/inner/deep.txt",
+        "alpha/inner/deep-new.txt",
+        "beta/deep-there.txt",
+    ] {
+        assert!(found.iter().any(|f| f == name), "{name} in {found:?}");
+    }
+    assert_eq!(found.len(), 3, "{found:?}");
+
+    // The rename box keeps F5: what is being typed there stays.
+    keys(cx, &fx, "escape escape");
+    keys(cx, &fx, "down f2");
+    keys(cx, &fx, "secondary-a");
+    cx.simulate_input(fx.handle, "ren");
+    keys(cx, &fx, "f5");
+    cx.simulate_input(fx.handle, "amed");
+    keys(cx, &fx, "enter");
+    settle(cx, &fx);
+    assert!(fx.root.join("renamed").exists(), "{:?}", rows(cx, &fx));
 }

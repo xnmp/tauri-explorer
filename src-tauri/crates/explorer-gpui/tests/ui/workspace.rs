@@ -2938,8 +2938,12 @@ fn the_filter_is_a_pill_beside_the_address_bar_and_its_clear_closes_it(cx: &mut 
             let bar = Rect::of(find_bounds(cx, &fx, "nav-bar"));
             let surface = with_window(cx, &fx, |w, _| {
                 layout::collect(w, "nav-bar", &["nav-bar"], bar, Axis::Y, |id| {
-                    matches!(id, "breadcrumbs" | "filter-bar" | "nav-controls")
-                        .then_some(Role::Item)
+                    // The card of keys floats below the box: a box of its own.
+                    matches!(
+                        id,
+                        "breadcrumbs" | "filter-bar" | "nav-controls" | "filter-ai-status"
+                    )
+                    .then_some(Role::Item)
                 })
             });
             layout::assert_clean(&surface, &context);
@@ -3168,6 +3172,17 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
     assert_eq!(
         listed,
         [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]
+    );
+    let (field, first) = with_window(cx, &fx, |w, _| {
+        let of = |id: gpui_kit::ElementId| w.find(id).bounds();
+        (
+            of("address-bar-edit".into()),
+            of(("suggestion", 0usize).into()),
+        )
+    });
+    assert!(
+        first.top() >= field.bottom(),
+        "the list hangs below the text being typed: {field:?} {first:?}"
     );
     keys(cx, &fx, "down");
     keys(cx, &fx, "down");
@@ -8202,7 +8217,7 @@ fn ringed_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<(String, &'stati
             "address-bar"
         } else if within("details-grid") {
             "file-list"
-        } else if within("preview-dock") {
+        } else if within("preview-dock") || within("preview-resize") {
             "preview"
         } else if within("status-bar") {
             "status"
@@ -8530,14 +8545,17 @@ fn entry_places(
 /// pane and its edge moves back to its place over the split's 220ms, so the
 /// new pane is uncovered from the divider's side: nothing of it shows on
 /// the split's first frame, part way only what lies past the moving edge,
-/// with the held frame drawn up to that edge, and all of it at the end.
+/// with the held frame drawn up to that edge, and all of it at the end. A
+/// closed pane brought back opens the same way (#2701).
 #[gpui_kit::test]
 fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext) {
-    // (split, along x, the new pane comes after the source)
-    for (split, row, after) in [
-        (CommandId::SplitRight, true, true),
-        (CommandId::SplitLeft, true, false),
-        (CommandId::SplitDown, false, true),
+    // (split, along x, the new pane comes after the source, brought back)
+    for (split, row, after, restored) in [
+        (CommandId::SplitRight, true, true, false),
+        (CommandId::SplitLeft, true, false, false),
+        (CommandId::SplitDown, false, true, false),
+        (CommandId::SplitRight, true, true, true),
+        (CommandId::SplitDown, false, true, true),
     ] {
         let fx = fixture(cx);
         for i in 0..40 {
@@ -8547,8 +8565,15 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
         cx.executor().advance_clock(Duration::from_secs(1));
         settle(cx, &fx);
         run(cx, &fx, CommandId::ViewTiles);
+        let mut opens = split;
+        if restored {
+            cx.update(|cx| cx.set_reduce_motion(true));
+            run(cx, &fx, split);
+            run(cx, &fx, CommandId::ClosePane);
+            opens = CommandId::RestoreClosedTab;
+        }
         cx.update(|cx| cx.set_reduce_motion(false));
-        cx.dispatch_action(fx.handle, Run::keys(split));
+        cx.dispatch_action(fx.handle, Run::keys(opens));
         let mut frames = Vec::new();
         for ms in [0, 110, 130] {
             cx.executor().advance_clock(Duration::from_millis(ms));
@@ -8819,7 +8844,7 @@ fn spans_whole(spans: &[(f32, f32)], lo: f32, hi: f32) -> bool {
     (min - lo).abs() < 0.5 && (max - hi).abs() < 0.5
 }
 
-/// The new pane's (pane 2's) frame along the split, the drawn spans of its
+/// The newest pane's frame along the split, the drawn spans of its
 /// frame's own box (clipped by its content mask), and the spans of the
 /// quads as tall (or wide) as it that start outside it on the source's side
 /// and reach into it (the held source frame), in logical px.
@@ -8830,8 +8855,10 @@ fn reveal_look(
     row: bool,
     after: bool,
 ) -> ((f32, f32), Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let newest = (fx.ws).read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    let newest = newest.into_iter().max().unwrap();
     with_window(cx, fx, |w, _| {
-        let frame = w.find("pane-frame-2".to_string()).bounds();
+        let frame = w.find(format!("pane-frame-{newest}")).bounds();
         let s = w.scale_factor();
         let along = |o: Point<Pixels>, z: gpui_kit::Size<Pixels>| {
             if row {

@@ -67,17 +67,24 @@ use crate::ui::workspaces_dialog::WorkspacesView;
 
 mod ai_filter;
 mod caret_picker;
+mod cutout;
 mod file_picker;
+mod filter_box;
 mod history_menu;
 mod home;
 mod large_preview;
 mod miller_island;
 mod notices;
 mod pane_drop;
+pub(crate) mod pane_memory;
+mod preview_dock;
+mod status_bar;
 mod tabs;
 mod terminal_dock;
 mod title_menu;
 pub mod transfer;
+
+use cutout::{frame_drag_strip, top_right_pane, PaneNotches};
 pub use transfer::{Arrival, Transfer};
 
 pub(super) use home::Home;
@@ -97,6 +104,8 @@ const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 struct NavMeasure {
     /// The breadcrumb strip (truncation input).
     crumbs: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The field for typing a path, when last open in a notch.
+    typed: std::rc::Rc<std::cell::Cell<f32>>,
     /// The whole bar: its buttons hide in a narrow one
     /// (`paths::nav_controls_fit`, a container query per bar).
     nav: std::rc::Rc<std::cell::Cell<f32>>,
@@ -111,6 +120,7 @@ impl Default for NavMeasure {
     fn default() -> Self {
         Self {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            typed: Default::default(),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             history_anchors: Default::default(),
             crumb_boxes: Default::default(),
@@ -214,8 +224,16 @@ struct PaneHead {
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
+    /// Folder title in the top-left notch when the address bar is hidden.
+    title_notch: Option<AnyElement>,
+    /// Single-tab window controls in the top-right notch.
+    controls: Option<AnyElement>,
+    /// Focused pane's status bar in the bottom-right notch.
+    status: Option<AnyElement>,
     /// The dialog over this pane alone.
     dialog: Option<AnyElement>,
+    /// The filter box, when no address bar holds it.
+    filter: Option<AnyElement>,
 }
 
 /// Whose split dividers a tree draws: the window (to commit a ratio), the
@@ -625,6 +643,7 @@ impl WorkspaceView {
             view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
+            pane_memory::recall(&mut state, &start, cx);
             if let Some(mode) = view_mode {
                 state.view = mode;
             }
@@ -1454,6 +1473,7 @@ impl WorkspaceView {
                 }
                 self.persist_session(cx);
             }
+            PaneEvent::Refreshed => self.rerun_ai_filter(cx),
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::PluginEffects(package, effects) => {
                 self.apply_plugin_effects(package.clone(), effects.clone(), window, cx)
@@ -1528,8 +1548,9 @@ impl WorkspaceView {
         (self.model.other_pane(id)).filter(|other| !self.pane_at_home(*other, cx))
     }
 
-    fn remove_pane_entities(&mut self, ids: &[PaneId]) {
+    fn remove_pane_entities(&mut self, ids: &[PaneId], cx: &mut App) {
         for id in ids {
+            self.remember_panels(*id, cx);
             self.panes.remove(id);
             self._pane_subs.remove(id);
             self.nav_measures.remove(id);
@@ -1597,7 +1618,7 @@ impl WorkspaceView {
                 return;
             }
             if let Closed::Panes(ids) = self.model.close_tab(index) {
-                self.remove_pane_entities(&ids);
+                self.remove_pane_entities(&ids, cx);
             }
             closed_any = true;
         }
@@ -1686,7 +1707,7 @@ impl WorkspaceView {
             push_closed_pane(&mut self.closed_panes, record);
         }
         if let Closed::Panes(ids) = self.model.close_pane(pane) {
-            self.remove_pane_entities(&ids);
+            self.remove_pane_entities(&ids, cx);
         }
         self.focus_active(window, cx);
         self.persist_session(cx);
@@ -1711,6 +1732,7 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
                 self.insert_pane(id, state, true, window, cx);
+                let was_active = self.model.active_pane();
                 if self.model.reinsert_pane(
                     record.tab_id,
                     &record.sibling_leaves,
@@ -1718,10 +1740,13 @@ impl WorkspaceView {
                     record.side,
                     record.ratio,
                 ) {
-                    self.focus_active(window, cx);
-                    self.persist_session(cx);
+                    let root = &self.model.active_tab().root;
+                    let beside = root
+                        .sibling_context(id)
+                        .map_or(vec![], |(leaves, ..)| leaves);
+                    self.show_split(&beside, was_active, window, cx);
                 } else {
-                    self.remove_pane_entities(&[id]);
+                    self.remove_pane_entities(&[id], cx);
                 }
             }
             return;
@@ -1770,14 +1795,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab takes the Miller and address bar choices of the pane it
-        // opened from; a pane following Settings passes that on by having
-        // none (#1964, #2387).
+        // The active pane's Miller columns and address bar are not inherited
+        // (#2648): a new tab has the folder's own ([`pane_memory`]).
         let source = self.panes.get(&self.model.active_pane()).cloned();
-        let (miller, address_bar) = source.as_ref().map_or((None, None), |p| {
-            let state = &p.read(cx).state;
-            (state.miller, state.address_bar)
-        });
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
         // view and sort, and selects the row its listing will pick, so it
@@ -1787,8 +1807,7 @@ impl WorkspaceView {
             Some(Some(seeded)) => seeded,
             _ => self.initial_pane_state(path, cx),
         };
-        state.miller = miller;
-        state.address_bar = address_bar;
+        pane_memory::recall(&mut state, path, cx);
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -1828,11 +1847,13 @@ impl WorkspaceView {
     fn open_beside(
         &mut self,
         beside: &[PaneId],
-        state: PaneState,
+        mut state: PaneState,
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = state.path().to_string();
+        pane_memory::recall(&mut state, &folder, cx);
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
         self.place_beside(beside, id, side, window, cx);
@@ -1929,7 +1950,7 @@ impl WorkspaceView {
                 if removed.is_empty() {
                     self.split(Some(Side::Right), window, cx);
                 } else {
-                    self.remove_pane_entities(&removed);
+                    self.remove_pane_entities(&removed, cx);
                     self.focus_active(window, cx);
                     self.persist_session(cx);
                 }
@@ -2273,7 +2294,7 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         let old = self.model.all_panes();
         self.apply_saved_window(saved, window, cx);
-        self.remove_pane_entities(&old);
+        self.remove_pane_entities(&old, cx);
         // Tab ids restart with the new tabs: old records would name them.
         self.closed_panes.clear();
         self.tabs.clear_reveal();
@@ -2423,7 +2444,7 @@ impl WorkspaceView {
             // `explorer.closeFilter()`: the bar closes and the full listing
             // returns; the keyboard stays where it was.
             Some(SurfaceKey::CloseFilter) => {
-                self.close_filter(cx);
+                self.escape_filter(cx);
                 cx.notify();
                 return !within(crate::ui::menus::MENU_CONTEXT);
             }
@@ -2922,6 +2943,11 @@ impl WorkspaceView {
                     this.active_pane()
                         .update(cx, |p, cx| p.set_filter(&text, cx));
                 }
+                InputEvent::PressEnter { secondary, .. } if *secondary => {
+                    this.clear_ai_filter(cx);
+                    this.active_pane()
+                        .update(cx, |p, cx| p.show_results(true, cx));
+                }
                 InputEvent::PressEnter { .. } => this.focus_active(window, cx),
                 _ => {}
             },
@@ -2940,6 +2966,17 @@ impl WorkspaceView {
         self.filter_pane
             .and_then(|id| self.panes.get(&id).cloned())
             .or_else(|| self.filter.is_some().then(|| self.active_pane()))
+    }
+
+    /// Escape: from the results alone back to the filtered folder, then out.
+    fn escape_filter(&mut self, cx: &mut Context<Self>) {
+        match self.filter_owner() {
+            Some(pane) if pane.read(cx).state.shows_results() => {
+                pane.update(cx, |p, cx| p.show_results(false, cx));
+                cx.notify();
+            }
+            _ => self.close_filter(cx),
+        }
     }
 
     fn close_filter(&mut self, cx: &mut Context<Self>) {
@@ -3173,7 +3210,9 @@ impl WorkspaceView {
         lt: &LayoutTokens,
         cx: &App,
     ) -> Option<AnyElement> {
-        let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
+        let shown = lt.title_raise <= 0.
+            && lt.placement.pane_title != crate::domain::layout::PaneTitlePlace::TopLeftNotch
+            && self.titles_itself(id, lt, cx);
         shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
     }
 
@@ -3250,6 +3289,53 @@ impl WorkspaceView {
                 let mut head = heads.remove(id).unwrap_or_default();
                 let pane =
                     (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
+                let pane = match head.filter.take() {
+                    Some(filter) => {
+                        (div().relative().size_full().child(pane).child(filter)).into_any_element()
+                    }
+                    None => pane,
+                };
+                if let Some(cutout) = lt.cutout.filter(|_| split) {
+                    let in_notch = lt.placement.address_bar
+                        == crate::domain::layout::AddressBarPlace::TopLeftNotch;
+                    let (nav, nav_row) = match in_notch {
+                        true => (head.nav.take(), None),
+                        false => (None, head.nav.take()),
+                    };
+                    let notches = PaneNotches {
+                        address: nav.or_else(|| head.title_notch.take()),
+                        controls: head.controls.take(),
+                        status: head.status.take(),
+                    };
+                    let files = div()
+                        .id(SharedString::from(format!("pane-frame-{id}")))
+                        .test_support()
+                        .relative()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .children(head.section.take())
+                        .children(nav_row)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .child(pane),
+                        );
+                    let open = self.pane_opening(*id, cutout, files, notches, tk, lt, cx);
+                    let open = self.pane_drop.record(open, *id, None, tk);
+                    return div()
+                        .key_context(actions::PANE)
+                        .relative()
+                        .size_full()
+                        .child(open)
+                        .children(head.ring.take())
+                        .children(head.dialog.take())
+                        .into_any_element();
+                }
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
                 let text = owner.frame_text(*id, active);
@@ -3565,13 +3651,23 @@ impl WorkspaceView {
                 };
                 let first_el = div()
                     .size_full()
-                    .when(row, |d| d.pr(half))
-                    .when(!row, |d| d.pb(half))
+                    .map(|d| match lt.cutout {
+                        Some(c) => d
+                            .when(row, |d| d.border_r(half))
+                            .when(!row, |d| d.border_b(half))
+                            .border_color(theme::hsla(c.frame)),
+                        None => d.when(row, |d| d.pr(half)).when(!row, |d| d.pb(half)),
+                    })
                     .child(first_node);
                 let second_el = div()
                     .size_full()
-                    .when(row, |d| d.pl(half))
-                    .when(!row, |d| d.pt(half))
+                    .map(|d| match lt.cutout {
+                        Some(c) => d
+                            .when(row, |d| d.border_l(half))
+                            .when(!row, |d| d.border_t(half))
+                            .border_color(theme::hsla(c.frame)),
+                        None => d.when(row, |d| d.pl(half)).when(!row, |d| d.pt(half)),
+                    })
                     .child(second_node);
                 let total = 1000.0;
                 // The divider's drag state belongs to this split of this
@@ -3606,7 +3702,8 @@ impl WorkspaceView {
                                 .ok();
                         }
                     })
-                    .with_handle_appearance(layout::split_handle(&lt.split_divider, tk))
+                    .with_handle_appearance(layout::split_handle(lt, tk))
+                    .with_handle_reach(layout::split_reach(lt, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
                         resizable_panel()
@@ -3852,170 +3949,12 @@ impl WorkspaceView {
         let up_tip = nav_tooltip(cx, CommandId::GoUp);
         let refresh_tip = nav_tooltip(cx, CommandId::Refresh);
         let shown = AppState::get(cx).settings.nav_bar_buttons;
-        let filter = self.filter.as_ref().filter(|_| active);
         let address = self.address.as_ref().filter(|_| active);
         // `FilterBar.svelte`: a 220px pill after the address bar, which
         // stays (`NavigationBar.svelte` renders both).
-        let chip =
-            filter.and_then(|_| ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()));
-        let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
-            let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            let status = self.ai_filter_line(focused, cx);
-            let has_text = !input.read(cx).value().is_empty();
-            let chrome =
-                field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
-            // `.filter-bar.ai-error`, focused or not.
-            let chrome = match chip {
-                Some(ai_filter::Chip::Error) => field::PillChrome {
-                    stroke: tk.t.critical,
-                    ..chrome
-                },
-                _ => chrome,
-            };
-            // `flex-shrink: 0` in the CSS, which paints past a pane
-            // narrower than the pill; here it gives way instead, once the
-            // breadcrumbs are gone.
-            let filter_pill = field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
-                .flex_shrink(1.)
-                .w(tk.px(field::FILTER_WIDTH))
-                .gap(tk.px(field::FILTER_GAP))
-                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                    let m = &e.keystroke.modifiers;
-                    if crate::domain::ai_filter::is_ai_filter_key(
-                        &e.keystroke.key,
-                        m.alt,
-                        m.control,
-                        m.shift,
-                        m.platform,
-                    ) {
-                        this.run_ai_filter(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                    if e.keystroke.key == "escape" {
-                        this.close_filter(cx);
-                        this.focus_active(w, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                // `.filter-bar.ai`: 280px with a 4px leading inset, the AI
-                // chip in place of the search icon.
-                .map(|d| match chip {
-                    Some(chip) => {
-                        let pane = self.active_pane().read(cx);
-                        let query = pane.state.ai_filter().target().map(|t| t.query.as_str());
-                        let title = format!("AI filter: {}", query.unwrap_or_default());
-                        d.w(tk.px(280.)).pl(tk.px(4.)).child(chip.render(title, tk))
-                    }
-                    None => d.child(
-                        Icon::new(IconName::Search)
-                            .with_size(tk.px(14.))
-                            .text_color(tk.c(|t| t.text_tertiary)),
-                    ),
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field::pill_input(input, tk, cx)),
-                )
-                // `.filter-clear`, shown once there is text: closes the bar.
-                .when(has_text, |d| {
-                    let clear = div()
-                        .id("filter-clear")
-                        .test_support()
-                        .flex_none()
-                        .size(tk.px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .relative()
-                        .group("filter-clear")
-                        .rounded(tk.radius(8.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        // The WebView's own 12px cross in
-                        // `--text-tertiary`, `--text-primary` hovered.
-                        .children(crate::ui::icons::hover_swap(
-                            "filter-clear",
-                            crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
-                            crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
-                            f32::from(tk.px(12.)),
-                        ));
-                    // A `<button>`, after the input in the page's order.
-                    let stop = keyed::Stop {
-                        id: "filter-clear".into(),
-                        radius: tk.px(8.),
-                        keys: keyed::Keys::Button,
-                        click: true,
-                    };
-                    let close = keyed::press(cx, |this, w, cx| {
-                        this.close_filter(cx);
-                        this.focus_active(w, cx);
-                    });
-                    d.child(keyed::control(clear, stop, close, tk, window, cx))
-                })
-                // `.filter-ai-status`: floats 6px below the box, right
-                // aligned, so showing it never shifts the toolbar or list;
-                // an opaque card (#1789), critical text on `.ai-error`.
-                .children(status.map(|line| {
-                    let color = if matches!(chip, Some(ai_filter::Chip::Error)) {
-                        tk.c(|t| t.critical)
-                    } else {
-                        tk.c(|t| t.text_secondary)
-                    };
-                    let body = match line {
-                        ai_filter::AiLine::Status(text) => {
-                            div().child(text.clone().test_text(text)).into_any_element()
-                        }
-                        // `.filter-ai-status kbd`: 11px, hairline-bordered.
-                        ai_filter::AiLine::Hint => {
-                            let key = crate::domain::ai_filter::HINT_KEY;
-                            let rest = crate::domain::ai_filter::HINT
-                                .strip_prefix(key)
-                                .unwrap_or_default();
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .px(tk.px(4.))
-                                        .border_1()
-                                        .border_color(tk.c(|t| t.divider))
-                                        .rounded(tk.radius(3.))
-                                        .text_size(tk.text_px(11.))
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child(key.test_text(key)),
-                                )
-                                .child(rest.test_text(rest))
-                                .into_any_element()
-                        }
-                    };
-                    div().absolute().top_full().right_0().child(deferred(
-                        div()
-                            .id("filter-ai-status")
-                            .test_support()
-                            .mt(tk.px(6.))
-                            .max_w(tk.px(320.))
-                            .px(tk.px(8.))
-                            .py(tk.px(4.))
-                            .border_1()
-                            .border_color(tk.c(|t| t.divider))
-                            .rounded(tk.radius(4.))
-                            .bg(tk.c(|t| t.card.over(t.background)))
-                            .shadow_md()
-                            .text_size(tk.text_px(12.))
-                            .line_height(relative(1.35))
-                            .text_color(color)
-                            .child(body),
-                    ))
-                }))
-                .test_support();
-            // `filterIn` (AUD-7).
-            crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
-                .into_any_element()
-        });
+        let filter_pill = (active.then(|| self.filter_box(tk, window, cx))).flatten();
+        let notch_nav =
+            lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch;
         let center: AnyElement = if let Some((input, _)) = address {
             // `.breadcrumbs-container.editing`: the address bar's own pill
             // (the layout's height, radius and padding) around a
@@ -4030,7 +3969,8 @@ impl WorkspaceView {
             let pill_box = field::PillBox {
                 height: ab.height,
                 radius: ab.radius,
-                pad_x: ab.pad_x,
+                // On the bare frame the bar needs no padding, but the field does.
+                pad_x: if notch_nav { 12. } else { ab.pad_x },
             };
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
@@ -4052,41 +3992,51 @@ impl WorkspaceView {
                         .child(field::pill_input(input, tk, cx)),
                 )
                 .when(!self.suggestions.is_empty(), |d| {
-                    d.child(deferred(
-                        anchored().snap_to_window_with_margin(px(8.)).child(
-                            div()
-                                .mt(tk.px(32.))
-                                .w(tk.px(480.))
-                                .p(tk.px(4.))
-                                .rounded(px(8.))
-                                .bg(tk.c(|t| t.acrylic.over(t.background)))
-                                .border_1()
-                                .border_color(tk.c(|t| t.divider))
-                                .shadow_lg()
-                                .children(self.suggestions.iter().enumerate().map(|(i, s)| {
-                                    let target = s.clone();
+                    d.relative().child(
+                        div().absolute().top_0().left_0().child(
+                            deferred(
+                                anchored().snap_to_window_with_margin(px(8.)).child(
                                     div()
-                                        .id(("suggestion", i))
-                                        .px(tk.px(8.))
-                                        .py(tk.px(4.))
-                                        .rounded(px(4.))
-                                        .text_size(tk.text_px(13.))
-                                        // `<button class="suggestion-item">`
-                                        // (`BreadcrumbAutocomplete.svelte:153`).
-                                        .letter_spacing(theme::FORM_CONTROL_TRACKING)
-                                        .when(self.suggestion == Some(i), |d| {
-                                            d.bg(tk.c(|t| t.selection().over(t.background)))
-                                        })
-                                        .hover(move |s| s.bg(hover))
-                                        .on_click(cx.listener(move |this, _, w, cx| {
-                                            let t = target.clone();
-                                            this.end_address_edit(w, cx);
-                                            this.navigate_active(&t, cx);
-                                        }))
-                                        .child(s.clone())
-                                })),
+                                        .mt(tk.px(ab.height + 4.))
+                                        .w(tk.px(480.))
+                                        .p(tk.px(4.))
+                                        .rounded(px(8.))
+                                        .bg(tk.c(|t| t.acrylic.over(t.background)))
+                                        .border_1()
+                                        .border_color(tk.c(|t| t.divider))
+                                        .shadow_lg()
+                                        .children(self.suggestions.iter().enumerate().map(
+                                            |(i, s)| {
+                                                let target = s.clone();
+                                                div()
+                                                    .id(("suggestion", i))
+                                                    .test_support()
+                                                    .px(tk.px(8.))
+                                                    .py(tk.px(4.))
+                                                    .rounded(px(4.))
+                                                    .text_size(tk.text_px(13.))
+                                                    // `<button class="suggestion-item">`
+                                                    // (`BreadcrumbAutocomplete.svelte:153`).
+                                                    .letter_spacing(theme::FORM_CONTROL_TRACKING)
+                                                    .when(self.suggestion == Some(i), |d| {
+                                                        d.bg(tk.c(|t| {
+                                                            t.selection().over(t.background)
+                                                        }))
+                                                    })
+                                                    .hover(move |s| s.bg(hover))
+                                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                                        let t = target.clone();
+                                                        this.end_address_edit(w, cx);
+                                                        this.navigate_active(&t, cx);
+                                                    }))
+                                                    .child(s.clone())
+                                            },
+                                        )),
+                                ),
+                            )
+                            .with_priority(1),
                         ),
-                    ))
+                    )
                 })
                 .test_support()
                 .into_any_element()
@@ -4100,8 +4050,24 @@ impl WorkspaceView {
                 .iter()
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
-            // Reserve the anchor icon; the rest is the measured strip.
-            let shown = paths::truncate_crumbs(&widths, measure.crumbs.get() - 40.0);
+            // A notch is as wide as its crumbs, so they are budgeted against
+            // the room it may take, less the buttons, filter and anchor.
+            let avail = if notch_nav {
+                let width = measure.nav.get();
+                let buttons = if paths::nav_controls_fit(width) {
+                    130.0
+                } else {
+                    0.0
+                };
+                let filter = match filter_pill.is_some() {
+                    true => self.filter_width(cx) + 6.0,
+                    false => 0.0,
+                };
+                (width - buttons - filter - 70.0) * tk.scale
+            } else {
+                measure.crumbs.get() - 40.0
+            };
+            let shown = paths::truncate_crumbs(&widths, avail);
             let measured = measure.crumbs.clone();
             let ab = &lt.address_bar;
             let hover = ab
@@ -4142,12 +4108,22 @@ impl WorkspaceView {
                     this.focus_active(w, cx);
                 })
             };
+            let edit = keyed::press(cx, move |this, w, cx| {
+                this.activate_pane(pane_id, w, cx);
+                this.begin_address_edit(w, cx)
+            });
             let crumb = |id: String,
                          label: String,
                          target: String,
                          current: bool,
                          window: &mut Window,
                          cx: &mut Context<Self>| {
+                // The current folder's pill keeps its fill under its text.
+                let pill = current && active && ab.active_crumb_pill;
+                let hover = match pill {
+                    true => tk.c(|t| t.accent.mix(t.text_primary, 85.0)),
+                    false => hover,
+                };
                 let el = div()
                     .id(SharedString::from(id.clone()))
                     .test_support()
@@ -4158,7 +4134,11 @@ impl WorkspaceView {
                     .py(tk.px(3.))
                     .rounded(tk.radius(crumb_radius))
                     .whitespace_nowrap()
-                    .cursor_pointer()
+                    .when(current, |d| d.min_w_0().truncate())
+                    .map(|d| match current && notch_nav {
+                        true => d.cursor_text(),
+                        false => d.cursor_pointer(),
+                    })
                     .on_prepaint({
                         let boxes = measure.crumb_boxes.clone();
                         move |b, _, _| boxes.borrow_mut().push(b)
@@ -4166,9 +4146,23 @@ impl WorkspaceView {
                     .hover(move |s| s.bg(hover))
                     .map(|d| {
                         if current {
-                            d.when_some(crumb_active_bg, |d, c| d.bg(c))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tk.c(|t| t.accent))
+                            if ab.active_crumb_pill {
+                                if active {
+                                    d.bg(tk.c(|t| t.accent))
+                                        .rounded_full()
+                                        .ml(tk.px(4.))
+                                        .px(tk.px(10.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tk.c(|t| t.text_on_accent))
+                                } else {
+                                    d.font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tk.c(|t| t.text_primary))
+                                }
+                            } else {
+                                d.when_some(crumb_active_bg, |d, c| d.bg(c))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.accent))
+                            }
                         } else {
                             d.when_some(crumb_bg, |d, c| d.bg(c))
                                 .when_some(crumb_text, |d, c| d.text_color(c))
@@ -4197,7 +4191,12 @@ impl WorkspaceView {
                         }
                     }))
                     .child(label);
-                let press = open_crumb(target, cx);
+                // A notch has no room beside its crumbs to press, so there
+                // the folder you are in is the way to type a path.
+                let press = match current && notch_nav {
+                    true => edit.clone(),
+                    false => open_crumb(target, cx),
+                };
                 keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
             // `.crumb.root`'s icon, its size and its button's name.
@@ -4207,9 +4206,17 @@ impl WorkspaceView {
                 AnchorKind::WslHome => ("anchor-wsl-home", 16., muted, "WSL home folder"),
                 AnchorKind::WslRoot => ("tux", 16., muted, "WSL distribution root"),
                 AnchorKind::GoogleDrive => ("google-drive", 15., muted, "Google Drive"),
-                AnchorKind::Removable => ("anchor-usb", 16., sidebar::DRIVE, "Removable drive"),
+                AnchorKind::Removable => {
+                    let color = crate::domain::place_icons::color("drive", &tk.t);
+                    ("anchor-usb", 16., color, "Removable drive")
+                }
                 AnchorKind::Trash => ("recycle-bin", 16., muted, "Recycle Bin"),
                 AnchorKind::Root => ("anchor-root", 14., muted, "Root"),
+            };
+            // Beside a pill the chevrons stand evenly between their neighbours.
+            let (anchor_pad, anchor_pad_y) = match ab.active_crumb_pill {
+                true => (8., 5.),
+                false => (4., 3.),
             };
             let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
@@ -4230,7 +4237,7 @@ impl WorkspaceView {
             div()
                 .id("breadcrumbs")
                 .test_support()
-                .flex_1()
+                .when(!notch_nav, |d| d.flex_1())
                 .min_w_0()
                 .h(tk.px(ab.height))
                 .px(tk.px(ab.pad_x))
@@ -4241,11 +4248,13 @@ impl WorkspaceView {
                         d.rounded(tk.radius(ab.radius))
                     }
                 })
-                .bg(bar_bg)
-                .border_1()
-                .border_color(bar_stroke)
-                .when(tk.bevel.is_none(), |d| {
-                    d.hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                .when(!notch_nav, |d| {
+                    d.bg(bar_bg)
+                        .border_1()
+                        .border_color(bar_stroke)
+                        .when(tk.bevel.is_none(), |d| {
+                            d.hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                        })
                 })
                 .flex()
                 .items_center()
@@ -4290,8 +4299,8 @@ impl WorkspaceView {
                         .test_support()
                         .relative()
                         .flex_none()
-                        .px(tk.px(4.))
-                        .py(tk.px(3.))
+                        .px(tk.px(anchor_pad))
+                        .py(tk.px(anchor_pad_y))
                         .rounded(tk.radius(crumb_radius))
                         .when_some(crumb_bg, |d, c| d.bg(c))
                         .text_color(tk.c(|t| t.text_tertiary))
@@ -4311,8 +4320,8 @@ impl WorkspaceView {
                             d.child(
                                 div()
                                     .absolute()
-                                    .left(tk.px(4. + 3.5))
-                                    .top(tk.px(3. + 5.25))
+                                    .left(tk.px(anchor_pad + 3.5))
+                                    .top(tk.px(anchor_pad_y + 5.25))
                                     .child(crate::ui::icons::artwork_image(
                                         crate::ui::icons::glyph("tux", muted),
                                         f32::from(tk.px(9.)),
@@ -4335,6 +4344,8 @@ impl WorkspaceView {
                         Some(i) => div()
                             .flex()
                             .items_center()
+                            // The current folder's name ellipsises last of all.
+                            .when(i == last, |d| d.min_w_0())
                             .gap(tk.px(ab.crumb_gap))
                             .child({
                                 // `.caret-btn`: lists the folder before this
@@ -4404,6 +4415,10 @@ impl WorkspaceView {
                 }))
                 .into_any_element()
         };
+        let center = match notch_nav {
+            true => cutout::address_box(center, address.is_some(), &path, &measure, tk),
+            false => center,
+        };
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
         let scale = tk.scale;
@@ -4456,21 +4471,18 @@ impl WorkspaceView {
             // A press anywhere on another pane's bar makes it the active
             // pane, as a press on that pane does.
             .on_click(cx.listener(move |this, _, w, cx| this.activate_pane(pane_id, w, cx)))
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let width = f32::from(bounds.size.width) / scale;
-                        if measured.replace(width) != width {
-                            crate::ui::redraw_after_frame(window);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            // In a notch the bar hugs its contents: the room it may take is
+            // measured (`OpeningNotches::top_left_room`).
+            .when(!notch_nav, |d| {
+                d.on_prepaint(move |b, window, _| {
+                    crate::ui::record_width(&measured, b, scale, window)
+                })
+            })
             .flex()
-            .flex_none()
+            .map(|d| match notch_nav {
+                true => d.min_w_0().overflow_x_hidden(),
+                false => d.flex_none(),
+            })
             .items_center()
             // `.navigation-bar`: 40px (Terminal 34px, Compact 32px).
             .gap(tk.px(6.))
@@ -4498,453 +4510,6 @@ impl WorkspaceView {
             }
             _ => bar.into_any_element(),
         }
-    }
-
-    fn render_status(
-        &self,
-        tk: &Tokens,
-        lt: &LayoutTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pane = self.active_pane();
-        let view = pane.read(cx);
-        let s = &view.state;
-        let (listed, chosen) = (s.listing_counts(), s.selection_counts());
-        let listing = listing_summary(&listed);
-        let selected = selection_summary(&chosen);
-        let home = self.at_home(cx);
-        let path = if home { "" } else { s.path() }.to_string();
-        let names_hidden =
-            s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
-        let status_mono = lt
-            .status_bar
-            .mono
-            .then(|| crate::ui::layout::mono_font(lt, cx));
-        let sunk = tk.bevel;
-        // On the raised face, tertiary text would be too faint.
-        let detail = sunk.map_or_else(|| tk.c(|t| t.text_tertiary), |_| tk.c(|t| t.text_secondary));
-        let cell = |d: Div| match &sunk {
-            Some(b) => bevel::cell(b, tk).child(d),
-            None => d,
-        };
-        let counts = div()
-            .flex()
-            .items_center()
-            .gap(tk.px(if sunk.is_some() { 3. } else { 8. }))
-            .flex_none()
-            .whitespace_nowrap()
-            .when(!home, |d| d.child(cell(status_item(listing, detail))))
-            .children(selected.map(|sel| {
-                if sunk.is_some() {
-                    return cell(status_item(sel, detail));
-                }
-                div()
-                    .flex()
-                    .gap(tk.px(8.))
-                    .child(
-                        div()
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .opacity(0.5)
-                            .child("|"),
-                    )
-                    .child(
-                        // `.selected-info`: accent; its details stay
-                        // `.status-detail` tertiary.
-                        status_item(sel, tk.c(|t| t.text_tertiary)).text_color(tk.c(|t| t.accent)),
-                    )
-            }));
-        // The path gives way to the hints only where the path bar shows it.
-        let hints = lt.status_bar.hints && self.effective_settings(cx).show_address_bar;
-        let (counts, trailing) = if hints {
-            (self.key_hints(tk, cx), counts.into_any_element())
-        } else {
-            (counts.into_any_element(), status_path(&path, tk))
-        };
-        div()
-            .id("status-bar")
-            .test_support()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            // `.status-bar`: 28px (Floating Islands 18px, Terminal 24px, Compact 20px/16px).
-            .h(tk.px(lt.status_bar.height))
-            .px(tk.px(lt.status_bar.pad_x))
-            .gap(tk.px(if sunk.is_some() { 3. } else { 16. }))
-            .text_size(tk.text_px(lt.status_bar.font_size))
-            .when_some(status_mono, |d, f| d.font_family(f))
-            .text_color(tk.c(|t| t.text_secondary))
-            .relative()
-            // Over the window body as the browser paints it: Floating
-            // Islands' transparent bar lets the islands' shadows show.
-            .bg(theme::hsla(lt.status_bar.fill))
-            // `box-shadow: 0 -1px 0 var(--divider)`: a hairline above the
-            // bar, over whatever ends there (the file list or the
-            // terminal), outside the bar's own height. A layout may drop it.
-            .children(lt.status_bar.rule.map(|rule| {
-                div()
-                    .id("status-bar-rule")
-                    .test_support()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(-tk.px(1.))
-                    .h(tk.px(1.))
-                    .bg(theme::hsla(rule))
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(8.))
-                    .children(names_hidden.then(|| self.names_hidden_hint(tk, window, cx)))
-                    .child(counts)
-                    .when(!hints, |d| d.flex_none())
-                    .when(hints, |d| d.min_w_0().overflow_hidden())
-                    .when_some(sunk, |d, b| {
-                        d.when(hints, |d| d.flex_1())
-                            .h(tk.px(20.))
-                            .when(hints, |d| {
-                                d.px(tk.px(8.))
-                                    .shadow(bevel::edge(bevel::Edge::ThinSunken, &b, tk))
-                            })
-                    })
-                    .whitespace_nowrap(),
-            )
-            .child(trailing)
-            .into_any_element()
-    }
-
-    /// The status bar's key hints (Terminal): a few everyday commands and the
-    /// keys they have now; an unbound one is left out.
-    fn key_hints(&self, tk: &Tokens, cx: &App) -> AnyElement {
-        const HINTS: [(CommandId, &str); 4] = [
-            (CommandId::QuickOpen, "open"),
-            (CommandId::CommandPalette, "commands"),
-            (CommandId::Rename, "rename"),
-            (CommandId::TogglePreviewPane, "preview"),
-        ];
-        let hints = HINTS.iter().filter_map(|(id, what)| {
-            let keys = crate::domain::commands::shortcut_label(&actions::shortcut(cx, *id)?);
-            Some(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(tk.px(6.))
-                    .pr(tk.px(16.))
-                    .child(
-                        div()
-                            .text_color(tk.c(|t| t.accent))
-                            .child(keys.clone().test_text(keys)),
-                    )
-                    .child((*what).test_text(*what)),
-            )
-        });
-        div()
-            .id("status-hints")
-            .test_support()
-            .flex()
-            // One line high: a hint without room wraps out of sight whole,
-            // the first one too, after an empty item.
-            .flex_wrap()
-            .h(tk.text_px(18.))
-            .line_height(tk.text_px(18.))
-            .min_w_0()
-            .overflow_hidden()
-            .child(div().h_full())
-            .children(hints)
-            .into_any_element()
-    }
-
-    /// `.names-hidden` (`StatusBar.svelte`, #2262): a `?` circle at the far
-    /// left of the status bar whose hover/click card explains that names are
-    /// hidden and offers "Show names".
-    fn names_hidden_hint(
-        &self,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let hover = tk.c(|t| t.pressed);
-        let primary = tk.c(|t| t.text_primary);
-        let open = self.names_hint_open;
-        let btn = div()
-            .id("status-names-hidden")
-            .test_support()
-            .relative()
-            .flex_none()
-            .size(tk.px(16.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .border_1()
-            .border_color(tk.c(|t| t.control_stroke))
-            .rounded_full()
-            .when(open, |d| d.bg(hover).text_color(primary))
-            .when(!open, |d| d.text_color(tk.c(|t| t.text_secondary)))
-            .text_size(tk.text_px(11.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .line_height(relative(1.0))
-            .cursor_pointer()
-            .hover(move |d| d.bg(hover).text_color(primary))
-            .child("?".test_text("?"));
-        let stop = keyed::Stop {
-            id: "status-names-hidden".into(),
-            radius: tk.px(8.),
-            keys: keyed::Keys::Button,
-            click: true,
-        };
-        let open_card = keyed::press(cx, |this, _, cx| {
-            this.names_hint_open = true;
-            cx.notify();
-        });
-        let trigger = keyed::control(btn, stop, open_card, tk, window, cx);
-        let card = open.then(|| {
-            let show_hover = tk.c(|t| t.pressed);
-            deferred(
-                anchored()
-                    .anchor(Anchor::BottomLeft)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(
-                        div()
-                            .id("status-names-hidden-card")
-                            .test_support()
-                            .occlude()
-                            .mb(tk.px(24.))
-                            .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
-                                |this, _, _, cx| {
-                                    this.names_hint_open = false;
-                                    cx.notify();
-                                },
-                            )))
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(12.))
-                            .py(tk.px(8.))
-                            .pl(tk.px(12.))
-                            .pr(tk.px(8.))
-                            .border_1()
-                            .border_color(tk.c(|t| t.surface_stroke))
-                            .rounded(tk.radius(12.))
-                            .bg(tk.c(|t| t.background))
-                            .shadow(vec![BoxShadow {
-                                color: theme::hsla(crate::domain::theme::Rgba::with_alpha(
-                                    0x000000, 0.2,
-                                )),
-                                offset: point(px(0.), tk.px(4.)),
-                                blur_radius: tk.px(8.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
-                            .whitespace_nowrap()
-                            .text_color(primary)
-                            .child("File names are hidden".test_text("File names are hidden"))
-                            .child(
-                                div()
-                                    .id("status-names-show")
-                                    .test_support()
-                                    .flex_none()
-                                    .h(tk.px(24.))
-                                    .px(tk.px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .border_1()
-                                    .border_color(tk.c(|t| t.control_stroke))
-                                    .rounded(tk.radius(8.))
-                                    .bg(tk.c(|t| t.hover))
-                                    .text_color(primary)
-                                    .cursor_pointer()
-                                    .hover(move |d| d.bg(show_hover))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.names_hint_open = false;
-                                        AppState::update_settings(cx, |s| s.tile_names = true);
-                                        cx.notify();
-                                    }))
-                                    .child("Show names".test_text("Show names")),
-                            ),
-                    ),
-            )
-            .with_priority(1)
-        });
-        div()
-            .id("status-names-hidden-wrap")
-            .relative()
-            .flex()
-            .flex_none()
-            .on_hover(cx.listener(|this, &over, _, cx| {
-                if over && !this.names_hint_open {
-                    this.names_hint_open = true;
-                    cx.notify();
-                }
-            }))
-            .child(trigger)
-            .children(card)
-    }
-}
-
-/// The folder's path at the status bar's right. It keeps its tail: it
-/// truncates at the start (`direction: rtl` in the WebView).
-fn status_path(path: &str, tk: &Tokens) -> AnyElement {
-    let path = wire::display(path);
-    let shown = crate::domain::status::rtl_path(&path);
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .id("status-path")
-                .gtk_tooltip(path)
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_end()
-                .text_color(tk.c(|t| t.text_tertiary))
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_start()
-                        .child(shown.clone().test_text(shown)),
-                ),
-        )
-        .into_any_element()
-}
-
-/// A status-bar item: its head in the inherited colour, its details in
-/// `.status-detail`'s `detail` colour, on one line as the inline spans run.
-fn status_item(item: StatusItem, detail: Hsla) -> Div {
-    let StatusItem { head, detail: rest } = item;
-    div()
-        .flex()
-        .child(div().child(head.clone().test_text(head)))
-        .when(!rest.is_empty(), |d| {
-            d.child(div().text_color(detail).child(rest.clone().test_text(rest)))
-        })
-}
-
-impl WorkspaceView {
-    /// The width or height the preview's box asks for docked at `position`,
-    /// and what parts it from the panes.
-    fn dock_size(
-        &self,
-        position: DockPosition,
-        settings: &Settings,
-        tk: &Tokens,
-        lt: &LayoutTokens,
-        cx: &App,
-    ) -> (Pixels, Pixels) {
-        let size = tk.px(preview::current_dock_size(
-            self.preview.read(cx),
-            settings,
-            position,
-        ));
-        // `.preview-island` is sized by the dock inside it, so the layout's
-        // border adds to the dock's size (Floating Islands: 2px).
-        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
-        // A frame adds its own edges, and above and below its titles' room.
-        let size = match (&lt.frame, position.is_vertical()) {
-            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
-            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
-            (None, _) => size,
-        };
-        // Stacked frames stand apart by their titles' reach.
-        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
-        let gap = if reaches && position.is_vertical() {
-            0.0
-        } else {
-            lt.gap
-        };
-        (size, tk.px(gap))
-    }
-
-    /// The file area with the preview docked at its edge. While the preview
-    /// is fullscreen its slot stays as an empty spacer, so the panes keep
-    /// their size, and the preview itself is returned for the overlay.
-    fn render_preview_dock(
-        &self,
-        files: AnyElement,
-        settings: &Settings,
-        tk: &Tokens,
-        lt: &LayoutTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<Entity<PreviewView>>) {
-        let fullscreen = self.preview.read(cx).is_fullscreen();
-        let over = fullscreen.then(|| self.preview.clone());
-        if !settings.show_preview_pane {
-            return (
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(files)
-                    .into_any_element(),
-                over,
-            );
-        }
-        let position = preview::dock_position(settings, window);
-        let (size, gap) = self.dock_size(position, settings, tk, lt, cx);
-        // A top or bottom dock keeps its preferred height but yields to the
-        // file list's 120px floor in a short window (`min(preferred,
-        // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
-        // nothing feeds back into the saved height.
-        let place = |d: Div| {
-            if position.is_vertical() {
-                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(DOCK_LEAST))
-            } else {
-                d.flex_none().w(size).h_full()
-            }
-        };
-        let slot = if lt.frame.is_some() {
-            div().size_full()
-        } else {
-            place(div())
-        };
-        let slot = slot
-            .id("preview-dock")
-            .test_support()
-            .when(!fullscreen, |d| d.child(self.preview.clone()));
-        // `.preview-island`: the layout's preview box.
-        let slot = layout::panel(slot, &lt.preview, lt.app.color, tk);
-        let slot = match &lt.frame {
-            Some(frame) => {
-                let text = FrameText {
-                    title: "Preview".into(),
-                    icon: Some(Picture::Image),
-                    grip: Some(PaneGrip::preview(cx.weak_entity())),
-                    ..Default::default()
-                };
-                place(layout::framed(slot, frame, text, tk, cx))
-                    .id("preview-box")
-                    .test_support()
-                    .into_any_element()
-            }
-            None => slot.into_any_element(),
-        };
-        let files = if position.is_vertical() {
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .min_h(tk.px(DOCK_FILE_FLOOR))
-                .child(files)
-                .into_any_element()
-        } else {
-            files
-        };
-        let row = div().flex().flex_1().min_h_0().min_w_0().gap(gap);
-        let row = self.pane_drop.record_dock_room(row);
-        let body = match position {
-            DockPosition::Right => row.child(files).child(slot),
-            DockPosition::Bottom => row.flex_col().child(files).child(slot),
-            DockPosition::Top => row.flex_col().child(slot).child(files),
-        };
-        (body.into_any_element(), over)
     }
 }
 
@@ -5042,8 +4607,73 @@ impl Render for WorkspaceView {
                 navs.insert(*id, bar);
             }
         }
+        let nav_shown = navs.contains_key(&active_id);
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
+        let mut tabs = match self.render_picker_header(&tk, window, cx) {
+            Some(header) => Some(header),
+            None => self.render_title_bar(&tk, window, cx),
+        };
+        let status_in_notch = lt.placement.status_bar
+            == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch;
+        let vw_css = f32::from(window.viewport_size().width) / tk.scale.max(0.01);
+        let mut notch_status = (status_in_notch
+            && settings.show_status_bar
+            && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some()))
+        .then(|| {
+            let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
+            self.render_status_notch(show_path, &tk, &lt, window, cx)
+        });
+        let single_tab_controls = (tabs.is_none()
+            && self.file_picker.is_none()
+            && lt.placement.single_tab_controls
+                == crate::domain::layout::SingleTabControlsPlace::TopRightNotch)
+            .then(|| crate::ui::window_chrome::controls(&tk, window, cx))
+            .flatten();
+        let preview_takes_controls = settings.show_preview_pane
+            && !self.preview.read(cx).is_fullscreen()
+            && matches!(
+                preview::dock_position(&settings, window),
+                DockPosition::Right | DockPosition::Top
+            );
+        let (preview_controls, mut pane_controls) = if preview_takes_controls {
+            (single_tab_controls, None)
+        } else {
+            (None, single_tab_controls)
+        };
+        let tr_pane = top_right_pane(&tab.root);
+        // Floating Islands hoists a lone pane's Miller columns into their
+        // own left island (`millerHoistedToIsland`, #434, #2634); a split
+        // keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
+        for id in &pane_ids {
+            let active = *id == active_id;
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
+                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
+                    && self.titles_itself(*id, &lt, cx));
+            let has_bottom = status_in_notch
+                && settings.show_status_bar
+                && active
+                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
+            // The window's buttons need the full height beside a title.
+            let controls = pane_controls.is_some() && (!split || *id == tr_pane);
+            let top_height = lt.cutout.map_or(0.0, |c| {
+                match self.titles_itself(*id, &lt, cx) && !controls {
+                    true => c.title_notch_height,
+                    false => c.notch_height,
+                }
+            });
+            self.panes[id].update(cx, |p, _| {
+                p.active = active;
+                p.miller_hoisted = hoist && active;
+                p.cutout.has_top = has_top;
+                p.cutout.has_bottom = has_bottom;
+                p.cutout.top_height = top_height;
+                p.cutout.apart = lt.cutout.is_some() && !split;
+            });
+        }
+        let owner_view = cx.entity().downgrade();
         let dialog_pane = self.dialog_pane(cx);
         let mut heads: HashMap<PaneId, PaneHead> = if split {
             pane_ids
@@ -5058,16 +4688,26 @@ impl Render for WorkspaceView {
                     // Its ring lies over the frame, from its outer edge.
                     let (stop, ring) =
                         self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
+                    let nav_el = navs.remove(id);
+                    let title_notch = if nav_el.is_none() {
+                        self.title_notch(*id, &owner_view, *id == active_id, &tk, &lt, cx)
+                    } else {
+                        None
+                    };
                     let head = PaneHead {
                         body: self.render_home(*id, &tk, &lt, window, cx),
                         section: Some(stop),
                         ring,
-                        nav: navs.remove(id),
+                        nav: nav_el,
+                        title_notch,
+                        controls: (*id == tr_pane).then(|| pane_controls.take()).flatten(),
+                        status: (*id == active_id).then(|| notch_status.take()).flatten(),
                         dialog: self
                             .overlay
                             .as_ref()
                             .filter(|_| dialog_pane == Some(*id))
                             .map(|o| pane_dialog(*id, o.view.clone(), cx)),
+                        filter: None,
                     };
                     (*id, head)
                 })
@@ -5080,6 +4720,9 @@ impl Render for WorkspaceView {
             };
             HashMap::from([(active_id, head)])
         };
+        if !nav_shown {
+            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, window, cx);
+        }
         let this = cx.weak_entity();
         let owner = SplitOwner {
             this: this.clone(),
@@ -5129,22 +4772,16 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // Floating Islands hoists a lone pane's Miller columns into their
-        // own left island (`millerHoistedToIsland`, #434, #2634); a split
-        // keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
-        for id in &pane_ids {
-            self.panes[id].update(cx, |p, _| {
-                p.active = *id == active_id;
-                p.miller_hoisted = hoist && *id == active_id;
-            });
-        }
-        let status = settings
-            .show_status_bar
-            .then(|| self.render_status(&tk, &lt, window, cx));
-        let tabs = match self.render_picker_header(&tk, window, cx) {
-            Some(header) => Some(header),
-            None => self.render_title_bar(&tk, window, cx),
+        let status = if status_in_notch {
+            if settings.show_status_bar {
+                None
+            } else {
+                self.render_recovery_attention(&tk, window, cx)
+            }
+        } else if settings.show_status_bar {
+            Some(self.render_status(&tk, &lt, window, cx))
+        } else {
+            self.render_recovery_attention(&tk, window, cx)
         };
         let picker_footer = self.render_picker_footer(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
@@ -5187,8 +4824,18 @@ impl Render for WorkspaceView {
             (Some(stop), ring)
         };
         let title = self.pane_title(active_id, &lt, cx).filter(|_| !split);
-        let owner_view = cx.entity().downgrade();
         let first = (self.title_row(active_id, &owner_view, true, &tk, &lt, cx)).filter(|_| !split);
+        let lone_cutout = (!split).then_some(lt.cutout).flatten();
+        let (lone_nav_notch, nav_in_flow) = if lone_cutout.is_some()
+            && lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch
+        {
+            (
+                nav.or_else(|| self.title_notch(active_id, &owner_view, true, &tk, &lt, cx)),
+                None,
+            )
+        } else {
+            (None, nav)
+        };
         let pane = div()
             .id("explorer-pane")
             .test_support()
@@ -5201,15 +4848,23 @@ impl Render for WorkspaceView {
             .min_w_0()
             // Framed panels line up with the sidebar's instead.
             // Under a title nothing parts them from it.
-            .when(!split && lt.frame.is_none(), |d| {
+            .when(!split && lt.frame.is_none() && lone_cutout.is_none(), |d| {
                 d.border_1()
                     .border_color(transparent_black())
                     .when(title.is_some(), |d| d.border_t_0())
             })
             .children(section)
             .children(first)
-            .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().child(tree))
+            .children(nav_in_flow)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(tree),
+            )
             // An outline paints over the box's content.
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
@@ -5223,6 +4878,15 @@ impl Render for WorkspaceView {
         };
         let files = if split {
             files.child(pane)
+        } else if let Some(cutout) = lone_cutout {
+            let notches = PaneNotches {
+                address: lone_nav_notch,
+                controls: pane_controls.take(),
+                status: notch_status.take(),
+            };
+            let open = self.pane_opening(active_id, cutout, pane, notches, &tk, &lt, cx);
+            let files = self.pane_drop.record(files, active_id, None, &tk);
+            files.child(open)
         } else {
             let whole = lt.panes.border.filter(|_| title.is_none());
             let files = self.pane_drop.record(files, active_id, whole, &tk);
@@ -5241,18 +4905,50 @@ impl Render for WorkspaceView {
             }
         }
         .into_any_element();
-        let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
+        let (body, fullscreen) =
+            self.render_preview_dock(files, preview_controls, &settings, &tk, &lt, window, cx);
         let body = div().flex().flex_col().flex_1().min_w_0().child(body);
         let body = match hoist {
             true => self.beside_miller_island(active_id, body, &settings, window, cx),
             false => body,
         };
-        let terminal = self.render_terminal(&tk, &lt, cx);
+        let radii = crate::ui::cutout::window_corners(&lt, window, cx);
+        // The frame's bottom corners are the window's where no bar is under it.
+        let frame_bottom = match picker_footer.is_some() || status.is_some() {
+            true => [px(0.); 2],
+            false => [radii.bottom_left, radii.bottom_right],
+        };
+        let terminal = self.render_terminal(frame_bottom, &tk, &lt, window, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).
-        let radii = gpui_kit::component::window_corner_radii(window, cx);
+        let has_terminal = terminal.is_some();
+        let sidebar_gap = (sidebar_el.is_some() && lt.cutout.is_some()).then(|| {
+            let frame = lt.cutout.unwrap().frame;
+            div()
+                .flex_none()
+                .w(tk.px(lt.gap))
+                .h_full()
+                .bg(theme::hsla(frame))
+        });
         let backdrop = layout::body(&lt, radii);
+        // The frame's own top corners: under the tab strip, curved where the
+        // strip wraps round them (`TabStripShape::in_frame`); else the window's.
+        let frame_top = match (&lt.cutout, &tabs) {
+            (Some(c), Some(_)) if self.file_picker.is_none() => {
+                let curve = tk.px(c.surface_radius);
+                let first = self.tabs.first_joined.get() || self.integrated_title_bar;
+                let tight = Self::strip_stops_at_last_tab(&lt, window, cx);
+                [
+                    if first { px(0.) } else { curve },
+                    if tight { radii.top_right } else { curve },
+                ]
+            }
+            _ if self.file_picker.is_some() => [px(0.); 2],
+            _ => [radii.top_left, radii.top_right],
+        };
+        let frame_drag = (lt.cutout.is_some() && tabs.is_none())
+            .then(|| frame_drag_strip(tk.px(lt.inset[0]), window, cx));
         div()
             .id("workspace")
             .rounded_tl(radii.top_left)
@@ -5363,7 +5059,9 @@ impl Render for WorkspaceView {
                 cx.listener(|this, a: &crate::ui::sidebar::SidebarAction, window, cx| {
                     match a {
                         crate::ui::sidebar::SidebarAction::MountDrive(device) => {
-                            this.mount_drive(device, window, cx)
+                            this.mount_drive(device, window, cx, |_, path, window, cx| {
+                                window.dispatch_action(Box::new(NavigateTo(path)), cx)
+                            })
                         }
                         crate::ui::sidebar::SidebarAction::EmptyTrash => {
                             let pane = this.active_pane();
@@ -5411,38 +5109,60 @@ impl Render for WorkspaceView {
                 this.navigate_active_exact(&a.0, cx);
                 this.focus_active(w, cx);
             }))
-            .children(tabs)
-            // `.main-content`: the sidebar beside the panes; the terminal
-            // runs the window's full width under both, as in the WebView
-            // (`TerminalPanel` is a sibling of `.main-content`).
-            // `.main-content`: the layout's inset round the panels and its
-            // gap between them (Floating Islands: 8px, 6px at the sides).
-            // `.main-content` stacks above the terminal (`position:
-            // relative; z-index: 1` in `+page.svelte`), so its islands'
-            // shadows fall over the terminal island: this column lays the
-            // terminal out last but paints it first.
+            // Lay out `tabs` above the body, but in cutout layouts paint `tabs`
+            // after the body (`flex_col_reverse`) so the glass strip's curved
+            // corner wraps (`surface_radius`) draw cleanly over the frame's
+            // top corners.
             .child(
                 div()
                     .flex()
-                    .flex_col_reverse()
+                    .when(lt.cutout.is_some(), |d| d.flex_col_reverse())
+                    .when(lt.cutout.is_none(), |d| d.flex_col())
                     .flex_1()
                     .min_h_0()
-                    .children(terminal)
+                    .when(lt.cutout.is_none(), |d| d.children(tabs.take()))
                     .child(
                         div()
-                            .id("main-content")
-                            .test_support()
                             .flex()
+                            .flex_col_reverse()
                             .flex_1()
                             .min_h_0()
-                            .pt(tk.px(lt.inset[0]))
-                            .pr(tk.px(lt.inset[1]))
-                            .pb(tk.px(lt.inset[2]))
-                            .pl(tk.px(lt.inset[3]))
-                            .gap(tk.px(lt.gap))
-                            .children(sidebar_el)
-                            .child(body),
-                    ),
+                            .children(terminal)
+                            .child(
+                                div()
+                                    .id("main-content")
+                                    .test_support()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .map(|d| match lt.cutout {
+                                        Some(c) => d
+                                            .border_t(tk.px(lt.inset[0]))
+                                            .border_r(tk.px(lt.inset[1]))
+                                            .when(!has_terminal, |d| d.border_b(tk.px(lt.inset[2])))
+                                            .border_l(tk.px(lt.inset[3]))
+                                            .rounded_tl(frame_top[0])
+                                            .rounded_tr(frame_top[1])
+                                            .when(!has_terminal, |d| {
+                                                d.rounded_bl(frame_bottom[0])
+                                                    .rounded_br(frame_bottom[1])
+                                            })
+                                            .border_color(theme::hsla(c.frame)),
+                                        None => d
+                                            .pt(tk.px(lt.inset[0]))
+                                            .pr(tk.px(lt.inset[1]))
+                                            .pb(tk.px(lt.inset[2]))
+                                            .pl(tk.px(lt.inset[3]))
+                                            .gap(tk.px(lt.gap)),
+                                    })
+                                    .children(frame_drag)
+                                    .children(sidebar_el)
+                                    .children(sidebar_gap)
+                                    .child(body),
+                            ),
+                    )
+                    .when(lt.cutout.is_some(), |d| d.children(tabs)),
             )
             .children(picker_footer)
             .children(status)

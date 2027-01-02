@@ -19,6 +19,7 @@ import { startExternalJobProbe } from "./external-job-probe";
 import { startVideoPreviewProbe } from "./video-preview-probe";
 import { startFileHistoryProbe } from "./file-history-probe";
 import { startFileMutationProbe } from "./file-mutation-probe";
+import { startFileSessionProbe } from "./file-session-probe";
 import { childReadyKey, WARM_READY_PREFIX, windowOperationHandlers, type WindowOperationRequest } from "./window-operations";
 
 /** Called with the actual page-session lifetime before its first native listing. */
@@ -28,6 +29,7 @@ export function startWindowSessionProbe(signal: AbortSignal, warmReady?: Promise
   if (signal.aborted) return;
   startVideoPreviewProbe(signal);
   startFileHistoryProbe(signal);
+  startFileSessionProbe(signal);
   startExternalJobProbe(signal);
   startDirectoryListingProbe(signal);
   startFileMutationProbe(signal);

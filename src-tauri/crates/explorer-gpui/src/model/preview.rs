@@ -100,9 +100,11 @@ pub enum PreviewContent {
     /// Source code in a language the WebView highlights
     /// (`preview-content.ts`: `kind: "code"`), monospace in the
     /// highlighter's palette. `tokens` is one entry per line of `text`,
-    /// `None` when syntect has no grammar for `language`.
+    /// `None` when syntect has no grammar for `language`. `sections` are the
+    /// line ranges the reader can close.
     Code {
         text: String,
+        sections: Vec<std::ops::RangeInclusive<usize>>,
         language: &'static str,
         tokens: Option<Vec<crate::domain::syntax::LineTokens>>,
         truncated: Option<Truncated>,
@@ -366,6 +368,7 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
 
 fn read_content(subject: &PreviewSubject) -> PreviewContent {
     let path = wire::native(&subject.path);
+    let guessed = !crate::domain::file_types::is_text_file(&subject.name, false);
     match subject.kind() {
         PreviewKind::Directory => load_folder(&path),
         PreviewKind::Zip => load_zip(&path),
@@ -392,6 +395,9 @@ fn read_content(subject: &PreviewSubject) -> PreviewContent {
         // A larger file shows its start (#2231), except HTML: a cut
         // document loses its structure, so it stays refused.
         kind if kind.reads_text() => match read_text(&path, kind != PreviewKind::Html) {
+            // Without an extension it was only taken to be text (#2670).
+            Ok((text, _)) if guessed && text.contains('\0') => PreviewContent::Unsupported,
+            Err(_) if guessed => PreviewContent::Unsupported,
             Ok((text, cut)) => text_content(kind, &subject.name, text, cut),
             Err(message) => PreviewContent::Error(message),
         },
@@ -449,6 +455,7 @@ fn text_content(kind: PreviewKind, name: &str, text: String, cut: bool) -> Previ
     {
         PreviewContent::Code {
             tokens: crate::domain::syntax::highlight(&shown, Some(language)),
+            sections: crate::domain::text_sections::sections(&shown, language),
             text: shown,
             language,
             truncated,

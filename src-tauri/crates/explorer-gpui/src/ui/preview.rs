@@ -6,10 +6,9 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{resize_handle, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -46,7 +45,7 @@ use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::watch_slot::{self, Landing, WatchSlot};
 use gpui_kit::base::{GlobalState, TextSelection};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -59,6 +58,8 @@ mod image;
 pub mod math;
 pub mod pdf;
 pub mod picture;
+mod resize;
+mod text;
 pub mod video;
 
 pub(super) use card::large_card;
@@ -156,6 +157,8 @@ pub struct PreviewView {
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
+    /// The closed sections of the text shown, by their opening line.
+    closed_sections: HashSet<usize>,
     fullscreen: bool,
     /// Fullscreen is drawn as a large card over the window, not all of it
     /// (#2435). Only while fullscreen, or about to be.
@@ -316,6 +319,7 @@ impl PreviewView {
             load_task: None,
             rendition_task: None,
             generation: 0,
+            closed_sections: HashSet::new(),
             fullscreen: false,
             modal: false,
             expanded: false,
@@ -932,6 +936,7 @@ impl PreviewView {
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
+                    this.closed_sections.clear();
                     this.remember(Some(max_edge), cx);
                     this.track_drawn(cx);
                     this.watch_folder(cx);
@@ -1556,79 +1561,6 @@ impl PreviewView {
         } else {
             d
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_text(
-        &self,
-        text: &str,
-        tokens: Option<&[crate::domain::syntax::LineTokens]>,
-        code: bool,
-        gutter: bool,
-        font: f32,
-        tk: &Tokens,
-        cx: &App,
-    ) -> AnyElement {
-        let dark = tk.t.dark;
-        let color = if code {
-            crate::ui::theme::hsla(crate::domain::syntax::TokenKind::Plain.color(dark))
-        } else {
-            tk.c(|t| t.text_secondary)
-        };
-        let line_h = tk.px(font * TEXT_LINE_HEIGHT);
-        div()
-            .id(if code { "preview-code" } else { "preview-text" })
-            .test_support()
-            .size_full()
-            .map(|d| match code {
-                // As wide as its longest line, and no shorter than the box.
-                true => d.flex().items_start().overflow_scroll(),
-                false => d.overflow_y_scroll(),
-            })
-            .track_scroll(&self.text_scroll)
-            .map(|d| Self::text_padding(d, gutter, tk))
-            .font_family(crate::ui::theme::mono_stack(
-                crate::ui::theme::MonoStack::Preview,
-                cx,
-            ))
-            .font_features(crate::ui::theme::no_ligatures())
-            .word_break(gpui_kit::WordBreak::BreakAll)
-            .text_size(tk.text_px(font))
-            .line_height(line_h)
-            .text_color(color)
-            .child(
-                div()
-                    .map(|d| {
-                        if code {
-                            d.flex_none().min_w_full()
-                        } else {
-                            d.w_full()
-                        }
-                    })
-                    .children(text.split('\n').enumerate().map(|(i, line)| {
-                        let styled = StyledText::new(SharedString::from(line.to_string()));
-                        let styled = match tokens.and_then(|t| t.get(i)) {
-                            Some(runs) => {
-                                styled.with_highlights(markdown::line_highlights(runs, dark))
-                            }
-                            None => styled,
-                        };
-                        div()
-                            .id(("preview-line", i))
-                            .test_support()
-                            .w_full()
-                            .min_h(line_h)
-                            .map(|d| {
-                                if code {
-                                    d.whitespace_nowrap()
-                                } else {
-                                    d.whitespace_normal()
-                                }
-                            })
-                            .child(styled.test_text(line.to_string()))
-                    })),
-            )
-            .into_any_element()
     }
 
     /// A Markdown document under its frontmatter properties panel
@@ -2287,10 +2219,19 @@ impl PreviewView {
                         self.render_markdown(properties, view, gutter, font, tk)
                     }
                     (PreviewContent::Text { text, .. }, _) => {
-                        self.render_text(text, None, false, gutter, font, tk, cx)
+                        self.render_text(text, None, None, gutter, font, tk, cx)
                     }
-                    (PreviewContent::Code { text, tokens, .. }, _) => {
-                        self.render_text(text, tokens.as_deref(), true, gutter, font, tk, cx)
+                    (
+                        PreviewContent::Code {
+                            text,
+                            tokens,
+                            sections,
+                            ..
+                        },
+                        _,
+                    ) => {
+                        let tokens = tokens.as_deref();
+                        self.render_text(text, tokens, Some(sections), gutter, font, tk, cx)
                     }
                     _ => Empty.into_any_element(),
                 };
@@ -2573,7 +2514,8 @@ impl PreviewView {
             };
             crate::domain::preview::vertical_header_limit(f32::from(frame) / tk.scale.max(0.01))
         });
-        let header = show_info
+        let header_in_notch = self.header_in_notch(window, cx);
+        let header = (show_info && !header_in_notch)
             .then(|| self.render_header(row_limit, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
@@ -2619,6 +2561,7 @@ impl PreviewView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .when(header_in_notch, |d| d.pt(tk.px(8.)))
             .map(|d| {
                 if self.fullscreen {
                     // `.preview-pane.fullscreen`: an opaque backdrop over the
@@ -2742,21 +2685,10 @@ impl PreviewView {
     ) -> AnyElement {
         let tk = Tokens::in_window(window, cx);
         let lt = crate::ui::layout::tokens(window, cx);
-        let (axis, edge) = match position {
-            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
-            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
-            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
-        };
-        let on_axis = move |p: Point<Pixels>| -> f32 {
-            f32::from(match position {
-                DockPosition::Right => p.x,
-                DockPosition::Bottom | DockPosition::Top => p.y,
-            })
-        };
         let frame_bounds = self.frame_bounds.clone();
         // A bottom dock's separator is on the same edge.
         let below = match position {
-            DockPosition::Bottom => crate::ui::layout::RESIZE_HIT - lt.resize.outward,
+            DockPosition::Bottom => lt.resize.inward(),
             DockPosition::Right | DockPosition::Top => 0.0,
         };
         let move_handle = self.move_handle(tk.px(below.max(2.0)), &tk);
@@ -2799,51 +2731,6 @@ impl PreviewView {
             )
             .child(inner)
             .children(move_handle)
-            .child(
-                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
-                    .inside(edge)
-                    .with_appearance(crate::ui::layout::edge_handle(
-                        &lt.resize,
-                        &tk,
-                        crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
-                        self.resize_hover.lit(),
-                    ))
-                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        this.resize_hover.set(*over, |p| &mut p.resize_hover, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            // The separator's own press: never the pane's
-                            // double-click fullscreen gesture, and it leaves
-                            // the keyboard where it was (`startResize`
-                            // prevents the pointerdown's default, so the
-                            // browser does not focus the separator).
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            if e.click_count > 1 {
-                                return;
-                            }
-                            let scale = Tokens::get(cx).scale;
-                            let rendered = this.frame_bounds.get().map(|b| {
-                                f32::from(match position {
-                                    DockPosition::Right => b.size.width,
-                                    _ => b.size.height,
-                                }) / scale
-                            });
-                            let source = dock_source(&AppState::get(cx).settings, position);
-                            this.resize_viewport = Some(window.viewport_size());
-                            if let Some(commit) =
-                                this.resize
-                                    .start(on_axis(e.position), scale, rendered, &source)
-                            {
-                                save_dock_size(commit, cx);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-            )
             .on_drag_move::<PreviewResize>(cx.listener(
                 move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
                     // The button is no longer held: its release was missed
@@ -2853,7 +2740,8 @@ impl PreviewView {
                         return;
                     }
                     let source = dock_source(&AppState::get(cx).settings, position);
-                    this.resize.drag(on_axis(e.event.position), &source);
+                    this.resize
+                        .drag(Self::resize_at(position, e.event.position), &source);
                     cx.notify();
                 },
             ))

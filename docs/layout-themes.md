@@ -15,6 +15,7 @@ These layouts are built in:
 | Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted Details row selection (List entries, peek cards included, and tiles are ruled instead: inverted, separate List cells read as black blocks). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
 | Terminal | `terminal` | The native app only, where it replaces Hairline Ledger (a saved `hairline-ledger` loads as Terminal; the browser demo keeps the old layout, #2362). Panels are 1px frames with their titles set in the border, the focused pane's in the accent; everything is in the system's monospace, icons are outlines, a selection is a solid accent bar, and the status bar shows key hints. A Background Image shows behind every panel. |
 | Bevel | `bevel` | The native app only (#2388): a 90s desktop. Every panel, button, field, menu, tab and scrollbar has a two-pixel lit and shaded edge mixed from the colour theme's own surfaces, panels have title bars (the focused one's in the accent), scrollbars have arrow buttons, and nothing is rounded, translucent or shadowed, so a Background Image does not show. Suggests the Pixel icons while Icon Theme follows the colour theme. Works with any colour theme; **Classic** is the grey and navy it was drawn for. |
+| Frame | `frame` | The native app only (#2628): one solid window frame with rounded glass openings cut into it. Every pane, Miller column, preview, terminal and source control panel is its own opening with a thin light rim and soft inner shadow (the focused pane's glass is more solid). The address bar (or folder title when hidden), preview header, single-tab window controls and focused pane's status bar sit in rounded notches cut out of the openings' corners, and tabs sit on a glass strip along the top with the active tab rising out of the solid frame. A Background Image shows through the openings and the strip. Works with any colour theme, light or dark. |
 
 Choose one in **Settings → Appearance → Layout**, with **Switch Layout...** in the
 command palette (live preview while you move through the list), or with
@@ -67,7 +68,7 @@ An optional leading comment names the layout:
 | --- | --- |
 | `@name` | Name shown in the selector. Defaults to the file name in title case (`dense-grid.css` → "Dense Grid"). |
 | `@description` | Shown in the layout picker. |
-| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), or `terminal` or `bevel` (native app only). The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
+| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), or `terminal`, `bevel` or `frame` (native app only). The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
 
 `@extends floating-islands` also takes the Floating Islands *arrangement*:
 the sidebar lies on the window body, the active tab's surface; a lone pane's
@@ -106,6 +107,13 @@ variables keep the Default value shown.
 | `--layout-frame-title` | the frame's colour | Native app only: the titles' colour. |
 | `--layout-title-raise` | `0px` | Native app only: how far a pane's top left corner rises round its folder title (Show Folder Title). At `0px` the title is the pane's first line instead. A layout with a `--layout-frame` titles its panes itself. |
 | `--layout-status-hints` | `off` | Native app only: `on` puts key hints in the status bar. |
+| `--layout-place-address-bar` | `row` | Native app only: `notch` puts each pane's address bar in a top-left cutout notch. |
+| `--layout-place-pane-title` | `edge` | Native app only: `notch` puts a hidden-address-bar folder title in the top-left cutout notch. |
+| `--layout-place-preview-header` | `inside` | Native app only: `notch` puts the preview's filename and type badge in a top-left cutout notch. |
+| `--layout-place-status-bar` | `bottom` | Native app only: `notch` moves the status bar into a bottom-right notch on the focused pane. |
+| `--layout-place-single-tab-controls` | `titlebar` | Native app only: `notch` hides the tab strip for a lone tab and puts window controls in the top-right notch. |
+| `--layout-tab-strip-extent` | `full` | Native app only: `tight` ends the glass tab strip after `+` when window controls are off and the window is translucent. |
+| `--layout-cutout-*` | none | Native app only: solid frame surface (`frame`), focused/unfocused opening fills (`fill-focused`, `fill-unfocused`), rim line (`edge`, `edge-width`), inner shadow (`shadow`, `shadow-blur`, `shadow-dy`), radii (`window-radius`, `surface-radius`, `opening-radius`, `notch-outer-radius`, `notch-inner-radius`), notch heights (`notch-height`, `title-notch-height` for a folder's title alone, `status-notch-height`) and glass tab strip geometry (`tab-raise`, `tab-radius`, `tab-fillet`, `strip-fill`). |
 | `--layout-sidebar-dividers` | drawn | Native app only: `none` drops the rules between sidebar sections. |
 | `--layout-radius` | `0px` | Corner radius of the sidebar, pane area, preview island. |
 | `--layout-border` | `none` | Border of those panels (any `border` value). |

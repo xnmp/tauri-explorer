@@ -83,6 +83,8 @@ const REACH: f32 = 12.0;
 /// What the drag in flight opens there.
 enum Dragged {
     Folder(String),
+    /// A drive to mount first, by its device id.
+    Unmounted(String),
     Tab(u64),
     Pane(PaneId),
     /// A pane of another window.
@@ -160,8 +162,12 @@ impl WorkspaceView {
     fn opens_in_pane(&self, cx: &Context<Self>) -> Option<(Dragged, Middle)> {
         if let Some(d) = cx.active_drag_value::<BookmarkDrag>() {
             // A bookmark folder is no place to open.
-            return (d.source == cx.weak_entity() && d.row != RowDrag::Folder)
-                .then(|| (Dragged::Folder(d.path.clone()), Middle::Splits));
+            let opens = match d.row {
+                RowDrag::Folder => return None,
+                RowDrag::Unmounted => Dragged::Unmounted,
+                _ => Dragged::Folder,
+            };
+            return (d.source == cx.weak_entity()).then(|| (opens(d.path.clone()), Middle::Splits));
         }
         if let Some(d) = cx.active_drag_value::<EntryDrag>() {
             let folder = d.lone_folder().filter(|_| d.client == self.client)?;
@@ -215,7 +221,7 @@ impl WorkspaceView {
         }
         let reach = match dragged {
             Dragged::Pane(_) | Dragged::Arriving(_) => REACH * tk.scale,
-            Dragged::Folder(_) | Dragged::Tab(_) => 0.,
+            Dragged::Folder(_) | Dragged::Unmounted(_) | Dragged::Tab(_) => 0.,
         };
         let (under, point) = self.pane_drop.pane_at(point, reach)?;
         if self.dialog_pane(cx) == Some(under) {
@@ -238,7 +244,7 @@ impl WorkspaceView {
         let dragged = pane_drop::Dragged {
             moved: match dragged {
                 Dragged::Pane(pane) => Some(pane),
-                Dragged::Folder(_) | Dragged::Tab(_) | Dragged::Arriving(_) => None,
+                _ => None,
             },
             middle,
         };
@@ -272,7 +278,7 @@ impl WorkspaceView {
             Dragged::Folder(path) => wire::native(&path),
             Dragged::Tab(id) => folder(self.model.tabs()[self.model.tab_by_id(id)?].active)?,
             Dragged::Pane(pane) => folder(pane)?,
-            Dragged::Arriving(_) => return None,
+            Dragged::Unmounted(_) | Dragged::Arriving(_) => return None,
         };
         let into = folder(under)?;
         if linkable(std::slice::from_ref(&target), &into).is_empty() {
@@ -543,6 +549,15 @@ impl WorkspaceView {
         match dragged {
             Dragged::Folder(path) => {
                 self.split_at(beside.under, &beside.panes, &path, side, window, cx)
+            }
+            // The panes may be gone, or in a tab behind, once it is mounted.
+            Dragged::Unmounted(device) => {
+                self.mount_drive(&device, window, cx, move |ws, path, window, cx| {
+                    let shown = ws.model.active_tab().panes();
+                    if beside.panes.iter().all(|p| shown.contains(p)) {
+                        ws.split_at(beside.under, &beside.panes, &path, side, window, cx);
+                    }
+                })
             }
             Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, side, window, cx),
             Dragged::Arriving(tab) => {

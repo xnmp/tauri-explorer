@@ -15,6 +15,7 @@ pub mod cheatsheet;
 pub mod clip;
 pub mod clipboard;
 pub mod content_search;
+pub mod cutout;
 pub mod dialogs;
 pub mod drives;
 pub mod field;
@@ -51,6 +52,7 @@ pub mod plugins_dialog;
 #[cfg(target_os = "linux")]
 pub mod portal;
 pub mod preview;
+pub mod raster_cache;
 pub mod report;
 pub mod resolutions;
 pub mod scm;
@@ -275,6 +277,19 @@ fn watch_settings(cx: &mut App) {
 /// frame draws.
 pub fn redraw_after_frame(window: &Window) {
     window.on_next_frame(|window, _| window.refresh());
+}
+
+/// Keeps a measured width in design pixels, drawing again when it changed.
+pub fn record_width(
+    cell: &std::cell::Cell<f32>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    scale: f32,
+    window: &mut Window,
+) {
+    let width = f32::from(bounds.size.width) / scale;
+    if cell.replace(width) != width {
+        redraw_after_frame(window);
+    }
 }
 
 /// The options every explorer window is built with. As in the WebView

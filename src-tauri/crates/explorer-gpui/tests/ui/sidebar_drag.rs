@@ -501,11 +501,12 @@ fn a_recent_folder_pins_on_bookmarks_and_never_moves(cx: &mut TestAppContext) {
 }
 
 /// A system folder, a mounted drive and the Recycle Bin drag to a pane like
-/// any bookmark (#2401), and do nothing on Bookmarks.
+/// any bookmark (#2401), and do nothing on Bookmarks. A drive that is not
+/// mounted is mounted by the drop (#2679).
 #[gpui_kit::test]
 fn every_sidebar_place_opens_in_a_pane_and_never_pins(cx: &mut TestAppContext) {
     use explorer_gpui::model::trash::LOCATION;
-    for place in ["Downloads", "Recycle Bin", "Google Drive"] {
+    for place in ["Downloads", "Recycle Bin", "Google Drive", "USB Stick"] {
         let fx = fixture(cx, 240., 100.);
         let cloud = wire(&fx.root.join("delta"));
         cx.update(|cx| {
@@ -519,10 +520,24 @@ fn every_sidebar_place_opens_in_a_pane_and_never_pins(cx: &mut TestAppContext) {
                 detail: None,
                 provider: Some(CloudProvider::GoogleDrive),
             });
+            state.drives.push(Drive {
+                name: "USB Stick".into(),
+                path: None,
+                device_id: Some("usb".into()),
+                kind: DriveKind::Removable,
+                detail: None,
+                provider: None,
+            });
+            let folder = cloud.clone();
+            state.drive_mounter = Rc::new(move |device| {
+                assert_eq!(device, "usb");
+                Box::pin(std::future::ready(Ok(folder.clone())))
+            });
             cx.refresh_windows();
         });
         settle(cx, &fx);
         let (id, folder) = match place {
+            "USB Stick" => ("side-Removable Drives-0".to_string(), cloud),
             "Downloads" => (row(cx, &fx, place), wire(&fx.root.join(place))),
             "Recycle Bin" => (row(cx, &fx, place), LOCATION.to_string()),
             _ => ("side-Cloud & Remote-0".to_string(), cloud),
@@ -559,6 +574,44 @@ fn opens_in_a_pane_and_never_pins(cx: &mut TestAppContext, fx: &Fixture, id: &st
     });
     assert_eq!(opened, folder, "in a new pane");
     assert_eq!(bookmarks(cx), before);
+}
+
+/// #2679: with its tab behind another by the time the drive is mounted, a
+/// drop opens nothing.
+#[gpui_kit::test]
+fn a_drive_dropped_on_a_tab_since_left_opens_no_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let (mounted, gate) = futures::channel::oneshot::channel::<String>();
+    let gate = Rc::new(std::cell::RefCell::new(Some(gate)));
+    cx.update(|cx| {
+        let state = cx.global_mut::<AppState>();
+        state.drives.push(Drive {
+            name: "USB Stick".into(),
+            path: None,
+            device_id: Some("usb".into()),
+            kind: DriveKind::Removable,
+            detail: None,
+            provider: None,
+        });
+        state.drive_mounter = Rc::new(move |_| {
+            let gate = gate.borrow_mut().take().expect("one mount");
+            Box::pin(async move { gate.await.map_err(|e| e.to_string()) })
+        });
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    let from = at(cx, &fx, "side-Removable Drives-0").center();
+    let pane = grab(at(cx, &fx, &entry(&fx, "alpha")));
+    hold(cx, &fx, from, pane);
+    release(cx, &fx, pane);
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::NewTab));
+    settle(cx, &fx);
+    mounted.send(wire(&fx.root.join("delta"))).unwrap();
+    settle(cx, &fx);
+    let path = (fx.ws).read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_ne!(path, wire(&fx.root.join("delta")));
 }
 
 /// The Bookmarks section stays clean while its drop feedback shows, at

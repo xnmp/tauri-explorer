@@ -16,14 +16,14 @@ interface SessionResult {
 async function operation<T>(op: string, args: Record<string, unknown>): Promise<T> {
   const token = crypto.randomUUID();
   await browser.waitUntil(async () => browser.execute(() =>
-    document.documentElement.dataset.e2eRecoveryReady === "true"));
+    document.documentElement.dataset.e2eSessionReady === "true"));
   await browser.execute((detail) => {
-    window.dispatchEvent(new CustomEvent("e2e-recovery-operation", { detail }));
+    window.dispatchEvent(new CustomEvent("e2e-session-operation", { detail }));
   }, { token, op, ...args });
   let response: { token?: string; result?: T; error?: string } = {};
   await browser.waitUntil(async () => {
     response = JSON.parse(await browser.execute(() =>
-      document.documentElement.dataset.e2eRecoveryResult ?? "{}"));
+      document.documentElement.dataset.e2eSessionResult ?? "{}"));
     return response.token === token;
   }, { timeout: 20_000, timeoutMsg: `${op} did not settle` });
   if (response.error) throw new Error(response.error);

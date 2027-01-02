@@ -104,16 +104,24 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
     static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
     static NO: OnceLock<SafeCursor> = OnceLock::new();
     // explorer-gpui patch: `move` is the four-way arrow, as in Chromium and
-    // Firefox. Windows has no system zoom cursor, so they are drawn (#2270).
+    // Firefox. Windows has no system zoom or grab cursors, so they are drawn
+    // (#2270, #2672).
     static SIZEALL: OnceLock<SafeCursor> = OnceLock::new();
     static ZOOM_IN: OnceLock<Option<SafeCursor>> = OnceLock::new();
     static ZOOM_OUT: OnceLock<Option<SafeCursor>> = OnceLock::new();
-    let zoom = match style {
-        CursorStyle::ZoomIn => *ZOOM_IN.get_or_init(|| zoom_cursor(true)),
-        CursorStyle::ZoomOut => *ZOOM_OUT.get_or_init(|| zoom_cursor(false)),
+    static GRAB: OnceLock<Option<SafeCursor>> = OnceLock::new();
+    static GRABBING: OnceLock<Option<SafeCursor>> = OnceLock::new();
+    use crate::zoom_cursor::{draw, draw_hand};
+    let drawn = match style {
+        CursorStyle::ZoomIn => *ZOOM_IN.get_or_init(|| drawn_cursor(|side| draw(side, true))),
+        CursorStyle::ZoomOut => *ZOOM_OUT.get_or_init(|| drawn_cursor(|side| draw(side, false))),
+        CursorStyle::OpenHand => *GRAB.get_or_init(|| drawn_cursor(|side| draw_hand(side, false))),
+        CursorStyle::ClosedHand => {
+            *GRABBING.get_or_init(|| drawn_cursor(|side| draw_hand(side, true)))
+        }
         _ => None,
     };
-    if let Some(cursor) = zoom {
+    if let Some(cursor) = drawn {
         return Some(*cursor);
     }
     let (lock, name) = match style {
@@ -147,12 +155,12 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
     )
 }
 
-/// explorer-gpui patch (#2270): the drawn magnifying glass at the system's
-/// cursor size. `None` leaves the arrow.
-fn zoom_cursor(zoom_in: bool) -> Option<SafeCursor> {
+/// explorer-gpui patch (#2270): a cursor drawn at the size of the system's.
+/// `None` leaves the arrow.
+fn drawn_cursor(draw: impl Fn(u32) -> crate::zoom_cursor::DrawnCursor) -> Option<SafeCursor> {
     // SAFETY: reads a system metric only.
     let side = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32);
-    let picture = crate::zoom_cursor::draw(side as u32, zoom_in);
+    let picture = draw(side as u32);
     // The alpha channel is the shape; the mask is required but unused. Its
     // rows are padded to 16 bits.
     let mask_bits = vec![0u8; (side as usize).div_ceil(16) * 2 * side as usize];

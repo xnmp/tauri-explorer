@@ -156,6 +156,8 @@ pub struct ResizeHandle<T: 'static, E: 'static + Render> {
     id: ElementId,
     axis: Axis,
     edge: Option<HandleEdge>,
+    /// explorer-gpui patch: see [`Self::with_reach`].
+    reach: [Pixels; 2],
     drag: Option<(T, DragConstructor<T, E>)>,
     appearance: Option<ResizeHandleRenderer>,
     /// The band itself. Listeners a caller attaches through the interactive
@@ -170,6 +172,7 @@ impl<T: 'static, E: 'static + Render> ResizeHandle<T, E> {
         Self {
             id,
             edge: None,
+            reach: [HANDLE_PADDING; 2],
             drag: None,
             appearance: None,
             axis,
@@ -197,6 +200,13 @@ impl<T: 'static, E: 'static + Render> ResizeHandle<T, E> {
         f: impl Fn(&T, &Point<Pixels>, &mut Window, &mut App) -> Entity<E> + 'static,
     ) -> Self {
         self.drag = Some((value, Box::new(f)));
+        self
+    }
+
+    /// explorer-gpui patch: how far the band of a handle straddling its
+    /// boundary reaches before and after the line.
+    pub fn with_reach(mut self, reach: [Pixels; 2]) -> Self {
+        self.reach = reach;
         self
     }
 
@@ -265,7 +275,7 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        let neg_offset = -HANDLE_PADDING;
+        let [before, after] = self.reach;
         let axis = self.axis;
         let edge = self.edge;
         // Sizes are border-box: the extent has to name the whole band, padding
@@ -273,7 +283,7 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
         // overflows into the padding, landing wherever the padding happens to
         // push it.
         let hug_extent = HANDLE_SIZE + HANDLE_PADDING;
-        let straddle_extent = HANDLE_SIZE + HANDLE_PADDING * 2.;
+        let straddle_extent = HANDLE_SIZE + before + after;
         // The caller's listeners are already on it; what base adds is where the
         // band goes and what it holds.
         let base = std::mem::replace(&mut self.base, div());
@@ -329,21 +339,23 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                         .w_full()
                         .h(hug_extent)
                         .pb(HANDLE_PADDING),
-                    // Straddling the boundary: half the band on either side.
+                    // Straddling the boundary.
                     (None, Axis::Horizontal) => this
                         .cursor_col_resize()
                         .top_0()
-                        .left(neg_offset)
+                        .left(-before)
                         .h_full()
                         .w(straddle_extent)
-                        .px(HANDLE_PADDING),
+                        .pl(before)
+                        .pr(after),
                     (None, Axis::Vertical) => this
                         .cursor_row_resize()
-                        .top(neg_offset)
+                        .top(-before)
                         .left_0()
                         .w_full()
                         .h(straddle_extent)
-                        .py(HANDLE_PADDING),
+                        .pt(before)
+                        .pb(after),
                 })
                 .child(
                     // A renderer that declines — or is absent — leaves the

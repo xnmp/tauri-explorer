@@ -64,24 +64,6 @@ pub enum Node<T> {
 }
 
 impl<T> Node<T> {
-    /// Whether one pane alone runs along this node's whole edge facing a
-    /// divider on `axis`: its far edge when `far` (the node is before the
-    /// divider), else its near one.
-    pub fn unbroken_edge(&self, axis: Axis, far: bool) -> bool {
-        match self {
-            Node::Leaf(_) => true,
-            Node::Split {
-                axis: own,
-                first,
-                second,
-                ..
-            } => {
-                let facing = if far { second } else { first };
-                *own == axis && facing.unbroken_edge(axis, far)
-            }
-        }
-    }
-
     /// The leaves in visual order.
     pub fn leaves(&self) -> Vec<&T> {
         let mut out = Vec::new();

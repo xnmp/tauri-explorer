@@ -27,7 +27,9 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
 - Clicking an open folder in the Miller tree closes it again, and the tree's top folder
   is highlighted (#2646, #2647).
 - In a narrow pane, the Images view fits at least two wide photos side by side (#2668).
-- The strip that resizes the preview is easier to grab (#2671).
+- The strips that resize the sidebar, split panes, the preview and the terminal are
+  easier to grab. In Frame and Floating Islands the whole gap works, and its marker sits
+  in the middle (#2671, #2694).
 - When the address bar is too narrow for the whole path, it keeps the folder you are in
   and drops the ones before it (#2628).
 - Windows: the pointer turns into a hand over what can be dragged (#2672).
@@ -38,6 +40,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   right (#2677).
 - Opening a folder in place far down a list no longer scrolls back to the selected item
   (#2680).
+- `F5` works while the keyboard is in the filter or another text box, and searches again
+  (#2696).
 - A text file without an extension has a preview (#2670).
 - Linux: a removable drive that is not mounted yet can be dragged into a pane (#2679).
 - New tabs and splits follow Settings for Miller columns and the address bar instead of

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui::{Along, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Window, px};
+use gpui::{Along, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Point, Window, px};
 
 mod panel;
 mod resize_handle;
@@ -36,6 +36,9 @@ pub struct ResizableState {
     panels: Vec<ResizablePanelState>,
     sizes: Vec<Pixels>,
     resizing_panel_ix: Option<usize>,
+    /// explorer-gpui patch: where a handle was pressed, past its panel's far
+    /// edge, so the divider keeps its place under the pointer.
+    grab: Pixels,
     bounds: Bounds<Pixels>,
 }
 
@@ -46,6 +49,7 @@ impl Default for ResizableState {
             panels: vec![],
             sizes: vec![],
             resizing_panel_ix: None,
+            grab: px(0.),
             bounds: Bounds::default(),
         }
     }
@@ -333,6 +337,12 @@ impl ResizableState {
     ///
     /// This is the worker behind drag interactions and the public
     /// [`Self::resize_panel`] API.
+    /// explorer-gpui patch: the size panel `ix` takes with the pointer here.
+    fn size_at(&self, ix: usize, pointer: Point<Pixels>) -> Option<Pixels> {
+        let bounds = self.panels.get(ix)?.bounds;
+        Some((pointer - bounds.origin).along(self.axis) - self.grab)
+    }
+
     fn resize_panel_at_handle(
         &mut self,
         ix: usize,

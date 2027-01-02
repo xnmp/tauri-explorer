@@ -21,8 +21,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::*;
 
 use crate::domain::cutout_shape::{
-    plan_slices, rasterize_grip_bulge, rasterize_region, rasterize_tab_strip, GripBulge, Notch,
-    Notches, OpeningPaint, ResolvedOpening, SlicePlan, SliceRect, TabStripPaint, TabStripShape,
+    plan_slices, rasterize_region, rasterize_tab_strip, Notch, Notches, OpeningPaint,
+    ResolvedOpening, SlicePlan, SliceRect, TabStripPaint, TabStripShape,
 };
 use crate::domain::layout::{over_any, Cutout, LayoutTokens};
 use crate::domain::theme::Rgba;
@@ -115,13 +115,6 @@ enum CacheKey {
         strip_end: Option<i32>,
         paint: [Rgba; 3],
         edge_w: i32,
-        scale_milli: u32,
-    },
-    Grip {
-        bulge: [i32; 4],
-        sides: [bool; 2],
-        across: bool,
-        paint: PaintKey,
         scale_milli: u32,
     },
 }
@@ -660,79 +653,6 @@ fn paint_opening_overlay(
             }
         }
     }
-}
-
-/// The frame's bulge round a split divider's grip, filling the divider's
-/// handle. `across`: the divider is horizontal, so the bulge lies on its side.
-pub fn grip_bulge(
-    cutout: Cutout,
-    gutter: f32,
-    sides: [bool; 2],
-    across: bool,
-    zoom: f32,
-) -> Option<AnyElement> {
-    let drawn = cutout.grip_rise > 0.0 && cutout.grip_length > 0.0;
-    if !drawn || !sides.contains(&true) {
-        return None;
-    }
-    let paint = cutout.paint();
-    let bulge = GripBulge {
-        gutter,
-        rise: cutout.grip_rise,
-        len: cutout.grip_length,
-        shoulder: cutout.grip_length * 0.2,
-        sides,
-    };
-    let layer = canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let device = window.scale_factor();
-            let scale = zoom * device;
-            let run = if across {
-                bounds.size.width
-            } else {
-                bounds.size.height
-            };
-            // Too short a divider has no straight edge for the bulge.
-            if f32::from(run) / zoom < bulge.len + 4.0 * cutout.notch_height {
-                return;
-            }
-            let hundredths = |v: f32| (v * 100.0).round() as i32;
-            let key = CacheKey::Grip {
-                bulge: [bulge.gutter, bulge.rise, bulge.len, bulge.shoulder].map(hundredths),
-                sides,
-                across,
-                paint: PaintKey::from(&paint),
-                scale_milli: (scale * 1000.0).round() as u32,
-            };
-            let image = CACHE.with(|c| {
-                c.get(window, "grip", key, 4, || {
-                    let p = rasterize_grip_bulge(&bulge, &paint, scale);
-                    let (w, h) = (p.width as usize, p.height as usize);
-                    if !across {
-                        return Some((p.width, p.height, p.rgba));
-                    }
-                    // On its side: the first (left) opening is the one above.
-                    let pixel = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
-                    let turned = (0..w).flat_map(|x| (0..h).flat_map(move |y| pixel(x, y)));
-                    Some((p.height, p.width, turned.copied().collect()))
-                })
-            });
-            if let Some(image) = image {
-                let size = image.size(0).map(|v| px(i32::from(v) as f32 / device));
-                // The handle's 1px box starts on the gutter's middle.
-                let middle = if across {
-                    point(bounds.center().x, bounds.top())
-                } else {
-                    point(bounds.left(), bounds.center().y)
-                };
-                let at = Bounds::centered_at(middle, size);
-                let at = Bounds::new(snapped(at, device).origin, size);
-                let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
-            }
-        },
-    );
-    Some(layer.absolute().inset_0().into_any_element())
 }
 
 /// Paints the Frame layout's glass tab strip, rising active tab, corner wraps

@@ -139,12 +139,17 @@ impl WorkspaceView {
         frame_bottom: [Pixels; 2],
         tk: &crate::ui::theme::Tokens,
         lt: &crate::domain::layout::LayoutTokens,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.terminal.visible {
             return None;
         }
-        let (panel, _) = self.terminal.panel.as_ref()?;
+        let panel = self.terminal()?;
+        // Above the panes beside it, for both paint and the press, as the
+        // sidebar's handle is.
+        let strip =
+            deferred(panel.update(cx, |p, cx| p.resize_strip(window, cx).into_any_element()));
         let [top, right, bottom, left] = lt.terminal_margin;
         let frame = div()
             .id("terminal-island")
@@ -168,7 +173,7 @@ impl WorkspaceView {
                 lt.app.color,
                 Default::default(),
                 Default::default(),
-                panel.clone().into_any_element(),
+                panel.into_any_element(),
                 tk,
             )
             .flex_none();
@@ -185,8 +190,10 @@ impl WorkspaceView {
                     div()
                         .id("terminal-island")
                         .test_support()
+                        .relative()
                         .flex_none()
-                        .child(open),
+                        .child(open)
+                        .child(strip),
                 )
                 .into_any_element()
         } else {
@@ -199,7 +206,8 @@ impl WorkspaceView {
                     lt.app.color,
                     tk,
                 )
-                .child(panel.clone());
+                .child(panel);
+            let island = div().relative().flex_none().child(island).child(strip);
             match &lt.frame {
                 Some(frame) => {
                     let text = FrameText {

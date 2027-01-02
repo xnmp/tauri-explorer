@@ -3758,3 +3758,45 @@ fn results_follow_the_disk_and_rename_in_their_own_folder(cx: &mut TestAppContex
     settle(cx, &fx);
     assert!(rows(cx, &fx).is_empty(), "{:?}", rows(cx, &fx));
 }
+
+/// #2696: F5 from the filter box searches again, in the plain filter and in
+/// its results: what came and went since is found, in this folder and in the
+/// ones inside it.
+#[gpui_kit::test]
+fn f5_in_the_filter_searches_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, "deep");
+    assert_eq!(rows(cx, &fx), ["alpha"], "the folder a match is in");
+    std::fs::write(fx.root.join("deep-here.txt"), "").unwrap();
+    std::fs::write(fx.root.join("beta/deep-there.txt"), "").unwrap();
+    keys(cx, &fx, "f5");
+    settle(cx, &fx);
+    assert_eq!(rows(cx, &fx), ["alpha", "beta", "deep-here.txt"]);
+
+    keys(cx, &fx, RESULTS_KEY);
+    std::fs::write(fx.root.join("alpha/inner/deep-new.txt"), "").unwrap();
+    std::fs::remove_file(fx.root.join("deep-here.txt")).unwrap();
+    keys(cx, &fx, "f5");
+    settle(cx, &fx);
+    let found = rows(cx, &fx);
+    for name in [
+        "alpha/inner/deep.txt",
+        "alpha/inner/deep-new.txt",
+        "beta/deep-there.txt",
+    ] {
+        assert!(found.iter().any(|f| f == name), "{name} in {found:?}");
+    }
+    assert_eq!(found.len(), 3, "{found:?}");
+
+    // The rename box keeps F5: what is being typed there stays.
+    keys(cx, &fx, "escape escape");
+    keys(cx, &fx, "down f2");
+    keys(cx, &fx, "secondary-a");
+    cx.simulate_input(fx.handle, "ren");
+    keys(cx, &fx, "f5");
+    cx.simulate_input(fx.handle, "amed");
+    keys(cx, &fx, "enter");
+    settle(cx, &fx);
+    assert!(fx.root.join("renamed").exists(), "{:?}", rows(cx, &fx));
+}

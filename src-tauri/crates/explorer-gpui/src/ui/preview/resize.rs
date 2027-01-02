@@ -1,5 +1,8 @@
 //! The strip that resizes the docked preview.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::resize_handle;
 
 use super::*;
@@ -13,7 +16,7 @@ impl PreviewView {
         })
     }
 
-    /// The separator's grab strip, half on each side of the dock's edge
+    /// The separator's grab strip, on both sides of the dock's edge
     /// (#2671): the workspace lays it over the dock, whose own box clips what
     /// hangs out of it.
     pub fn resize_strip(
@@ -28,12 +31,16 @@ impl PreviewView {
             DockPosition::Right => Axis::Horizontal,
             DockPosition::Bottom | DockPosition::Top => Axis::Vertical,
         };
-        let border = crate::ui::layout::len(&tk, lt.preview.border.map_or(0.0, |b| b.width));
+        let border = crate::ui::layout::edge_inset(&lt.resize, lt.preview.border, &tk);
+        let dock = Rc::new(Cell::new(Size::default()));
+        let pressed = dock.clone();
+        let trailing = position == DockPosition::Top;
         let strip = resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+            .with_reach(crate::ui::layout::edge_reach(&lt.resize, trailing, &tk))
             .with_appearance(crate::ui::layout::edge_handle(
                 &lt.resize,
                 &tk,
-                position == DockPosition::Top,
+                trailing,
                 crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
                 self.resize_hover.lit(),
             ))
@@ -54,12 +61,11 @@ impl PreviewView {
                         return;
                     }
                     let scale = Tokens::get(cx).scale;
-                    let rendered = this.frame_bounds.get().map(|b| {
-                        f32::from(match position {
-                            DockPosition::Right => b.size.width,
-                            _ => b.size.height,
-                        }) / scale
-                    });
+                    let rendered = match position {
+                        DockPosition::Right => pressed.get().width,
+                        _ => pressed.get().height,
+                    };
+                    let rendered = Some(f32::from(rendered) / scale);
                     let source = dock_source(&AppState::get(cx).settings, position);
                     this.resize_viewport = Some(window.viewport_size());
                     if let Some(commit) = this.resize.start(
@@ -75,12 +81,16 @@ impl PreviewView {
             )
             .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag));
         let at = div().absolute();
-        match position {
+        let strip = match position {
             DockPosition::Right => at.top_0().bottom_0().left(border),
             DockPosition::Bottom => at.left_0().right_0().top(border),
             // The line is the dock's last pixel.
             DockPosition::Top => at.left_0().right_0().bottom(border + px(1.)),
         }
-        .child(strip)
+        .child(strip);
+        // Over the whole dock, whose size a press starts from.
+        let over = div().absolute().inset_0();
+        over.on_prepaint(move |b, _, _| dock.set(b.size))
+            .child(strip)
     }
 }

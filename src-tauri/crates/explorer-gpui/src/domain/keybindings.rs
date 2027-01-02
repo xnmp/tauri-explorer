@@ -81,11 +81,12 @@ pub const KEYPAD: &[(&str, char)] = &[
 /// Whether a key can come from a key press, so a binding on it is
 /// reachable (`"Ctrl+Foo"` is not).
 fn known_key(key: &str) -> bool {
-    let function = key
-        .strip_prefix('f')
-        .and_then(|n| n.parse::<u8>().ok())
-        .is_some_and(|n| (1..=24).contains(&n));
-    key.chars().count() == 1 || function || NAMED_KEYS.contains(&key)
+    key.chars().count() == 1 || function_key(key) || NAMED_KEYS.contains(&key)
+}
+
+fn function_key(key: &str) -> bool {
+    (key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()))
+        .is_some_and(|n| (1..=24).contains(&n))
 }
 
 /// The symbols Shift types on a US layout (`US_KEY_BY_CODE`). GPUI
@@ -445,6 +446,11 @@ pub fn types_in_fields(keys: &str, macos: bool) -> bool {
             (true, alt) => s.ctrl && alt && !s.cmd,
         }
     })
+}
+
+/// Whether `keys` starts with a function key, which no field has a use for.
+pub fn starts_with_function_key(keys: &str) -> bool {
+    parse(keys).is_some_and(|steps| function_key(&steps[0].key))
 }
 
 /// Whether `keys` starts with Alt and neither Ctrl nor Cmd: a press that a

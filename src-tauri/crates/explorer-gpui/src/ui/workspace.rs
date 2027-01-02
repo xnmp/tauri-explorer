@@ -1470,6 +1470,7 @@ impl WorkspaceView {
                 }
                 self.persist_session(cx);
             }
+            PaneEvent::Refreshed => self.rerun_ai_filter(cx),
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::PluginEffects(package, effects) => {
                 self.apply_plugin_effects(package.clone(), effects.clone(), window, cx)
@@ -3697,25 +3698,8 @@ impl WorkspaceView {
                                 .ok();
                         }
                     })
-                    .with_handle_appearance(layout::split_handle(
-                        lt,
-                        // Above a horizontal divider the focused pane's status
-                        // notch may stand where the bulge would, and below it
-                        // the address bar's does.
-                        if row {
-                            [
-                                first.unbroken_edge(*axis, true),
-                                second.unbroken_edge(*axis, false),
-                            ]
-                        } else {
-                            let broken = first.leaves().iter().any(|id| {
-                                **id == self.model.active_pane()
-                                    || self.panes[*id].read(cx).has_inline_left(cx)
-                            });
-                            [!broken && first.unbroken_edge(*axis, true), false]
-                        },
-                        tk,
-                    ))
+                    .with_handle_appearance(layout::split_handle(lt, tk))
+                    .with_handle_reach(layout::split_reach(lt, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
                         resizable_panel()
@@ -4013,42 +3997,49 @@ impl WorkspaceView {
                 )
                 .when(!self.suggestions.is_empty(), |d| {
                     d.relative().child(
-                        div().absolute().top_0().left_0().child(deferred(
-                            anchored().snap_to_window_with_margin(px(8.)).child(
-                                div()
-                                    .mt(tk.px(ab.height + 4.))
-                                    .w(tk.px(480.))
-                                    .p(tk.px(4.))
-                                    .rounded(px(8.))
-                                    .bg(tk.c(|t| t.acrylic.over(t.background)))
-                                    .border_1()
-                                    .border_color(tk.c(|t| t.divider))
-                                    .shadow_lg()
-                                    .children(self.suggestions.iter().enumerate().map(|(i, s)| {
-                                        let target = s.clone();
-                                        div()
-                                            .id(("suggestion", i))
-                                            .test_support()
-                                            .px(tk.px(8.))
-                                            .py(tk.px(4.))
-                                            .rounded(px(4.))
-                                            .text_size(tk.text_px(13.))
-                                            // `<button class="suggestion-item">`
-                                            // (`BreadcrumbAutocomplete.svelte:153`).
-                                            .letter_spacing(theme::FORM_CONTROL_TRACKING)
-                                            .when(self.suggestion == Some(i), |d| {
-                                                d.bg(tk.c(|t| t.selection().over(t.background)))
-                                            })
-                                            .hover(move |s| s.bg(hover))
-                                            .on_click(cx.listener(move |this, _, w, cx| {
-                                                let t = target.clone();
-                                                this.end_address_edit(w, cx);
-                                                this.navigate_active(&t, cx);
-                                            }))
-                                            .child(s.clone())
-                                    })),
-                            ),
-                        )),
+                        div().absolute().top_0().left_0().child(
+                            deferred(
+                                anchored().snap_to_window_with_margin(px(8.)).child(
+                                    div()
+                                        .mt(tk.px(ab.height + 4.))
+                                        .w(tk.px(480.))
+                                        .p(tk.px(4.))
+                                        .rounded(px(8.))
+                                        .bg(tk.c(|t| t.acrylic.over(t.background)))
+                                        .border_1()
+                                        .border_color(tk.c(|t| t.divider))
+                                        .shadow_lg()
+                                        .children(self.suggestions.iter().enumerate().map(
+                                            |(i, s)| {
+                                                let target = s.clone();
+                                                div()
+                                                    .id(("suggestion", i))
+                                                    .test_support()
+                                                    .px(tk.px(8.))
+                                                    .py(tk.px(4.))
+                                                    .rounded(px(4.))
+                                                    .text_size(tk.text_px(13.))
+                                                    // `<button class="suggestion-item">`
+                                                    // (`BreadcrumbAutocomplete.svelte:153`).
+                                                    .letter_spacing(theme::FORM_CONTROL_TRACKING)
+                                                    .when(self.suggestion == Some(i), |d| {
+                                                        d.bg(tk.c(|t| {
+                                                            t.selection().over(t.background)
+                                                        }))
+                                                    })
+                                                    .hover(move |s| s.bg(hover))
+                                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                                        let t = target.clone();
+                                                        this.end_address_edit(w, cx);
+                                                        this.navigate_active(&t, cx);
+                                                    }))
+                                                    .child(s.clone())
+                                            },
+                                        )),
+                                ),
+                            )
+                            .with_priority(1),
+                        ),
                     )
                 })
                 .test_support()
@@ -4919,7 +4910,7 @@ impl Render for WorkspaceView {
             true => [px(0.); 2],
             false => [radii.bottom_left, radii.bottom_right],
         };
-        let terminal = self.render_terminal(frame_bottom, &tk, &lt, cx);
+        let terminal = self.render_terminal(frame_bottom, &tk, &lt, window, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).

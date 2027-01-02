@@ -256,7 +256,7 @@ impl SidebarResize {
             .top(tk.px(r.end_inset))
             .bottom(tk.px(r.end_inset))
             .right(-outward)
-            .w(tk.px(crate::ui::layout::RESIZE_HIT))
+            .w(tk.px(r.outward + r.inward()))
             .occlude()
             .cursor(CursorStyle::ResizeColumn)
             .child(line.id("sidebar-resize-line").test_support())

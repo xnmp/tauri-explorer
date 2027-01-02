@@ -262,6 +262,8 @@ pub enum PaneEvent {
     /// A Ctrl/Cmd press toggled a row here without taking the focus: the
     /// active pane keeps it (trace-31), or takes it back if nothing held it.
     AdditivePress,
+    /// F5's read landed.
+    Refreshed,
     /// Location changed; the workspace updates titles.
     Navigated(String),
     /// A folder (wire path, as listed) loaded into the pane: the workspace
@@ -1441,6 +1443,7 @@ impl PaneView {
             OnLanding::Entered(text) => cx.emit(PaneEvent::Toast(ToastKind::Info, text)),
             // A failed read shows its error in the pane.
             OnLanding::Refreshed if read => {
+                cx.emit(PaneEvent::Refreshed);
                 let text = if unchanged {
                     "Already up to date"
                 } else {

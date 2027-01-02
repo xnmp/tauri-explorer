@@ -31,7 +31,6 @@
   --layout-place-single-tab-controls: notch;
   --layout-tab-strip-extent: tight;
   --layout-crumb-active-pill: focused;
-  --layout-split-grip-style: dots;
 
   /* The frame: solid, a shade off the theme's base. */
   --layout-cutout-frame: light-dark(
@@ -74,10 +73,6 @@
   --layout-cutout-shadow-blur: 14px;
   --layout-cutout-shadow-dy: 2px;
 
-  /* The frame swells round a split divider's grip. */
-  --layout-cutout-grip-rise: 8px;
-  --layout-cutout-grip-length: 78px;
-
   /* Cutout geometry radii and notch heights (app scale ≈ mock / 1.2). */
   --layout-cutout-window-radius: 22px;
   --layout-cutout-surface-radius: 16px;
@@ -96,7 +91,6 @@
   --layout-sidebar-dividers: none;
 
   --resize-line: transparent;
-  --resize-outward: 7px;
   --miller-bg: transparent;
   --scm-panel-surface: transparent;
   --breadcrumb-bg: transparent;
@@ -115,7 +109,6 @@
   --layout-inset: 10px;
   --pane-divider-size: 12px;
   --layout-cutout-opening-radius: 12px;
-  --layout-cutout-grip-rise: 6px;
   --layout-cutout-notch-outer-radius: 10px;
   --layout-cutout-notch-inner-radius: 12px;
   --layout-cutout-notch-height: 32px;
@@ -286,24 +279,45 @@
   outline-offset: -3px;
 }
 
-/* Split divider: 4-dot grip centred in the solid frame gutter. */
+/* The gaps in the frame are the resize handles, as in Floating Islands: a
+   capsule in the gap's middle, on hover and while dragging only. */
+:root [data-region="resize-handle"] {
+  --resize-outward: var(--layout-gap);
+  --girth: 3px;
+  --grip-at: calc(var(--layout-gap) / 2 - var(--girth) / 2);
+}
+
+:root [data-region="resize-handle"]::before {
+  --len: 24px;
+}
+
+:root [data-region="resize-handle"][data-dragging]::before {
+  --len: 48px;
+}
+
+:root [data-region="resize-handle"]:is(:hover, :focus-visible)::before {
+  background: var(--text-tertiary);
+}
+
+:root [data-region="resize-handle"][data-dragging]::before {
+  background: var(--accent);
+}
+
 :root [data-region="split-divider"]::before {
   display: none;
 }
 
 :root [data-region="split-grip"] {
   display: block;
+  opacity: 0;
+}
+
+:root [data-region="split-divider"]:is(:hover, :focus-visible) [data-region="split-grip"] {
   opacity: 1;
-  background: color-mix(in srgb, var(--text-primary) 26%, transparent);
-  width: 4px;
-  height: 24px;
 }
 
-:root [data-region="split-grip"]:hover {
-  background: color-mix(in srgb, var(--text-primary) 50%, transparent);
-}
-
-:root [data-region="split-grip"][data-dragging] {
+:root [data-region="split-divider"][data-dragging] [data-region="split-grip"] {
+  opacity: 1;
   background: var(--accent);
 }
 

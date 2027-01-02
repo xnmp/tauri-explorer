@@ -137,7 +137,8 @@ impl WorkspaceView {
             let strip = |p: &mut PreviewView, cx: &mut Context<_>| {
                 p.resize_strip(position, window, cx).into_any_element()
             };
-            self.preview.update(cx, strip)
+            // Above the panes beside it, as the sidebar's handle is.
+            deferred(self.preview.update(cx, strip))
         });
         let slot = place(div()).relative().child(slot).children(strip);
         let files = if position.is_vertical() {

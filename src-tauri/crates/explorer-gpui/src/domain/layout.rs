@@ -778,10 +778,6 @@ pub struct Cutout {
     pub tab_radius: f32,
     pub tab_fillet: f32,
     pub strip_fill: Rgba,
-    /// The frame's bulge round a split divider's grip: how far it reaches into
-    /// the openings, and its length along the divider.
-    pub grip_rise: f32,
-    pub grip_length: f32,
 }
 
 impl Cutout {
@@ -1036,6 +1032,21 @@ pub struct ResizeHandle {
     pub grip: Option<Grip>,
 }
 
+/// `--resize-hit`: the least a resize handle's strip is across.
+pub const RESIZE_HIT: f32 = 10.0;
+
+impl ResizeHandle {
+    /// How far the strip lies over its own panel, past the `outward` reach.
+    pub fn inward(&self) -> f32 {
+        (RESIZE_HIT - self.outward).max(4.0)
+    }
+
+    /// From the panel's edge out to the middle of the grip.
+    pub fn grip_reach(&self, grip: &Grip) -> f32 {
+        self.outward - grip.at - grip.girth / 2.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grip {
     pub girth: f32,
@@ -1071,8 +1082,6 @@ pub struct SplitGrip {
     pub girth: f32,
     pub len: f32,
     pub drag_len: f32,
-    /// Draw four centred dots instead of a solid capsule (`--layout-split-grip-style: dots`).
-    pub dots: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2068,9 +2077,6 @@ impl LayoutTokens {
                     girth,
                     len,
                     drag_len,
-                    dots: r
-                        .var("layout-split-grip-style")
-                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("dots")),
                 }),
             }
         };
@@ -2104,8 +2110,6 @@ impl LayoutTokens {
                 strip_fill: r
                     .var_color("layout-cutout-strip-fill")
                     .unwrap_or(frame_color),
-                grip_rise: r.var_px("layout-cutout-grip-rise").unwrap_or(0.0),
-                grip_length: r.var_px("layout-cutout-grip-length").unwrap_or(0.0),
             });
         let var_eq = |name: &str, want: &str| {
             // Only a cutout has notches to put them in.
@@ -2651,7 +2655,6 @@ mod tests {
                 girth: 3.0,
                 len: 24.0,
                 drag_len: 48.0,
-                dots: false,
             })
         );
         // The terminal counter-zooms (#419): its outline and shadows stay
@@ -3416,7 +3419,16 @@ mod tests {
         assert_eq!(light.pane_divider, 16.0);
         assert_eq!(light.inset, [14.0; 4]);
         assert!(light.address_bar.active_crumb_pill);
-        assert!(light.split_divider.grip.as_ref().is_some_and(|g| g.dots));
+        // The gaps are the resize handles, as Floating Islands': nothing at
+        // rest, a capsule in the gap's middle when hot (#2694).
+        let islands = tokens(FLOATING_ISLANDS_ID, "light", CTX);
+        assert_eq!(light.split_divider, islands.split_divider);
+        let at = |gap: f32, of: &LayoutTokens| {
+            let grip = of.resize.grip.clone().map(|g| Grip { at: gap, ..g });
+            (of.resize.outward, of.resize.rest.3, grip)
+        };
+        assert_eq!(at(5.5, &light), (14.0, 0, light.resize.grip.clone()));
+        assert_eq!(at(0.0, &light).2, at(0.0, &islands).2);
         assert_eq!(light.placement.address_bar, AddressBarPlace::TopLeftNotch);
         assert_eq!(light.placement.pane_title, PaneTitlePlace::TopLeftNotch);
         assert_eq!(

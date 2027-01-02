@@ -16,12 +16,10 @@
 
 use crate::domain::theme::Rgba;
 
-mod grip;
 mod raster;
 mod slices;
 mod tab_strip;
 
-pub use grip::{rasterize_grip_bulge, GripBulge};
 pub use raster::rasterize_region;
 pub use slices::{plan_slices, SlicePlan, SliceRect};
 pub use tab_strip::{rasterize_tab_strip, tab_in_view, TabStripPaint, TabStripShape};
@@ -807,36 +805,6 @@ mod tests {
                 assert!((device - device.round()).abs() < 0.01, "{scale}: {device}");
             }
         }
-    }
-
-    #[test]
-    fn a_grip_bulge_reaches_only_into_the_sides_it_may() {
-        let paint = OpeningPaint {
-            frame: Rgba(240, 244, 248, 255),
-            edge: Rgba(255, 255, 255, 200),
-            edge_width: 1.5,
-            shadow: Rgba(20, 30, 50, 40),
-            shadow_blur: 10.0,
-            shadow_dy: 2.0,
-        };
-        let bulge = GripBulge {
-            gutter: 16.0,
-            rise: 8.0,
-            len: 76.0,
-            shoulder: 14.0,
-            sides: [true, false],
-        };
-        let px = rasterize_grip_bulge(&bulge, &paint, 1.0);
-        let mid = px.width / 2;
-        // Level with the grip, the frame covers `rise` of the left opening,
-        // then its edge line; the right opening is untouched.
-        assert_eq!(px.at(mid - 8 - 4, 38), paint.frame);
-        assert_eq!(px.at(mid - 8 - 9, 38), paint.edge);
-        assert_eq!(px.at(mid + 8 + 4, 38).3, 0);
-        // The ends meet the straight edge: nothing of the frame is left.
-        assert_eq!(px.at(mid - 8 - 4, 0).3, 0);
-        // The gutter is the frame's own.
-        assert_eq!(px.at(mid, 38).3, 0);
     }
 
     #[test]

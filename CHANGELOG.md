@@ -2,6 +2,47 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.62.0 — 2027-01-02
+
+A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
+
+### Added
+
+- **Frame**, a new layout: one solid window frame with the files, sidebar, preview and
+  tabs cut into it. Choose it with **Switch Layout…** (#2628).
+- Miller Folder Peek is a setting of its own, apart from Folder Peek, and a palette
+  command turns it on and off. Right-click a folder in the tree and choose
+  **What's This?** to learn what it is (#2645, #2667).
+
+### Changed
+
+- The sidebar's icons take their colours from the colour theme and their style from the
+  icon theme (#2650).
+- Floating Islands: in a split view the unfocused pane has a clearer outline, and the
+  focused one a sharper edge (#2675).
+- Clicking an open folder in the Miller tree closes it again, and the tree's top folder
+  is highlighted (#2646, #2647).
+- In a narrow pane, the Images view fits at least two wide photos side by side (#2668).
+- The strip that resizes the preview is easier to grab (#2671).
+- When the address bar is too narrow for the whole path, it keeps the folder you are in
+  and drops the ones before it (#2628).
+- Windows: the pointer turns into a hand over what can be dragged (#2672).
+
+### Fixed
+
+- `Ctrl+F` shows the filter when the address bar is hidden. It floats at the pane's top
+  right (#2677).
+- Opening a folder in place far down a list no longer scrolls back to the selected item
+  (#2680).
+- A text file without an extension has a preview (#2670).
+- Linux: a removable drive that is not mounted yet can be dragged into a pane (#2679).
+- New tabs and splits follow Settings for Miller columns and the address bar instead of
+  copying the pane they came from (#2648).
+- The large preview keeps the keyboard when it opens and closes (#2644).
+- Floating Islands: photos in the Images view stop short of the pane's round corners
+  (#2674).
+- Hyprland: a wallpaper set from the app is stretched to the screen (#2627).
+
 ## v0.61.0 — 2026-12-31
 
 A folder tree in the Miller columns, a preview that shows the file's details, and folders

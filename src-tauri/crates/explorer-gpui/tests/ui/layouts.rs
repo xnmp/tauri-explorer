@@ -2907,3 +2907,48 @@ fn frame_status_bar_keeps_off_the_miller_columns(cx: &mut TestAppContext) {
         .unwrap();
     assert!(status.left() >= columns, "{status:?} {columns:?}");
 }
+
+/// #2677: without an address bar to hold it, Ctrl+F's box floats in the
+/// top-right corner of the active pane, filters it and closes on Escape.
+#[gpui_kit::test]
+fn the_filter_floats_over_a_pane_without_an_address_bar(cx: &mut TestAppContext) {
+    for (layout, split) in [
+        ("default", false),
+        ("default", true),
+        ("frame", false),
+        ("frame", true),
+    ] {
+        let fx = fixture_with(cx, 1100., layout, |s| {
+            s.zoom_level = 100.;
+            s.show_address_bar = false;
+            s.miller_layers = 1;
+        });
+        if split {
+            run(cx, &fx, CommandId::SplitRight);
+        }
+        let listed = |cx: &mut TestAppContext| {
+            fx.ws
+                .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.len())
+        };
+        let all = listed(cx);
+        let case = format!("{layout}, split: {split}");
+        cx.simulate_keystrokes(fx.handle, "ctrl-f");
+        cx.simulate_input(fx.handle, "docum");
+        settle(cx, &fx);
+        assert_eq!(listed(cx), 1, "{case}: of {all}");
+        let filter = find(cx, &fx, "filter-bar").unwrap_or_else(|| panic!("{case}: the box"));
+        let panes = get(cx, &fx, "pane-column");
+        let right = f32::from(panes.right() - filter.right());
+        assert!((0. ..24.).contains(&right), "{case}: {filter:?} {panes:?}");
+        if split {
+            assert!(filter.left() > panes.center().x, "{case}: {filter:?}");
+        }
+        if let Some(controls) = find(cx, &fx, "window-controls") {
+            assert!(filter.top() >= controls.bottom(), "{case}: {filter:?}");
+        }
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        assert!(find(cx, &fx, "filter-bar").is_none(), "{case}");
+        assert_eq!(listed(cx), all, "{case}: the listing is back");
+    }
+}

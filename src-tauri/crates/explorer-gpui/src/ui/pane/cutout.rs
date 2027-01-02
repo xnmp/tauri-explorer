@@ -15,6 +15,13 @@ pub(crate) struct PaneCutout {
     pub notches: NotchBounds,
 }
 
+impl PaneCutout {
+    /// Whether any notch is cut into the pane's top edge.
+    pub fn notched(&self) -> bool {
+        self.has_top || self.notches.top_right.get().is_some()
+    }
+}
+
 impl PaneView {
     /// Whether Miller columns or the SCM panel stand left of the files.
     pub(crate) fn has_inline_left(&self, cx: &App) -> bool {

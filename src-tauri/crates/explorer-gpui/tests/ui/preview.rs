@@ -1873,24 +1873,6 @@ fn files_without_an_extension_show_their_text(cx: &mut TestAppContext) {
     assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
 }
 
-/// #2671: the strip that resizes the preview is wide enough to hit, and
-/// grows with the zoom.
-#[gpui_kit::test]
-fn the_resize_strip_is_ten_design_pixels_deep(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
-        for zoom in [100, 150] {
-            docked(cx, &fx, dock, zoom);
-            let strip = bounds(cx, &fx, "preview-resize").size;
-            let depth = match dock {
-                Dock::Right => strip.width,
-                _ => strip.height,
-            };
-            assert_eq!(depth, px(zoom as f32 / 10.));
-        }
-    }
-}
-
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);

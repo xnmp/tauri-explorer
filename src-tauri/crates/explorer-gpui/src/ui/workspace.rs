@@ -1470,6 +1470,7 @@ impl WorkspaceView {
                 }
                 self.persist_session(cx);
             }
+            PaneEvent::Refreshed => self.rerun_ai_filter(cx),
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::PluginEffects(package, effects) => {
                 self.apply_plugin_effects(package.clone(), effects.clone(), window, cx)

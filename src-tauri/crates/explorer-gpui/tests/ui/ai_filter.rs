@@ -208,6 +208,30 @@ fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &m
     );
 }
 
+/// #2696: F5 asks the model again, about the folder as it is now.
+#[gpui_kit::test]
+fn f5_runs_an_applied_ai_filter_again(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(r#"{"names":["Invoice-0142.pdf"]}"#);
+    ai.reply(r#"{"names":["Invoice-0142.pdf","Invoice-0200.pdf"]}"#);
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "f5");
+    assert!(
+        fx.ai.generated().is_empty(),
+        "the plain filter never asks the model"
+    );
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(shown(cx, &fx), ["Invoice-0142.pdf"]);
+    std::fs::write(fx.root.join("Invoice-0200.pdf"), "").unwrap();
+    keys(cx, &fx, "f5");
+    settle(cx, &fx);
+    assert_eq!(shown(cx, &fx), ["Invoice-0142.pdf", "Invoice-0200.pdf"]);
+    let sent = fx.ai.generated();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].request.input.contains("Invoice-0200.pdf"));
+}
+
 fn texts_under(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
     let want = ElementId::from(SharedString::from(id.to_string()));
     cx.update_window(fx.handle, |_, w, _| {

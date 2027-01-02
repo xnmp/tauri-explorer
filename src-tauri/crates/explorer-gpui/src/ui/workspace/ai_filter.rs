@@ -223,6 +223,17 @@ impl WorkspaceView {
         }
     }
 
+    /// F5 read the folder again: a settled AI filter asks about it anew.
+    pub(super) fn rerun_ai_filter(&mut self, cx: &mut Context<Self>) {
+        let settled = |s: &ai_filter::State| {
+            use ai_filter::State::{Applied, Error};
+            matches!(s, Applied { .. } | Error { .. })
+        };
+        if settled(self.active_pane().read(cx).state.ai_filter()) {
+            self.run_ai_filter(cx);
+        }
+    }
+
     /// Alt+Enter in the filter box.
     pub(super) fn run_ai_filter(&mut self, cx: &mut Context<Self>) {
         let Some((input, _)) = &self.filter else {

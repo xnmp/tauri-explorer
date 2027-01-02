@@ -40,6 +40,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   right (#2677).
 - Opening a folder in place far down a list no longer scrolls back to the selected item
   (#2680).
+- `F5` works while the keyboard is in the filter or another text box, and searches again
+  (#2696).
 - A text file without an extension has a preview (#2670).
 - Linux: a removable drive that is not mounted yet can be dragged into a pane (#2679).
 - New tabs and splits follow Settings for Miller columns and the address bar instead of

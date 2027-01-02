@@ -117,6 +117,15 @@ impl WorkspaceView {
                     .unwrap_or(AppState::get(cx).settings.show_address_bar)
     }
 
+    /// Whether `pane`'s address bar is its crumbs alone (#2678). The commit
+    /// graph takes the place of either.
+    pub(super) fn minimal_address(&self, pane: PaneId, cx: &App) -> bool {
+        self.file_picker.is_none()
+            && AppState::get(cx).settings.address_bar_style == "minimal"
+            && self.shows_address_bar(pane, cx)
+            && self.panes[&pane].read(cx).graph().is_none()
+    }
+
     /// The picker's panel switches as drawn.
     pub fn picker_prefs(&self) -> Option<PickerPrefs> {
         self.file_picker.as_ref().map(|p| p.prefs)

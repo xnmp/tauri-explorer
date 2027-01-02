@@ -982,6 +982,31 @@ pub struct AddressBar {
     pub active_crumb_pill: bool,
 }
 
+impl AddressBar {
+    /// Its crumbs alone, as the title on a pane (#2678).
+    pub fn minimal(&self) -> Self {
+        AddressBar {
+            height: crate::domain::pane_title::HEIGHT,
+            radius: 0.0,
+            pad_x: 0.0,
+            fill: None,
+            border: None,
+            crumb_bg: None,
+            crumb_hover_bg: None,
+            crumb_active_bg: None,
+            crumb_text: None,
+            crumb_separator: None,
+            crumb_radius: 4.0,
+            crumb_gap: 0.0,
+            crumb_font_size: 12.0,
+            chevron: true,
+            mono: self.mono,
+            highlight: None,
+            active_crumb_pill: false,
+        }
+    }
+}
+
 /// Details column header styling (`[data-region="column-header"]`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnHeader {

@@ -31,6 +31,14 @@ pub struct Name {
     pub path: SharedString,
     pub active: bool,
     pub grip: Option<PaneGrip>,
+    /// The minimal address bar, in place of the name (#2678).
+    pub crumbs: Option<Crumbs>,
+}
+
+/// A pane's crumbs, and how much room they turn out to have (design px).
+pub struct Crumbs {
+    pub el: AnyElement,
+    pub room: Rc<Cell<f32>>,
 }
 
 impl Name {
@@ -184,6 +192,11 @@ impl PaneTitle {
         let place = self.place;
         let seen = self.label.clone();
         let grip = name.grip.take();
+        let (named, room) = match name.crumbs.take() {
+            Some(crumbs) => (crumbs.el, Some(crumbs.room)),
+            None => (name.draw(12., 13., tk).into_any_element(), None),
+        };
+        let scale = tk.scale;
         // The corner's top is this far over the name's line.
         let over = (place.raise + place.top).max(0.);
         div()
@@ -193,6 +206,9 @@ impl PaneTitle {
             .top(tk.px(place.room + place.top - over))
             .h(tk.px(over + HEIGHT))
             .flex()
+            .when_some(room.clone(), |d, room| {
+                d.on_prepaint(move |b, window, _| crate::ui::record_width(&room, b, scale, window))
+            })
             .child(
                 div()
                     .id("pane-title-grip")
@@ -206,9 +222,14 @@ impl PaneTitle {
                             .on_prepaint(move |b, _, _| seen.set(Some(b)))
                             .min_w_0()
                             .flex()
-                            .child(name.draw(12., 13., tk)),
+                            .child(named),
                     )
-                    .when_some(grip, |d, grip| grip.title(d)),
+                    // A press on crumbs is theirs: it may be on its way to
+                    // typing a path, which only the active pane does.
+                    .when_some(grip, |d, grip| match room {
+                        Some(_) => grip.on(d),
+                        None => grip.title(d),
+                    }),
             )
             .into_any_element()
     }

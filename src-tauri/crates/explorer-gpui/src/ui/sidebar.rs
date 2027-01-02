@@ -141,7 +141,7 @@ pub fn bookmarks_menu(any_hidden: bool) -> Vec<MenuEntry<MenuCommand>> {
 pub fn recent_menu(current: usize) -> Vec<MenuEntry<MenuCommand>> {
     std::iter::once(MenuEntry::Label("Show recent items".into()))
         .chain(
-            crate::domain::settings::recent_count_choices(current)
+            crate::domain::setting_choices::recent_count_choices(current)
                 .into_iter()
                 .map(|n| {
                     MenuEntry::Item(

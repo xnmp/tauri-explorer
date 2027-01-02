@@ -19,7 +19,7 @@ const STANDS_PER_WALK: u32 = 20;
 /// The modified time a folder is listed with.
 pub type Modified = (Option<i64>, u32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 struct Version {
     modified: Modified,
     /// How many changes inside it this app knows of.
@@ -67,7 +67,8 @@ impl FolderSizes {
             changes: folder.changes,
         };
         let due = folder.answer.as_ref().is_none_or(|answer| {
-            let stands = if answer.of == of {
+            // Another pane may list it as it was before.
+            let stands = if answer.of.modified >= modified && answer.of.changes == of.changes {
                 STANDS.max(answer.took * STANDS_PER_WALK)
             } else {
                 // One that keeps changing is walked half the time at most.
@@ -158,6 +159,15 @@ mod tests {
         }
         sizes.all_changed();
         assert!(sizes.due("/a/b", LISTED, now).is_some());
+    }
+
+    /// Two panes that list it apart would have it measured in turns, forever.
+    #[test]
+    fn an_older_listing_of_a_folder_is_no_change() {
+        let now = Instant::now();
+        let mut sizes = measured(now, secs(0));
+        assert!(sizes.due("/a/b", (Some(0), 9), now).is_none());
+        assert!(sizes.due("/a/b", (Some(1), 1), now).is_some());
     }
 
     #[test]

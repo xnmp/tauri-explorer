@@ -23,6 +23,18 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     remove_with(path, parallel_io::for_folders(&[path]).as_ref())
 }
 
+/// Removes the link `path` and not what it leads to. Windows removes a link to
+/// a folder as a folder, and says which it is only by refusing the other: if
+/// both fail, both are told (#2673).
+pub fn remove_link(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).or_else(|as_file| {
+        fs::remove_dir(path).map_err(|as_folder| {
+            let told = format!("{as_file}; as a link to a folder: {as_folder}");
+            io::Error::new(as_file.kind(), told)
+        })
+    })
+}
+
 pub fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {
     let Some(fan_out) = fan_out else {
         return fs::remove_dir_all(path);

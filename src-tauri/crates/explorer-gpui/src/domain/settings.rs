@@ -54,6 +54,9 @@ pub struct Settings {
     pub default_file_view: String,
     pub show_sidebar: bool,
     pub show_address_bar: bool,
+    /// `full`, or `minimal`: the crumbs alone, as the title on each pane
+    /// (#2678).
+    pub address_bar_style: String,
     /// Panes are titled with their folder (#2402): always where the layout
     /// frames them, elsewhere while their address bar is hidden.
     pub show_folder_title: bool,
@@ -255,6 +258,7 @@ impl Default for Settings {
             default_file_view: String::new(),
             show_sidebar: true,
             show_address_bar: true,
+            address_bar_style: "full".into(),
             show_folder_title: true,
             new_tab_home: true,
             dim_unfocused_panes: false,
@@ -346,7 +350,8 @@ pub fn stored_version(file: &serde_json::Map<String, serde_json::Value>) -> u64 
 }
 
 /// The preferences only this shell has.
-const GPUI_PREFERENCES: [&str; 8] = [
+const GPUI_PREFERENCES: [&str; 9] = [
+    "addressBarStyle",
     "sidebarStyle",
     "appIcon",
     "showFolderTitle",
@@ -520,18 +525,6 @@ fn whole_or_fraction<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Er
 /// stored value up to 28 stays valid).
 pub const PREVIEW_FONT_SLIDER: (i64, i64) = (8, 24);
 pub const BACKGROUND_BLUR_RANGE: (i64, i64) = (0, 20);
-/// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
-/// presets, plus the current count when it is another valid one, so it can
-/// show checked.
-pub fn recent_count_choices(current: usize) -> Vec<usize> {
-    let mut out = vec![3, 5, 10, 15, 20];
-    if current > 0 && current <= RECENT_ITEMS_RANGE.1 as usize && !out.contains(&current) {
-        out.push(current);
-        out.sort_unstable();
-    }
-    out
-}
-
 /// `terminalPanelHeight`'s bounds and default.
 pub const TERMINAL_HEIGHT_RANGE: (f32, f32) = (96.0, 800.0);
 pub const TERMINAL_HEIGHT_DEFAULT: f32 = 240.0;
@@ -878,6 +871,7 @@ define_setting_keys! {
         ThumbnailSize("thumbnail-size") => thumbnail_size,
         DefaultView("default-view") => view_mode,
         SidebarStyle("sidebar-style") => sidebar_style,
+        AddressBarStyle("address-bar-style") => address_bar_style,
         PreviewPosition("preview-position") => preview_pane_position,
         IconTheme("icon-theme") => icon_theme,
         AppIcon("app-icon") => app_icon,
@@ -1286,6 +1280,15 @@ pub const ROWS: &[SettingRow] = &[
         search: "Display the breadcrumb/path bar above the file list",
         [],
         TOGGLE
+    ),
+    row!(
+        AddressBarStyle,
+        Appearance,
+        Some("Window"),
+        "Address Bar Style",
+        "Full, or the folder's path alone on each pane's edge, without buttons",
+        ["breadcrumb", "minimal", "compact", "title"],
+        Control::Select(ADDRESS_BAR_STYLE_OPTIONS)
     ),
     row!(
         ShowFolderTitle,
@@ -1944,6 +1947,8 @@ mod tests {
                     "Show Sidebar",
                     "Sidebar Style",
                     "Show Address Bar",
+                    // This shell's own (#2678).
+                    "Address Bar Style",
                     // This shell's own (#2402).
                     "Show Folder Title",
                     "New Tabs and Panes Show Home Screen",

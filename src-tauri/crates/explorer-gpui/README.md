@@ -244,6 +244,13 @@ out round it, where the pane's fill rises behind the name, or, with `--layout-ti
 pane's corner rises to hold it. The cursor's place in Terminal's bottom edge
 ("1 of 8") shows with the status bar.
 
+Address Bar Style: Minimal (#2678) draws a pane's crumbs alone, without the
+bar's buttons or box: in the raised title (`pane_title::Crumbs`), in Frame's
+notch, or as the pane's first line (`WorkspaceView::minimal_address`,
+`AddressBar::minimal`). It is the same bar otherwise. The current folder types
+a path where it stands; in a pane without the focus a press only goes to that
+pane.
+
 Terminal's and Bevel's component restyles (tab shapes, row insets,
 selection) and Compact's row and chrome heights come from `LayoutTokens`
 too. Each split pane has its own navigation bar, and Floating Islands

@@ -191,15 +191,15 @@ pub enum PdfKey {
     ToggleFullscreen,
     /// Pan while zoomed.
     Pan(Point),
-    /// The previous or next file (docked, at fit).
+    /// The previous or next file, at fit.
     Sibling(i32),
 }
 
 /// What `key` (GPUI's name, `key_char` its character) does with the
-/// viewport focused, `fullscreen` or not, `zoomed` or not. Fullscreen
-/// Left/Right select pages before anything else (#1010); docked, they pan
-/// a zoomed page, else step to the sibling file.
-pub fn key(key: &str, key_char: Option<&str>, fullscreen: bool, zoomed: bool) -> Option<PdfKey> {
+/// viewport focused, `zoomed` or not. Left/Right step to the sibling file,
+/// as in every other preview (#2706), but pan a zoomed page; pages turn with
+/// PageUp and PageDown.
+pub fn key(key: &str, key_char: Option<&str>, zoomed: bool) -> Option<PdfKey> {
     let typed = key_char.unwrap_or(key);
     Some(match (key, typed) {
         (_, "+" | "=") => PdfKey::ZoomIn,
@@ -207,8 +207,6 @@ pub fn key(key: &str, key_char: Option<&str>, fullscreen: bool, zoomed: bool) ->
         (_, "0") => PdfKey::Fit,
         ("pagedown", _) => PdfKey::Page(1),
         ("pageup", _) => PdfKey::Page(-1),
-        ("right", _) if fullscreen => PdfKey::Page(1),
-        ("left", _) if fullscreen => PdfKey::Page(-1),
         ("home", _) => PdfKey::First,
         ("end", _) => PdfKey::Last,
         ("enter", _) => PdfKey::ToggleFullscreen,
@@ -504,34 +502,26 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_arrows_select_pages_before_pan_or_siblings() {
-        assert_eq!(key("right", None, true, false), Some(PdfKey::Page(1)));
+    fn arrows_step_files_or_pan_and_page_keys_turn_pages() {
+        assert_eq!(key("right", None, false), Some(PdfKey::Sibling(1)));
+        assert_eq!(key("left", None, false), Some(PdfKey::Sibling(-1)));
         assert_eq!(
-            key("left", None, true, true),
-            Some(PdfKey::Page(-1)),
-            "even zoomed (#1010)"
-        );
-        assert_eq!(key("right", None, false, false), Some(PdfKey::Sibling(1)));
-        assert_eq!(
-            key("left", None, false, true),
+            key("left", None, true),
             Some(PdfKey::Pan(Point::new(KEY_PAN_STEP, 0.0)))
         );
         assert_eq!(
-            key("down", None, true, true),
+            key("down", None, true),
             Some(PdfKey::Pan(Point::new(0.0, -KEY_PAN_STEP)))
         );
-        assert_eq!(key("down", None, true, false), None);
-        assert_eq!(key("pagedown", None, false, false), Some(PdfKey::Page(1)));
-        assert_eq!(key("=", Some("+"), false, false), Some(PdfKey::ZoomIn));
-        assert_eq!(key("-", Some("-"), false, false), Some(PdfKey::ZoomOut));
-        assert_eq!(key("0", Some("0"), true, false), Some(PdfKey::Fit));
-        assert_eq!(key("home", None, true, false), Some(PdfKey::First));
-        assert_eq!(key("end", None, true, false), Some(PdfKey::Last));
-        assert_eq!(
-            key("enter", None, false, false),
-            Some(PdfKey::ToggleFullscreen)
-        );
-        assert_eq!(key("a", Some("a"), false, false), None);
+        assert_eq!(key("down", None, false), None);
+        assert_eq!(key("pagedown", None, false), Some(PdfKey::Page(1)));
+        assert_eq!(key("=", Some("+"), false), Some(PdfKey::ZoomIn));
+        assert_eq!(key("-", Some("-"), false), Some(PdfKey::ZoomOut));
+        assert_eq!(key("0", Some("0"), false), Some(PdfKey::Fit));
+        assert_eq!(key("home", None, false), Some(PdfKey::First));
+        assert_eq!(key("end", None, false), Some(PdfKey::Last));
+        assert_eq!(key("enter", None, false), Some(PdfKey::ToggleFullscreen));
+        assert_eq!(key("a", Some("a"), false), None);
     }
 
     #[test]

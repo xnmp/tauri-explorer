@@ -24,7 +24,7 @@ mod tab_strip;
 pub use grip::{rasterize_grip_bulge, GripBulge};
 pub use raster::rasterize_region;
 pub use slices::{plan_slices, SlicePlan, SliceRect};
-pub use tab_strip::{rasterize_tab_strip, TabStripPaint, TabStripShape};
+pub use tab_strip::{rasterize_tab_strip, tab_in_view, TabStripPaint, TabStripShape};
 
 /// Subpixel samples per device pixel along each axis (4×4 = 16 samples/px).
 const SS: usize = 4;
@@ -209,77 +209,39 @@ impl ResolvedOpening {
         notches.bottom_left = clean(notches.bottom_left);
         notches.bottom_right = clean(notches.bottom_right);
 
-        // Collapse top edge if notches cannot sit side-by-side with usable glass.
-        let mut top_inset = 0.0_f32;
-        match (notches.top_left, notches.top_right) {
-            (Some(tl), Some(tr)) => {
-                let need = tl.width + tr.width + 2.0 * r_in + MIN_OPENING_BESIDE;
-                if width < need {
-                    top_inset = tl.height.max(tr.height);
-                    notches.top_left = None;
-                    notches.top_right = None;
-                }
-            }
-            (Some(tl), None) => {
-                let need = tl.width + r_in + r_open + MIN_OPENING_BESIDE;
-                if width < need {
-                    top_inset = tl.height;
-                    notches.top_left = None;
-                }
-            }
-            (None, Some(tr)) => {
-                let need = tr.width + r_in + r_open + MIN_OPENING_BESIDE;
-                if width < need {
-                    top_inset = tr.height;
-                    notches.top_right = None;
-                }
-            }
-            (None, None) => {}
+        // An edge whose notches do not fit turns to frame, as deep as the
+        // tallest of them, so what stands in them keeps its backing.
+        let collapse = |pair: [&mut Option<Notch>; 2]| {
+            let heights = pair.into_iter().filter_map(|n| n.take()).map(|n| n.height);
+            heights.fold(0.0_f32, f32::max)
+        };
+        // Too narrow for an edge's notches and usable glass beside them.
+        let crowded = |pair: [Option<Notch>; 2]| {
+            let corners = pair.map(|n| n.map_or(r_open, |n| n.width + r_in));
+            pair.iter().any(Option::is_some)
+                && width < corners.iter().sum::<f32>() + MIN_OPENING_BESIDE
+        };
+        let n = &mut notches;
+        let (mut top_inset, mut bottom_inset) = (0.0_f32, 0.0_f32);
+        if crowded([n.top_left, n.top_right]) {
+            top_inset = collapse([&mut n.top_left, &mut n.top_right]);
+        }
+        if crowded([n.bottom_left, n.bottom_right]) {
+            bottom_inset = collapse([&mut n.bottom_left, &mut n.bottom_right]);
         }
 
-        // Collapse bottom edge under the same rule.
-        let mut bottom_inset = 0.0_f32;
-        match (notches.bottom_left, notches.bottom_right) {
-            (Some(bl), Some(br)) => {
-                let need = bl.width + br.width + 2.0 * r_in + MIN_OPENING_BESIDE;
-                if width < need {
-                    bottom_inset = bl.height.max(br.height);
-                    notches.bottom_left = None;
-                    notches.bottom_right = None;
-                }
-            }
-            (Some(bl), None) => {
-                let need = bl.width + r_in + r_open + MIN_OPENING_BESIDE;
-                if width < need {
-                    bottom_inset = bl.height;
-                    notches.bottom_left = None;
-                }
-            }
-            (None, Some(br)) => {
-                let need = br.width + r_in + r_open + MIN_OPENING_BESIDE;
-                if width < need {
-                    bottom_inset = br.height;
-                    notches.bottom_right = None;
-                }
-            }
-            (None, None) => {}
+        // Too short for what stands above and below each other: the bottom
+        // edge collapses, then the top one.
+        let overlap = |n: &Notches, insets: f32| {
+            let corner = |n: Option<Notch>| n.map_or(r_open, |n| n.height + r_in);
+            let side = |top, bottom| corner(top) + corner(bottom) > height - insets;
+            side(n.top_left, n.bottom_left) || side(n.top_right, n.bottom_right)
+        };
+        if overlap(n, top_inset + bottom_inset) {
+            bottom_inset += collapse([&mut n.bottom_left, &mut n.bottom_right]);
         }
-
-        // Guard against vertical overlap on both sides: every corner needs
-        // either `notch.height + r_in` (notched) or `r_open` (un-notched).
-        let open_h = (height - top_inset - bottom_inset).max(0.0);
-        let corner_v = |n: Option<Notch>| n.map_or(r_open, |n| n.height + r_in);
-        if corner_v(notches.top_left) + corner_v(notches.bottom_left) > open_h {
-            notches.bottom_left = None;
-            if corner_v(notches.top_left) + r_open > open_h {
-                notches.top_left = None;
-            }
-        }
-        if corner_v(notches.top_right) + corner_v(notches.bottom_right) > open_h {
-            notches.bottom_right = None;
-            if corner_v(notches.top_right) + r_open > open_h {
-                notches.top_right = None;
-            }
+        if overlap(n, top_inset + bottom_inset) {
+            top_inset += collapse([&mut n.top_left, &mut n.top_right]);
         }
 
         let primitives = build_primitives(width, height, top_inset, bottom_inset, radii, notches);
@@ -767,6 +729,8 @@ mod tests {
         // concave fillet never crosses the bottom-left rounded corner.
         let short = ResolvedOpening::resolve(600.0, 60.0, RADII, notches);
         assert!(short.notches.top_left.is_none());
+        // What stood in it keeps the frame behind it.
+        assert_eq!((short.top_inset, short.bottom_inset), (38.0, 0.0));
         let tall = ResolvedOpening::resolve(600.0, 80.0, RADII, notches);
         assert!(tall.notches.top_left.is_some());
     }
@@ -937,5 +901,38 @@ mod tests {
         // Both feet of the active tab are inside the frame near the base.
         assert!(shape.in_frame(118.0, 37.0));
         assert!(shape.in_frame(252.0, 37.0));
+    }
+
+    /// On macOS an open first tab and the block behind the traffic lights are
+    /// one piece of frame, with no cleft where they meet.
+    #[test]
+    fn the_traffic_lights_block_joins_an_open_first_tab() {
+        let shape = TabStripShape {
+            width: 600.0,
+            base: 38.0,
+            tab_raise: 5.0,
+            window_radius: 12.0,
+            surface_radius: 16.0,
+            active_tab: Some((78.0, 250.0)),
+            first_tab_active: true,
+            tab_radius: 14.0,
+            tab_fillet: 16.0,
+            left_inset: 78.0,
+            strip_end_x: None,
+        };
+        for x in 20..230 {
+            assert!(shape.in_frame(x as f32, 1.0), "{x}");
+        }
+        assert!(!shape.in_frame(0.5, 0.5), "the window's corner");
+    }
+
+    #[test]
+    fn a_scrolled_strip_shows_only_the_part_of_a_tab_inside_it() {
+        let view = (40.0, 400.0);
+        assert_eq!(tab_in_view((60.0, 190.0), view), Some((60.0, 190.0)));
+        assert_eq!(tab_in_view((350.0, 480.0), view), Some((350.0, 400.0)));
+        assert_eq!(tab_in_view((-50.0, 80.0), view), Some((40.0, 80.0)));
+        assert_eq!(tab_in_view((410.0, 540.0), view), None);
+        assert_eq!(tab_in_view((-100.0, 30.0), view), None);
     }
 }

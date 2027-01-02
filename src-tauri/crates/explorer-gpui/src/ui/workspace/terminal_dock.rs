@@ -136,6 +136,7 @@ impl WorkspaceView {
     /// floats it as an island under the panes, inset like them (#1651).
     pub(super) fn render_terminal(
         &self,
+        frame_bottom: [Pixels; 2],
         tk: &crate::ui::theme::Tokens,
         lt: &crate::domain::layout::LayoutTokens,
         cx: &App,
@@ -177,6 +178,8 @@ impl WorkspaceView {
                 .border_r(tk.px(right))
                 .border_b(tk.px(bottom))
                 .border_l(tk.px(left))
+                .rounded_bl(frame_bottom[0])
+                .rounded_br(frame_bottom[1])
                 .border_color(crate::ui::theme::hsla(cutout.frame))
                 .child(
                     div()

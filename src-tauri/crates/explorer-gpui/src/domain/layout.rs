@@ -2107,8 +2107,9 @@ impl LayoutTokens {
                 grip_length: r.var_px("layout-cutout-grip-length").unwrap_or(0.0),
             });
         let var_eq = |name: &str, want: &str| {
-            r.var(name)
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
+            // Only a cutout has notches to put them in.
+            let set = r.var(name).filter(|_| cutout.is_some());
+            set.is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
         };
         let placement = Placement {
             address_bar: if var_eq("layout-place-address-bar", "notch") {
@@ -3478,5 +3479,13 @@ mod tests {
             user.placement.status_bar,
             StatusBarPlace::FocusedPaneBottomRightNotch
         );
+
+        // Without a cutout there is no notch to put anything in.
+        let notches = "/*\n * @name Notches\n * @extends default\n */\n:root { \
+                       --layout-place-address-bar: notch; \
+                       --layout-place-single-tab-controls: notch; }\n";
+        let cat = LayoutCatalog::new(&[("notches.css".into(), notches.into())]);
+        let flat = LayoutTokens::resolve(&cat, "notches.css", &vars, CTX, NO_BACKDROP);
+        assert_eq!(flat.placement, Placement::default());
     }
 }

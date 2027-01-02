@@ -81,6 +81,7 @@ impl WorkspaceView {
         let home = self.at_home(cx);
         let path = if home { "" } else { s.path() }.to_string();
         let recovery = AppState::get(cx).recovery.notice();
+        let names_hidden = s.hides_tile_names();
         let detail = tk.c(|t| t.text_tertiary);
         let status_mono = lt
             .status_bar
@@ -99,6 +100,8 @@ impl WorkspaceView {
             .text_color(tk.c(|t| t.text_secondary))
             .whitespace_nowrap()
             .max_w_full()
+            .overflow_hidden()
+            .children(names_hidden.then(|| self.names_hidden_hint(tk, window, cx)))
             // In a narrow pane the counts' details give way first.
             .when(!home, |d| {
                 d.child(
@@ -147,8 +150,7 @@ impl WorkspaceView {
         let home = self.at_home(cx);
         let path = if home { "" } else { s.path() }.to_string();
         let recovery = AppState::get(cx).recovery.notice();
-        let names_hidden =
-            s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
+        let names_hidden = s.hides_tile_names();
         let status_mono = lt
             .status_bar
             .mono

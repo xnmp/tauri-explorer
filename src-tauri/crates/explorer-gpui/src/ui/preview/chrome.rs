@@ -169,9 +169,10 @@ impl super::PreviewView {
     }
 
     /// Compact horizontal header (filename + type badge) for a cutout
-    /// preview notch (`Placement::preview_header == TopLeftNotch`).
+    /// preview notch (`Placement::preview_header == TopLeftNotch`). A diff
+    /// heads itself.
     pub fn notch_header(&self, tk: &Tokens) -> Option<AnyElement> {
-        let (name, badge) = self.header()?;
+        let (name, badge) = self.header().filter(|_| self.diff_target().is_none())?;
         let path: SharedString = self
             .subject()
             .map(|s| crate::domain::wire::display(&s.path))

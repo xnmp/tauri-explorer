@@ -48,6 +48,13 @@ pub struct TabStripPaint {
     pub edge_width: f32,
 }
 
+/// What a scrolled strip showing `view` shows of a tab, if anything (each a
+/// left and a right edge).
+pub fn tab_in_view(tab: (f32, f32), view: (f32, f32)) -> Option<(f32, f32)> {
+    let (left, right) = (tab.0.max(view.0), tab.1.min(view.1));
+    (left + 1.0 <= right).then_some((left, right))
+}
+
 impl TabStripShape {
     /// Total raster height: `base` plus enough room below it for the frame's
     /// rounded top corners (`surface_radius` when wrapped by the strip, or
@@ -107,7 +114,11 @@ impl TabStripShape {
         //    joining the glass strip to the right.
         if self.left_inset > 0.0 {
             let li = self.left_inset;
-            let top = self.tab_raise.clamp(0.0, base);
+            // An open first tab is one piece with it, as high.
+            let top = match self.first_tab_active {
+                true => 0.0,
+                false => self.tab_raise.clamp(0.0, base),
+            };
             let span = (base - top).max(0.0);
             if x <= li && y >= top {
                 // Window top-left corner
@@ -154,10 +165,10 @@ impl TabStripShape {
             };
             let tw = (tr - tl).max(0.0);
             if tw > 0.0 {
-                let r_left = if self.first_tab_active && self.left_inset <= 0.0 {
-                    wr.min(tw * 0.5).min(base)
-                } else {
-                    self.tab_radius.min(tw * 0.5).min((base - fillet).max(0.0))
+                let r_left = match (self.first_tab_active, self.left_inset <= 0.0) {
+                    (true, true) => wr.min(tw * 0.5).min(base),
+                    (true, false) => 0.0,
+                    _ => self.tab_radius.min(tw * 0.5).min((base - fillet).max(0.0)),
                 };
                 let r_right = self.tab_radius.min(tw * 0.5).min((base - fillet).max(0.0));
 

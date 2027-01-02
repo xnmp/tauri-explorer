@@ -6669,14 +6669,11 @@ fn name_rgba(
     t: &crate::domain::theme::ThemeTokens,
 ) -> crate::domain::theme::Rgba {
     if selected {
-        if let Some(ink) = sel_ink {
-            return ink;
-        }
-        let ink = t.text_primary;
+        let ink = sel_ink.unwrap_or(t.text_primary);
         return match texts.git {
-            Some(git) if git.dimmed => t.selected_muted(),
+            Some(git) if git.dimmed => sel_ink.unwrap_or_else(|| t.selected_muted()),
             Some(git) => t.selected_git_color(git.tone, ink),
-            None if texts.ghost().quiet_name => t.selected_muted(),
+            None if texts.ghost().quiet_name => sel_ink.unwrap_or_else(|| t.selected_muted()),
             None => ink,
         };
     }
@@ -6738,7 +6735,7 @@ fn git_chip(
     let letter = git.letter?;
     let tone = tk.t.git_color(git.tone);
     let text_tone = if selected {
-        sel_ink.unwrap_or_else(|| tk.t.selected_git_color(git.tone, tk.t.text_primary))
+        tk.t.selected_git_color(git.tone, sel_ink.unwrap_or(tk.t.text_primary))
     } else {
         tone
     };

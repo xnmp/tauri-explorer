@@ -577,7 +577,7 @@ impl WorkspaceView {
     /// past the lone subfolders under it, if that is on (#2669).
     fn drop_folder(
         &mut self,
-        beside: &Beside,
+        beside: &Beside<PaneId>,
         path: &str,
         side: Side,
         window: &mut Window,

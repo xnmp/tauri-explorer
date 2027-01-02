@@ -128,7 +128,7 @@ impl Coordinator {
         self.admitted(|inner| {
             // Leftover durable recovery records from development builds are
             // never executed or deleted (ADR 0020); fence admission instead.
-            if !inner.catalog.records()?.is_empty() {
+            if !inner.catalog.is_empty() {
                 return Err(inner.leftover_records());
             }
             let mut rows = inner.journal.records()?;

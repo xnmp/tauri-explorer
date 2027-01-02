@@ -48,6 +48,11 @@ impl Catalog {
         Ok(Self { directory })
     }
 
+    /// Whether nothing at all is recorded, readable or not.
+    pub fn is_empty(&self) -> bool {
+        (self.directory.names(1)).is_ok_and(|names| names.is_empty())
+    }
+
     pub fn records(&self) -> io::Result<Vec<Evidence>> {
         let mut names = self.directory.names(MAX_RECORDS)?;
         names.sort();

@@ -269,7 +269,7 @@ impl Reservation {
         coordinator.admitted(move |inner| {
             // Leftover durable records from development builds are never
             // executed or deleted (ADR 0020).
-            if !inner.catalog.records()?.is_empty() {
+            if !inner.catalog.is_empty() {
                 return Err(inner.leftover_records());
             }
             let rows = inner.journal.records()?;

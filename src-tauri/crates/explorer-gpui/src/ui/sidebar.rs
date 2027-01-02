@@ -91,12 +91,11 @@ pub struct Row {
 /// reorders, and a Recent folder drags to be pinned. Every row with a
 /// folder drags to a pane (#2401): system folders, mounted drives and the
 /// Recycle Bin (`Place`) only there, as does a drive the drop has to mount
-/// first (`Unmounted`, #2679).
+/// first (`Unmounted`, by its device id, #2679).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowDrag {
     None,
     Place,
-    /// The drag's `path` is the drive's device id.
     Unmounted,
     System,
     Bookmark,
@@ -167,10 +166,9 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             detail: d.path.as_ref().and(d.detail.clone()),
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
             button: true,
-            drag: if d.path.is_some() {
-                RowDrag::Place
-            } else {
-                RowDrag::Unmounted
+            drag: match d.path {
+                Some(_) => RowDrag::Place,
+                None => RowDrag::Unmounted,
             },
             fold: None,
             depth: 0,

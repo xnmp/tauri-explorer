@@ -2769,6 +2769,52 @@ fn frame_places_address_bar_status_bar_and_single_tab_controls_in_notches(cx: &m
     );
 }
 
+/// #2692: pressing the folder name in Frame's address notch opens the field
+/// for typing a path, and the notch glides out to its width and back.
+#[gpui_kit::test]
+fn frame_address_notch_glides_to_the_width_for_typing_and_back(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| s.zoom_level = 100.);
+    settle(cx, &fx);
+    let width = |cx: &mut TestAppContext| get(cx, &fx, "nav-bar").size.width;
+    let frames = |cx: &mut TestAppContext| -> Vec<Pixels> {
+        (0..40)
+            .map(|_| {
+                let shown = width(cx);
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(16));
+                cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+                    .unwrap();
+                shown
+            })
+            .collect()
+    };
+    let rest = width(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+
+    run(cx, &fx, CommandId::FocusAddressBar);
+    let out = frames(cx);
+    let wide = *out.last().unwrap();
+    assert!(wide > rest + px(60.), "{rest:?} to {wide:?}");
+    assert!(
+        near(out[0], f32::from(rest)),
+        "starts where it was: {out:?}"
+    );
+    assert!(out.windows(2).all(|w| w[1] >= w[0] - px(0.5)), "{out:?}");
+    assert!(
+        out.iter()
+            .filter(|w| **w > rest + px(5.) && **w < wide - px(5.))
+            .count()
+            >= 4,
+        "in steps: {out:?}"
+    );
+
+    cx.dispatch_keystroke(fx.handle, gpui_kit::Keystroke::parse("escape").unwrap());
+    let back = frames(cx);
+    assert!(back[0] > wide - px(20.), "{back:?}");
+    assert!(back.windows(2).all(|w| w[1] <= w[0] + px(0.5)), "{back:?}");
+    assert_eq!(*back.last().unwrap(), rest, "{back:?}");
+}
+
 /// #2628: In split panes, Frame's status bar notch lives on the focused pane
 /// and moves with focus.
 #[gpui_kit::test]

@@ -32,6 +32,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   in the middle (#2671, #2694).
 - When the address bar is too narrow for the whole path, it keeps the folder you are in
   and drops the ones before it (#2628).
+- In Frame, the address tab grows smoothly into the field for typing a path, and back
+  (#2692).
 - Windows: the pointer turns into a hand over what can be dragged (#2672).
 
 ### Fixed

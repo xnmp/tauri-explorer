@@ -8,7 +8,7 @@ use crate::domain::layout::{Cutout, PaneTitlePlace, TabStripExtent};
 use crate::domain::tab_strip::TAB_BLEED;
 use crate::domain::titlebar::TRAFFIC_LIGHT_INSET;
 use crate::ui::cutout::{opening, overlay_notches, tab_strip_layer, OpeningNotches};
-use crate::ui::window_chrome;
+use crate::ui::{motion, window_chrome};
 
 /// What stands in the corners of a pane's opening.
 #[derive(Default)]
@@ -36,6 +36,35 @@ pub(super) fn top_right_pane(node: &Node) -> PaneId {
             ..
         } => top_right_pane(first),
     }
+}
+
+/// A notch's address: as wide as its crumbs, or for typing as the path it
+/// opens with, where there is room. Its width glides from one to the other,
+/// and the notch, cut to fit it, with it (#2692).
+pub(super) fn address_box(
+    address: AnyElement,
+    typing: bool,
+    path: &str,
+    measure: &NavMeasure,
+    tk: &Tokens,
+) -> AnyElement {
+    if typing {
+        let text = path.chars().count() as f32 * 7.5 + 40.0;
+        measure.typed.set(text.clamp(280., 560.));
+    }
+    let (crumbs, typed) = (px(measure.crumbs.get()), tk.px(measure.typed.get()));
+    let grow = SpringAnimation::new(motion::GROW)
+        .to(typing)
+        .with_epsilon(0.002);
+    div()
+        .flex()
+        .min_w_0()
+        .child(address)
+        .with_spring("address-box", grow, move |el, grown| match grown.0 {
+            t if t <= 0. && !typing => el,
+            t => el.w(crumbs + (typed - crumbs) * t),
+        })
+        .into_any_element()
 }
 
 impl WorkspaceView {

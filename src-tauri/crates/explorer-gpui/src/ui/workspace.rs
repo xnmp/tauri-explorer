@@ -104,6 +104,8 @@ const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 struct NavMeasure {
     /// The breadcrumb strip (truncation input).
     crumbs: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The field for typing a path, when last open in a notch.
+    typed: std::rc::Rc<std::cell::Cell<f32>>,
     /// The whole bar: its buttons hide in a narrow one
     /// (`paths::nav_controls_fit`, a container query per bar).
     nav: std::rc::Rc<std::cell::Cell<f32>>,
@@ -118,6 +120,7 @@ impl Default for NavMeasure {
     fn default() -> Self {
         Self {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            typed: Default::default(),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             history_anchors: Default::default(),
             crumb_boxes: Default::default(),
@@ -3971,15 +3974,7 @@ impl WorkspaceView {
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
             field::pill("address-bar-edit", pill_box, chrome, tk)
-                .map(|d| {
-                    if notch_nav {
-                        // As wide as the path it opens with, where there is room.
-                        let wide = path.chars().count() as f32 * 7.5 + 40.0;
-                        d.w(tk.px(wide.clamp(280., 560.))).flex_shrink(1.)
-                    } else {
-                        d.flex_1()
-                    }
-                })
+                .flex_1()
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
@@ -4279,21 +4274,19 @@ impl WorkspaceView {
                         tk,
                     ))
                 })
-                .when(!notch_nav, |d| {
-                    d.child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let width = f32::from(bounds.size.width);
-                                if measured.replace(width) != width {
-                                    crate::ui::redraw_after_frame(window);
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let width = f32::from(bounds.size.width);
+                            if measured.replace(width) != width {
+                                crate::ui::redraw_after_frame(window);
+                            }
+                        },
+                        |_, _, _, _| {},
                     )
-                })
+                    .absolute()
+                    .size_full(),
+                )
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
@@ -4420,6 +4413,10 @@ impl WorkspaceView {
                     }
                 }))
                 .into_any_element()
+        };
+        let center = match notch_nav {
+            true => cutout::address_box(center, address.is_some(), &path, &measure, tk),
+            false => center,
         };
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();

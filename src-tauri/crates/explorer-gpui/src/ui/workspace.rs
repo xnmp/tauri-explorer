@@ -4763,17 +4763,8 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        let status = if status_in_notch {
-            if settings.show_status_bar {
-                None
-            } else {
-                self.render_recovery_attention(&tk, window, cx)
-            }
-        } else if settings.show_status_bar {
-            Some(self.render_status(&tk, &lt, window, cx))
-        } else {
-            self.render_recovery_attention(&tk, window, cx)
-        };
+        let status = (settings.show_status_bar && !status_in_notch)
+            .then(|| self.render_status(&tk, &lt, window, cx));
         let picker_footer = self.render_picker_footer(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());

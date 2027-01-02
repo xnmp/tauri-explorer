@@ -189,7 +189,7 @@ impl PaneView {
                 )
                 .inside(HandleEdge::Trailing)
                 .with_appearance(crate::ui::layout::edge_handle(
-                    &lt.resize, tk, ringed, hover_lit,
+                    &lt.resize, tk, true, ringed, hover_lit,
                 ))
                 .on_hover(
                     cx.listener(move |this, over: &bool, _, cx| hover(this).set(*over, hover, cx)),

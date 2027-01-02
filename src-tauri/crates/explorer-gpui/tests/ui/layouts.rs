@@ -2952,3 +2952,51 @@ fn the_filter_floats_over_a_pane_without_an_address_bar(cx: &mut TestAppContext)
         assert_eq!(listed(cx), all, "{case}: the listing is back");
     }
 }
+
+/// #2628: Frame's status notch says when tiles hide their names, as the other
+/// layouts' status bar does (#2262).
+#[gpui_kit::test]
+fn frame_says_that_tiles_hide_their_names(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.tile_names = false;
+    });
+    // Only a folder with pictures hides them.
+    fs::write(fx._dir.path().join("Pictures/photo.png"), "x").unwrap();
+    let pictures = explorer_gpui::domain::wire::canonicalize(fx._dir.path().join("Pictures"));
+    let pictures = explorer_gpui::domain::wire::to_wire(&pictures.unwrap());
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        pane.update(cx, |p, cx| p.navigate(&pictures, cx));
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    settle(cx, &fx);
+    let status = get(cx, &fx, "status-bar");
+    let hint = get(cx, &fx, "status-names-hidden");
+    assert!(status.contains(&hint.center()), "{hint:?} {status:?}");
+}
+
+/// #2628: in Frame the breadcrumbs give way to an open filter, which keeps
+/// its width.
+#[gpui_kit::test]
+fn frame_breadcrumbs_make_room_for_the_filter(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 900., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_address_bar = true;
+    });
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+    let deep = root.join("Documents/a long folder name/another long folder name/the last one");
+    fs::create_dir_all(&deep).unwrap();
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        let deep = explorer_gpui::domain::wire::to_wire(&deep);
+        pane.update(cx, |p, cx| p.navigate(&deep, cx));
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::FilterCurrentDir);
+    settle(cx, &fx);
+    let filter = get(cx, &fx, "filter-bar");
+    let crumbs = get(cx, &fx, "breadcrumbs");
+    assert!(filter.size.width >= px(219.), "{filter:?}");
+    assert!(crumbs.right() <= filter.left(), "{crumbs:?} {filter:?}");
+}

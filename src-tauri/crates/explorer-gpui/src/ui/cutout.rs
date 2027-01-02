@@ -30,7 +30,7 @@ use crate::ui::raster_cache::RasterCache;
 use crate::ui::theme::{hsla, Tokens};
 
 /// Room between a top notch's contents and its curved side.
-const NOTCH_PAD: f32 = 10.0;
+pub const NOTCH_PAD: f32 = 10.0;
 /// Room a notch keeps past its contents, clear of its convex curve.
 pub const NOTCH_CLEAR: f32 = 6.0;
 
@@ -659,7 +659,8 @@ pub fn grip_bulge(
     across: bool,
     zoom: f32,
 ) -> Option<AnyElement> {
-    if !sides.contains(&true) {
+    let drawn = cutout.grip_rise > 0.0 && cutout.grip_length > 0.0;
+    if !drawn || !sides.contains(&true) {
         return None;
     }
     let paint = cutout.paint();

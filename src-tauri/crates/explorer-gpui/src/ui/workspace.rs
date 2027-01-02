@@ -3275,20 +3275,26 @@ impl WorkspaceView {
                     None => pane,
                 };
                 if let Some(cutout) = lt.cutout.filter(|_| split) {
+                    let in_notch = lt.placement.address_bar
+                        == crate::domain::layout::AddressBarPlace::TopLeftNotch;
+                    let (nav, nav_row) = match in_notch {
+                        true => (head.nav.take(), None),
+                        false => (None, head.nav.take()),
+                    };
                     let notches = PaneNotches {
-                        address: head.nav.take().or_else(|| head.title_notch.take()),
+                        address: nav.or_else(|| head.title_notch.take()),
                         controls: head.controls.take(),
                         status: head.status.take(),
                     };
                     let files = div()
                         .id(SharedString::from(format!("pane-frame-{id}")))
                         .test_support()
-                        .key_context(actions::PANE)
                         .relative()
                         .size_full()
                         .flex()
                         .flex_col()
                         .children(head.section.take())
+                        .children(nav_row)
                         .child(
                             div()
                                 .flex()
@@ -3297,19 +3303,17 @@ impl WorkspaceView {
                                 .min_h_0()
                                 .min_w_0()
                                 .child(pane),
-                        )
-                        .children(head.dialog.take());
+                        );
                     let open = self.pane_opening(*id, cutout, files, notches, tk, lt, cx);
                     let open = self.pane_drop.record(open, *id, None, tk);
-                    return match head.ring.take() {
-                        Some(ring) => div()
-                            .relative()
-                            .size_full()
-                            .child(open)
-                            .child(ring)
-                            .into_any_element(),
-                        None => open.into_any_element(),
-                    };
+                    return div()
+                        .key_context(actions::PANE)
+                        .relative()
+                        .size_full()
+                        .child(open)
+                        .children(head.ring.take())
+                        .children(head.dialog.take())
+                        .into_any_element();
                 }
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
@@ -3688,8 +3692,11 @@ impl WorkspaceView {
                                 second.unbroken_edge(*axis, false),
                             ]
                         } else {
-                            let status = first.leaves().contains(&&self.model.active_pane());
-                            [!status && first.unbroken_edge(*axis, true), false]
+                            let broken = first.leaves().iter().any(|id| {
+                                **id == self.model.active_pane()
+                                    || self.panes[*id].read(cx).has_inline_left(cx)
+                            });
+                            [!broken && first.unbroken_edge(*axis, true), false]
                         },
                         tk,
                     ))
@@ -4037,17 +4044,20 @@ impl WorkspaceView {
                 .iter()
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
-            let notch_mode = notch_nav;
             // A notch is as wide as its crumbs, so they are budgeted against
-            // the room it may take, less the buttons and the anchor.
-            let avail = if notch_mode {
+            // the room it may take, less the buttons, filter and anchor.
+            let avail = if notch_nav {
                 let width = measure.nav.get();
                 let buttons = if paths::nav_controls_fit(width) {
                     130.0
                 } else {
                     0.0
                 };
-                (width - buttons - 70.0) * tk.scale
+                let filter = match filter_pill.is_some() {
+                    true => self.filter_width(cx) + 6.0,
+                    false => 0.0,
+                };
+                (width - buttons - filter - 70.0) * tk.scale
             } else {
                 measure.crumbs.get() - 40.0
             };
@@ -4195,7 +4205,7 @@ impl WorkspaceView {
             div()
                 .id("breadcrumbs")
                 .test_support()
-                .when(!notch_mode, |d| d.flex_1())
+                .when(!notch_nav, |d| d.flex_1())
                 .min_w_0()
                 .h(tk.px(ab.height))
                 .px(tk.px(ab.pad_x))
@@ -4206,7 +4216,7 @@ impl WorkspaceView {
                         d.rounded(tk.radius(ab.radius))
                     }
                 })
-                .when(!notch_mode, |d| {
+                .when(!notch_nav, |d| {
                     d.bg(bar_bg)
                         .border_1()
                         .border_color(bar_stroke)
@@ -4233,19 +4243,21 @@ impl WorkspaceView {
                         tk,
                     ))
                 })
-                .child(
-                    canvas(
-                        move |bounds, window, _| {
-                            let width = f32::from(bounds.size.width);
-                            if measured.replace(width) != width {
-                                crate::ui::redraw_after_frame(window);
-                            }
-                        },
-                        |_, _, _, _| {},
+                .when(!notch_nav, |d| {
+                    d.child(
+                        canvas(
+                            move |bounds, window, _| {
+                                let width = f32::from(bounds.size.width);
+                                if measured.replace(width) != width {
+                                    crate::ui::redraw_after_frame(window);
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
                     )
-                    .absolute()
-                    .size_full(),
-                )
+                })
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
@@ -4569,8 +4581,7 @@ impl Render for WorkspaceView {
             None => self.render_title_bar(&tk, window, cx),
         };
         let status_in_notch = lt.placement.status_bar
-            == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch
-            && lt.cutout.is_some();
+            == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch;
         let vw_css = f32::from(window.viewport_size().width) / tk.scale.max(0.01);
         let mut notch_status = (status_in_notch
             && settings.show_status_bar
@@ -4582,10 +4593,9 @@ impl Render for WorkspaceView {
         let single_tab_controls = (tabs.is_none()
             && self.file_picker.is_none()
             && lt.placement.single_tab_controls
-                == crate::domain::layout::SingleTabControlsPlace::TopRightNotch
-            && lt.cutout.is_some())
-        .then(|| crate::ui::window_chrome::controls(&tk, window, cx))
-        .flatten();
+                == crate::domain::layout::SingleTabControlsPlace::TopRightNotch)
+            .then(|| crate::ui::window_chrome::controls(&tk, window, cx))
+            .flatten();
         let preview_takes_controls = settings.show_preview_pane
             && !self.preview.read(cx).is_fullscreen()
             && matches!(
@@ -4858,7 +4868,13 @@ impl Render for WorkspaceView {
             true => self.beside_miller_island(active_id, body, &settings, window, cx),
             false => body,
         };
-        let terminal = self.render_terminal(&tk, &lt, cx);
+        let radii = layout::window_corners(&lt, window, cx);
+        // The frame's bottom corners are the window's where no bar is under it.
+        let frame_bottom = match picker_footer.is_some() || status.is_some() {
+            true => [px(0.); 2],
+            false => [radii.bottom_left, radii.bottom_right],
+        };
+        let terminal = self.render_terminal(frame_bottom, &tk, &lt, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).
@@ -4871,26 +4887,20 @@ impl Render for WorkspaceView {
                 .h_full()
                 .bg(theme::hsla(frame))
         });
-        let radii = gpui_kit::component::window_corner_radii(window, cx);
-        let radii = match lt.cutout {
-            Some(c) if radii.top_left > px(0.) && !window.is_maximized() => {
-                Corners::all(tk.px(c.window_radius))
-            }
-            _ => radii,
-        };
         let backdrop = layout::body(&lt, radii);
         // The frame's own top corners: under the tab strip, curved where the
         // strip wraps round them (`TabStripShape::in_frame`); else the window's.
         let frame_top = match (&lt.cutout, &tabs) {
             (Some(c), Some(_)) if self.file_picker.is_none() => {
                 let curve = tk.px(c.surface_radius);
-                let first = self.model.active_index() == 0 || self.integrated_title_bar;
+                let first = self.tabs.first_joined.get() || self.integrated_title_bar;
                 let tight = Self::strip_stops_at_last_tab(&lt, window, cx);
                 [
                     if first { px(0.) } else { curve },
                     if tight { radii.top_right } else { curve },
                 ]
             }
+            _ if self.file_picker.is_some() => [px(0.); 2],
             _ => [radii.top_left, radii.top_right],
         };
         let frame_drag = (lt.cutout.is_some() && tabs.is_none())
@@ -5089,8 +5099,8 @@ impl Render for WorkspaceView {
                                             .rounded_tl(frame_top[0])
                                             .rounded_tr(frame_top[1])
                                             .when(!has_terminal, |d| {
-                                                d.rounded_bl(radii.bottom_left)
-                                                    .rounded_br(radii.bottom_right)
+                                                d.rounded_bl(frame_bottom[0])
+                                                    .rounded_br(frame_bottom[1])
                                             })
                                             .border_color(theme::hsla(c.frame)),
                                         None => d

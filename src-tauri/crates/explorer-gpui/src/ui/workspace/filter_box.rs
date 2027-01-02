@@ -37,6 +37,14 @@ impl WorkspaceView {
         )
     }
 
+    /// The box's width: the AI chip's is the wider one (`.filter-bar.ai`).
+    pub(super) fn filter_width(&self, cx: &App) -> f32 {
+        match ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()) {
+            Some(_) => 280.,
+            None => field::FILTER_WIDTH,
+        }
+    }
+
     pub(super) fn filter_box(
         &self,
         tk: &Tokens,
@@ -64,7 +72,7 @@ impl WorkspaceView {
         // breadcrumbs are gone.
         let filter_pill = field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
             .flex_shrink(1.)
-            .w(tk.px(field::FILTER_WIDTH))
+            .w(tk.px(self.filter_width(cx)))
             .gap(tk.px(field::FILTER_GAP))
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let m = &e.keystroke.modifiers;
@@ -93,7 +101,7 @@ impl WorkspaceView {
                     let pane = self.active_pane().read(cx);
                     let query = pane.state.ai_filter().target().map(|t| t.query.as_str());
                     let title = format!("AI filter: {}", query.unwrap_or_default());
-                    d.w(tk.px(280.)).pl(tk.px(4.)).child(chip.render(title, tk))
+                    d.pl(tk.px(4.)).child(chip.render(title, tk))
                 }
                 None => d.child(
                     Icon::new(IconName::Search)

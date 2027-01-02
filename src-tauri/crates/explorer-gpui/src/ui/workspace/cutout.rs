@@ -3,8 +3,9 @@
 //! frame. What the layout asks for comes from its tokens (`domain::layout`).
 
 use super::*;
-use crate::domain::cutout_shape::{TabStripPaint, TabStripShape};
+use crate::domain::cutout_shape::{tab_in_view, TabStripPaint, TabStripShape};
 use crate::domain::layout::{Cutout, PaneTitlePlace, TabStripExtent};
+use crate::domain::tab_strip::TAB_BLEED;
 use crate::domain::titlebar::TRAFFIC_LIGHT_INSET;
 use crate::ui::cutout::{opening, overlay_notches, tab_strip_layer, OpeningNotches};
 use crate::ui::window_chrome;
@@ -107,16 +108,20 @@ impl WorkspaceView {
     pub(super) fn strip_stops_at_last_tab(lt: &LayoutTokens, window: &Window, cx: &App) -> bool {
         lt.placement.tab_strip_extent == TabStripExtent::TightWhenNoControls
             && !window_chrome::draws_controls(cx)
-            && crate::ui::layout::window_material(window, cx).is_some()
+            && Self::see_through(lt, window, cx)
     }
 
     /// How far the open tab rises above the strip: only where the desktop
     /// shows beside it, as an opaque window's strip fills the row to the top.
-    pub(super) fn tab_raise(cutout: Cutout, window: &Window, cx: &App) -> f32 {
-        match layout::window_material(window, cx) {
-            Some(_) => cutout.tab_raise,
-            None => 0.,
-        }
+    pub(super) fn tab_raise(lt: &LayoutTokens, window: &Window, cx: &App) -> f32 {
+        let cutout = lt.cutout.filter(|_| Self::see_through(lt, window, cx));
+        cutout.map_or(0., |c| c.tab_raise)
+    }
+
+    /// Whether the desktop shows through the window's body: it does not
+    /// under reduced transparency, whatever the window was made with.
+    fn see_through(lt: &LayoutTokens, window: &Window, cx: &App) -> bool {
+        lt.app.color.3 < 255 && layout::window_material(window, cx).is_some()
     }
 
     /// The glass tab strip, its open tab part of the frame.
@@ -129,7 +134,7 @@ impl WorkspaceView {
         cx: &App,
     ) -> AnyElement {
         let (scale, bar_h) = (tk.scale, lt.tab.titlebar_height);
-        let tab_raise = Self::tab_raise(cutout, window, cx);
+        let tab_raise = Self::tab_raise(lt, window, cx);
         let active_cell = self.tabs.active_bounds.clone();
         let end_cell = self.tabs.strip_end_bounds.clone();
         let tight = Self::strip_stops_at_last_tab(lt, window, cx);
@@ -138,27 +143,30 @@ impl WorkspaceView {
         } else {
             0.0
         };
-        let first_active = self.model.active_index() == 0;
+        let view_cell = self.tabs.view_bounds.clone();
+        let first_tab_active = self.tabs.first_joined.get();
         let paint = TabStripPaint {
             frame: cutout.frame,
             strip: cutout.strip_fill,
             edge: cutout.edge,
             edge_width: cutout.edge_width,
         };
-        let client_rounded = gpui_kit::component::window_corner_radii(window, cx).top_left > px(0.);
+        let window_radius = f32::from(layout::window_corners(lt, window, cx).top_left) / scale;
         let total_h = tk.px(bar_h
             + if tight {
                 cutout.surface_radius.max(cutout.window_radius)
             } else {
                 cutout.surface_radius
             });
-        tab_strip_layer(scale, total_h, paint, move |bounds, window| {
+        tab_strip_layer(scale, total_h, paint, move |bounds, _| {
             let w_css = (f32::from(bounds.size.width) / scale).max(0.0);
-            let active_tab = active_cell.get().map(|b| {
-                let l = (f32::from(b.left() - bounds.left()) / scale).max(0.0);
-                let r = (f32::from(b.right() - bounds.left()) / scale).min(w_css);
-                (l, r)
+            let css = |x: Pixels| f32::from(x - bounds.left()) / scale;
+            // What the scrolled strip shows of the open tab, if anything.
+            let (start, end) = (view_cell.get()).map_or((0.0, w_css), |v| {
+                (css(v.left()), css(v.right()) - TAB_BLEED)
             });
+            let active_tab = (active_cell.get())
+                .and_then(|b| tab_in_view((css(b.left()), css(b.right())), (start, end)));
             let strip_end_x = if tight {
                 end_cell
                     .get()
@@ -166,19 +174,14 @@ impl WorkspaceView {
             } else {
                 None
             };
-            let wr = if !client_rounded || window.is_maximized() {
-                0.0
-            } else {
-                cutout.window_radius
-            };
             Some(TabStripShape {
                 width: w_css,
                 base: bar_h,
                 tab_raise,
-                window_radius: wr,
+                window_radius,
                 surface_radius: cutout.surface_radius,
                 active_tab,
-                first_tab_active: first_active,
+                first_tab_active,
                 tab_radius: cutout.tab_radius,
                 tab_fillet: cutout.tab_fillet,
                 left_inset,

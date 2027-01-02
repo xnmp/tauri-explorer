@@ -6,7 +6,10 @@ use super::*;
 use crate::domain::inline_panels::Widths;
 use crate::domain::layout::Cutout;
 use crate::domain::theme::Rgba;
-use crate::ui::cutout::{opening, NotchBounds, NotchHints, NOTCH_CLEAR};
+use crate::ui::cutout::{opening, NotchBounds, NotchHints, NOTCH_PAD};
+
+/// The frame between a pane's panels and its files.
+pub(super) const PANEL_GAP: f32 = 10.0;
 
 #[derive(Default)]
 pub(crate) struct PaneCutout {
@@ -41,7 +44,9 @@ impl PaneView {
         window: &mut Window,
     ) -> Div {
         let frame = hsla(cutout.frame);
-        let left = widths.miller.unwrap_or(0.0) + widths.scm.unwrap_or(0.0);
+        // The Miller columns' own width takes in the frame after them.
+        let scm_width = widths.scm.map_or(0.0, |w| w + PANEL_GAP);
+        let left = widths.miller.unwrap_or(0.0) + scm_width;
         let PaneCutout {
             has_top,
             has_bottom,
@@ -63,7 +68,7 @@ impl PaneView {
         let reaches_files = notches
             .top_left
             .get()
-            .is_none_or(|b| f32::from(b.size.width) / tk.scale + NOTCH_CLEAR - left > 0.5);
+            .is_none_or(|b| f32::from(b.size.width) / tk.scale - left > NOTCH_PAD);
         let scm = scm.map(|scm| {
             let id = SharedString::from(format!("scm-cutout-{}", self.id));
             let none = (Default::default(), Default::default());
@@ -82,7 +87,7 @@ impl PaneView {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .border_r(tk.px(10.))
+                    .border_r(tk.px(PANEL_GAP))
                     .border_color(frame)
                     .child(open)
                     .into_any_element(),

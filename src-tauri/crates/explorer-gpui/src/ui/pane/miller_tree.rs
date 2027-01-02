@@ -12,10 +12,12 @@ use crate::domain::folder_peek::BranchEnd;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::miller::ColumnSpec;
 use crate::domain::miller_tree::{self, Act, Here, Key, Move, Row};
+use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::menus::MenuCommand;
 use crate::ui::theme::Tokens;
+use crate::ui::workspace::ShowToast;
 
 /// How much further in each level starts, in design px.
 pub(super) const INDENT: f32 = 14.;
@@ -31,6 +33,16 @@ pub(super) struct OpenAsRoot(pub String);
 pub(super) fn open_as_root_item(path: String) -> MenuEntry<MenuCommand> {
     let open = MenuCommand::action(OpenAsRoot(path));
     MenuEntry::Item(MenuItem::new("Open as Root", open).icon("menu-root"))
+}
+
+/// The menu's last row names the tree, so it can be found and turned off
+/// (#2667).
+pub(super) fn whats_this_item() -> MenuEntry<MenuCommand> {
+    let told = ShowToast(
+        ToastKind::Info,
+        "This is Miller Folder Peek. Turn it off in Settings or the command palette.".into(),
+    );
+    MenuEntry::Item(MenuItem::new("What's This?", MenuCommand::action(told)).icon("menu-help"))
 }
 
 pub(super) struct Tree {

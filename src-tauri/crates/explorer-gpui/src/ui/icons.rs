@@ -361,6 +361,7 @@ mod glyph_tests {
             "menu-trash-delete",
             "menu-trash-open-system",
             "menu-open",
+            "menu-help",
             "menu-root",
             "menu-open-with",
             "menu-wallpaper",

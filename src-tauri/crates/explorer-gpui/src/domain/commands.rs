@@ -3,6 +3,10 @@
 //! and keywords match the WebView shell (`src/lib/commands/*`,
 //! `domain/command-keywords.ts`); scoring is `domain/command-score.ts`.
 
+mod setting_toggles;
+
+pub use setting_toggles::{setting_toggle, SETTING_TOGGLES};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
     // Navigation
@@ -79,6 +83,7 @@ pub enum CommandId {
     MillerLayers2,
     MillerLayers3,
     ToggleMillerHideEmpty,
+    ToggleMillerFolderPeek,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -763,6 +768,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         View
     ),
     cmd!(
+        ToggleMillerFolderPeek,
+        "view.toggleMillerFolderPeek",
+        "Miller Columns: Toggle Folder Peek",
+        View
+    ),
+    cmd!(
         ToggleManuallyHidden,
         "view.toggleManuallyHidden",
         "Toggle Manually Hidden Files",
@@ -1259,55 +1270,6 @@ pub fn pane_number(id: CommandId) -> Option<usize> {
     ]
     .iter()
     .position(|&c| c == id)
-}
-
-/// Palette commands that flip one boolean setting (`TOGGLE_SETTINGS`,
-/// A:032). Commands with an arm of their own in the window's dispatcher run
-/// that; the rest flip the setting through [`setting_toggle`].
-pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] = {
-    use crate::domain::settings::SettingKey as K;
-    use CommandId as C;
-    &[
-        (C::ToggleSidebar, K::ShowSidebar),
-        (C::ToggleHidden, K::ShowHidden),
-        (C::ToggleWindowControls, K::ShowWindowControls),
-        (C::ToggleAddressBar, K::ShowAddressBar),
-        (C::ToggleFolderTitle, K::ShowFolderTitle),
-        (C::ToggleNewTabHome, K::NewTabHome),
-        (C::ToggleDimUnfocusedPanes, K::DimUnfocusedPanes),
-        (C::TogglePreviewInfo, K::ShowPreviewInfo),
-        (C::ToggleStatusBar, K::ShowStatusBar),
-        (C::ToggleGitStatus, K::GitStatus),
-        (C::ToggleTileNames, K::TileNames),
-        (C::ToggleRowThumbnails, K::RowThumbnails),
-        (C::ToggleCompact, K::Compact),
-        (C::ToggleMillerHideEmpty, K::MillerHideEmpty),
-        (C::ToggleManuallyHidden, K::ShowManuallyHidden),
-        (C::ToggleF5SyncsLocalBranches, K::F5SyncsLocalBranches),
-        (C::ToggleConfirmDelete, K::ConfirmDelete),
-        (C::ToggleRecycleBin, K::RecycleBin),
-        (C::ToggleQuickOpenDebug, K::QuickOpenDebug),
-        (C::ToggleYaziNavigation, K::YaziNavigation),
-        (C::ToggleFolderPeek, K::FolderPeek),
-        (C::ToggleFolderPeekCarets, K::FolderPeekCarets),
-        (C::ToggleAutoEnterSingleSubdir, K::AutoEnterSingleSubdir),
-        (C::ToggleTabTitleGitRoot, K::TabTitleGitRoot),
-        (C::ToggleIntegratedTitleBar, K::IntegratedTitleBar),
-        (C::ToggleTranslucency, K::Translucency),
-        (C::TogglePremiumTheme, K::PremiumTheme),
-        (C::ToggleTerminalFollowsExplorer, K::TerminalFollowsExplorer),
-        (C::ToggleExplorerFollowsTerminal, K::ExplorerFollowsTerminal),
-        (C::ToggleAutoUpdate, K::AutoUpdate),
-        (C::ToggleOsRecentSources, K::OsRecentSources),
-    ]
-};
-
-/// The setting a palette toggle flips, if `id` is one.
-pub fn setting_toggle(id: CommandId) -> Option<crate::domain::settings::SettingKey> {
-    SETTING_TOGGLES
-        .iter()
-        .find(|(c, _)| *c == id)
-        .map(|(_, k)| *k)
 }
 
 /// Commands that exist only while the active pane shows the commit graph

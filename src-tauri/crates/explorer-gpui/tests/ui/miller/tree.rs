@@ -253,6 +253,24 @@ fn open_as_root_moves_the_root_and_back_undoes_it(cx: &mut TestAppContext) {
     assert!(!texts_in(cx, &fx, menu).contains(&"Open as Root".into()));
 }
 
+/// #2667: the tree's menu says what it is called and how to turn it off.
+#[gpui_kit::test]
+fn the_menu_says_what_the_tree_is(cx: &mut TestAppContext) {
+    let fx = fixture_with_columns(cx, CommandId::MillerLayers1);
+    let row = entry_id(&fx.root.join("a/b/c"));
+    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
+    settle(cx, &fx);
+    menu_click(cx, &fx, "What's This?");
+    let said = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        said.iter()
+            .any(|(_, text)| text.contains("Miller Folder Peek")
+                && text.contains("Settings")
+                && text.contains("command palette")),
+        "{said:?}"
+    );
+}
+
 /// The root goes with the folder the pane falls back from, unless it is
 /// still there.
 #[gpui_kit::test]
@@ -527,7 +545,9 @@ fn with_miller_folder_peek_off_the_columns_follow_the_pane(cx: &mut TestAppConte
     with_window(cx, &fx, |w, cx| w.right_click(row, cx));
     settle(cx, &fx);
     let menu = find(cx, &fx, "popup-menu").expect("its menu");
-    assert!(!texts_in(cx, &fx, menu).contains(&"Open as Root".into()));
+    let items = texts_in(cx, &fx, menu);
+    assert!(!items.contains(&"Open as Root".into()));
+    assert!(!items.contains(&"What's This?".into()));
 }
 
 /// #2646: clicking an already open folder collapses its tree even when the

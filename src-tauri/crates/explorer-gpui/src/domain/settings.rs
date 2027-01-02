@@ -362,6 +362,7 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         "newTabHome",
         "dimUnfocusedPanes",
         "doubleClickFile",
+        "millerFolderPeek",
     ] {
         map.remove(gpui_only);
     }
@@ -394,6 +395,10 @@ pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     map.insert(
         "doubleClickFile".into(),
         Settings::default().double_click_file.into(),
+    );
+    map.insert(
+        "millerFolderPeek".into(),
+        Settings::default().miller_folder_peek.into(),
     );
     map
 }
@@ -1967,6 +1972,8 @@ mod tests {
                     "Double-Click a File",
                     "Auto-Enter Single Subfolder",
                     "Miller Columns",
+                    // This shell's own (#2645).
+                    "Miller Folder Peek",
                     "Hide Empty Folders in Miller View",
                     "Recent Items in Sidebar",
                     "Recycle Bin in Sidebar",

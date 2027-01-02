@@ -421,6 +421,9 @@ impl PaneView {
             .and_then(|lt| lt.row_style.other_selected.fg)
             .filter(|_| lit)
             .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));
+        let island = (self.layout.as_ref())
+            .filter(|_| self.miller_hoisted)
+            .map(|lt| tk.radius(lt.miller.radius));
         let id = self.id;
         let full_path = spec.path.clone();
         let header = div()
@@ -459,6 +462,11 @@ impl PaneView {
                 None => d
                     .bg(tk.c(|t| t.accent.mix_transparent(14.0)))
                     .text_color(tk.c(|t| t.accent)),
+            })
+            // At the top of an island of their own, they turn its corners.
+            .when_some(island, |d, r| {
+                d.when(i == 0, |d| d.rounded_tl(r))
+                    .when(last, |d| d.rounded_tr(r))
             })
             .child({
                 let name = match tk.bevel {

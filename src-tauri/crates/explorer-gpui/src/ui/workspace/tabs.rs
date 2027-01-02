@@ -104,7 +104,10 @@ pub(super) struct TabStrip {
     /// The active tab and the tab viewport as this frame's prepaint laid
     /// them out, for the island seam painted under them.
     pub(super) active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The open tab is the first and stands at the strip's start, where a
+    /// cutout layout joins it to the window's edge.
+    pub(super) first_joined: Cell<bool>,
     /// The `+` (or search) button's bounds, for a tight cutout tab strip's right end.
     pub(super) strip_end_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A split tab's inline rename (`.tab-rename-input`, #228).
@@ -1298,7 +1301,7 @@ impl WorkspaceView {
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
-        let tab_raise = (lt.cutout).map_or(0., |c| Self::tab_raise(c, window, cx));
+        let tab_raise = Self::tab_raise(&lt, window, cx);
         let tab_h = if lt.cutout.is_some() {
             bar_h - tab_raise
         } else {
@@ -1727,6 +1730,8 @@ impl WorkspaceView {
             .collect();
 
         let scroll = self.strip_scroll(scale);
+        let unmoved = shifts.first().is_none_or(|s| *s < 1.);
+        (self.tabs.first_joined).set(active == 0 && scroll < 1. && unmoved);
         // `.new-tab-btn` is 30px; the compact sheet's control height stands
         // in for its compact size.
         let btn_h = lt.tab.control_height.min(30.);
@@ -1835,7 +1840,7 @@ impl WorkspaceView {
         let viewport = div()
             .relative()
             .flex_none()
-            .when(raster, |d| {
+            .when(raster || cutout_mode, |d| {
                 d.child(
                     canvas(move |b, _, _| view_cell.set(Some(b)), |_, _, _, _| {})
                         .absolute()
@@ -2104,7 +2109,10 @@ impl WorkspaceView {
                 .bg(crate::ui::theme::hsla(b.light))
         }))
         .child(tab_area)
-        .children(window_chrome::controls(tk, window, cx))
+        .children(window_chrome::controls(tk, window, cx).map(|c| {
+            // In the strip, which a raised open tab leaves below the top.
+            div().flex_none().h_full().pt(tk.px(tab_raise)).child(c)
+        }))
         .test_support();
         Some(
             div()

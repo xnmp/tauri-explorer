@@ -467,6 +467,11 @@ impl PaneState {
 
     // ── Location & loading ────────────────────────────────────────────────
 
+    /// Tiles without their files' names, which the status bar says.
+    pub fn hides_tile_names(&self) -> bool {
+        self.view == ViewMode::Tiles && !self.tile_layout.show_names
+    }
+
     pub fn path(&self) -> &str {
         self.history.current()
     }

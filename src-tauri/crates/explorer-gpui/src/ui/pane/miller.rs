@@ -381,7 +381,7 @@ impl PaneView {
                 d.border_r_1().border_color(tk.c(|t| t.divider))
             })
             .when_some(lt.cutout, |d, c| {
-                d.border_r(tk.px(10.))
+                d.border_r(tk.px(super::cutout::PANEL_GAP))
                     .border_color(crate::ui::theme::hsla(c.frame))
             })
             .on_mouse_down(
@@ -399,7 +399,7 @@ impl PaneView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .border_r(tk.px(10.))
+                            .border_r(tk.px(super::cutout::PANEL_GAP))
                             .border_color(crate::ui::theme::hsla(cutout.frame))
                             .child(col)
                             .into_any_element();
@@ -491,15 +491,16 @@ impl PaneView {
                     .entry(spec.path.clone())
                     .or_default()
                     .clone();
+                let pad = if lt.cutout.is_some() { 8. } else { 4. };
                 let list = div()
                     .id(SharedString::from(format!("miller-entries-{id}-{i}")))
                     .test_support()
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
-                    .px(tk.px(if lt.cutout.is_some() { 8. } else { 4. }))
+                    .px(tk.px(pad))
                     .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-                        d.pr(tk.px(4. + tk.scrollbar().gutter))
+                        d.pr(tk.px(pad + tk.scrollbar().gutter))
                     })
                     .pb(tk.px(4.))
                     .flex()

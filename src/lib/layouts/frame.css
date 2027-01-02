@@ -8,7 +8,7 @@
  * notches and the active tab. Every pane, Miller column, preview, terminal
  * and source control panel is a rounded cutout opening onto glass, with a
  * thin rim line and a soft recessed inner shadow. The focused pane's glass
- * is more solid than the others'.
+ * is more solid than the others', and in a split its rim is the accent.
  *
  * Every colour derives from the active colour theme, light and dark.
  */
@@ -65,6 +65,8 @@
     color-mix(in srgb, #ffffff 92%, transparent),
     color-mix(in srgb, #ffffff 17%, transparent)
   );
+  /* The focused pane of a split, as in Floating Islands (#2708). */
+  --layout-cutout-edge-focused: var(--accent);
   --layout-cutout-edge-width: 1.5px;
   --layout-cutout-shadow: light-dark(
     color-mix(in srgb, color-mix(in srgb, var(--text-primary) 60%, var(--accent)) 24%, transparent),

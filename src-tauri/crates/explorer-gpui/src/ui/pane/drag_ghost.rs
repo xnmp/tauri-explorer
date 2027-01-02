@@ -821,7 +821,7 @@ mod tests {
     fn a_label_sheet_carries_its_escaped_extension_and_parses() {
         let sheet = Artwork::Entry(crate::domain::file_icons::EntryArt::Material {
             id: "file-label",
-            tint: None,
+            paint: crate::domain::file_icons::Paint::One(crate::domain::theme::Rgba::hex(0x8a9bb5)),
         });
         let Some(Artwork::Markup { key, svg }) = label_sheet(&sheet, "A&<B") else {
             panic!("markup");

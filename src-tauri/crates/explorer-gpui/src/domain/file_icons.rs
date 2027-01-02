@@ -193,6 +193,27 @@ pub fn large_label(name: &str, is_dir: bool) -> Option<String> {
     (!label.is_empty()).then_some(label)
 }
 
+/// A colour as `#rrggbb`.
+pub(crate) fn rgb(c: Rgba) -> String {
+    hex((c.0, c.1, c.2))
+}
+
+/// An SVG with each `#rrggbb` in it in the hues of `palette`.
+fn in_palette(svg: &str, palette: &[Rgba]) -> String {
+    let mut parts = svg.split('#');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let color = part
+            .get(..6)
+            .and_then(|rgb| Rgba::parse(&format!("#{rgb}")));
+        match color.map(|c| c.in_palette(palette)) {
+            Some(c) => out.extend([&rgb(c), &part[6..]]),
+            None => out.extend(["#", part]),
+        }
+    }
+    out
+}
+
 /// Replaces every CSS custom-property reference `var(--name, fallback)` in
 /// an SVG with its fallback, as a browser does when the property is unset.
 /// The Material SVGs tint through `var(--icon-pack-tint, #hex)`, which usvg

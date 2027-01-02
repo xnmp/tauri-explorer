@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::domain::open_with::{Chooser, Focus, Phase};
 use crate::ui::app_state::AppState;
 use crate::ui::button;
+use crate::ui::icons::{artwork_image, entry_icon, glyph, Artwork};
 use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
@@ -20,6 +21,8 @@ use crate::ui::tooltip::TooltipExt as _;
 
 /// `.open-with-dialog { width: min(440px, …) }`.
 const WIDTH: f32 = 440.;
+/// The file's icon and the applications', one under another.
+const ICON: f32 = 28.;
 
 /// Tab / Shift+Tab inside the chooser: the next / previous application or
 /// Cancel. Bound in the dialog's own context, so they win over the
@@ -151,6 +154,15 @@ impl Render for OpenWithView {
                 .text_color(color)
                 .child(s.clone().test_text(s))
         };
+        // A name with a smaller line under it, cut short where there is no room.
+        let label = |name: String, line: Option<String>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(text(name, 13., tk.c(|t| t.text_primary)).truncate())
+                .children(line.map(|line| text(line, 11., tk.c(|t| t.text_secondary)).truncate()))
+        };
+        let logical = (ICON * tk.scale).round();
         let status = match phase {
             Phase::Loading => Some("Finding installed applications\u{2026}"),
             _ if chooser.applications().is_empty() && chooser.error().is_none() => {
@@ -168,32 +180,34 @@ impl Render for OpenWithView {
                 .map(|(ix, app)| {
                     let id = app.id.clone();
                     let focused = chooser.focus() == Focus::Application(ix);
-                    let hover = tk.c(|t| t.hover.over(t.background));
+                    let hover = tk.c(|t| t.hover);
+                    let icon = match &app.icon {
+                        Some(svg) => Artwork::Plugin(svg.clone()),
+                        None => glyph("menu-open-with", tk.t.text_secondary),
+                    };
                     div()
                         .id(("open-with-app", ix))
                         .test_support()
                         .w_full()
-                        .px(tk.px(12.))
-                        .py(tk.px(10.))
+                        .min_h(tk.px(44.))
+                        .px(tk.px(10.))
+                        .py(tk.px(5.))
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(12.))
                         .rounded(tk.radius(RADIUS_SM))
-                        .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .border_1()
-                        .border_color(if focused {
-                            ring
-                        } else {
-                            tk.c(|t| t.control_stroke.over(t.background))
-                        })
-                        .text_size(tk.text_px(13.))
+                        .border_color(if focused { ring } else { transparent_black() })
                         // A <button>: letter-spacing: normal (UA stylesheet).
                         .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                        .text_color(tk.c(|t| t.text_primary))
                         .when(launching, |d| d.opacity(0.6))
                         .when(!launching, |d| {
                             d.cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.choose(&id, cx)))
                         })
-                        .child(app.name.clone().test_text(app.name.clone()))
+                        .child(artwork_image(icon, logical))
+                        .child(label(app.name.clone(), app.description.clone()))
                         .into_any_element()
                 })
                 .collect()
@@ -210,7 +224,15 @@ impl Render for OpenWithView {
                     .id("open-with-file")
                     .gtk_tooltip(crate::domain::wire::display(chooser.path()))
                     .test_support()
-                    .child(text(name, 13., tk.c(|t| t.text_primary))),
+                    .px(tk.px(11.))
+                    .py(tk.px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(12.))
+                    .rounded(tk.radius(RADIUS_SM))
+                    .bg(tk.c(|t| t.control_fill))
+                    .child(entry_icon(&tk, &name, false, false, false, ICON, cx))
+                    .child(label(name.clone(), None)),
             )
             .body_children(chooser.error().map(|e| {
                 div()
@@ -233,7 +255,7 @@ impl Render for OpenWithView {
                     .test_support()
                     .flex()
                     .flex_col()
-                    .gap(tk.px(4.))
+                    .gap(tk.px(2.))
                     .children(rows),
             )
             .body_children(launching.then(|| {

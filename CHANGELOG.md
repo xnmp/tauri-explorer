@@ -6,6 +6,12 @@ All notable changes to Tauri Explorer.
 
 ### Changed
 
+- In Frame, the focused pane of a split is outlined in the accent colour, as in Floating
+  Islands (#2708).
+- Linux: **Open with…** shows each application's icon and what it is, and lists one with two
+  entries once (#2709).
+- Material and Classic file icons, and the badges on special folders, take the colour
+  theme's hues: an all-red theme no longer has blue icons (#2711).
 - Left and Right go to the previous and next file in every preview, also for PDFs and videos.
   PageUp and PageDown turn a PDF's pages, and `J` and `L` skip through a video (#2706).
 

@@ -2020,8 +2020,7 @@ mod tests {
     }
 }
 
-// Cross-device move recovery and admitted moves through the recovery runtime
-// (`move_execution`).
+// Cross-device moves and admitted moves (`move_execution`).
 #[cfg(test)]
 #[path = "../../test_support/file_move_recovery.rs"]
 mod move_recovery_tests;

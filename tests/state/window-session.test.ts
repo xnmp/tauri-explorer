@@ -11,12 +11,10 @@ const f = vi.hoisted(() => ({
   setupLifecycle: vi.fn(), cleanupLifecycle: vi.fn(), stopKeyboard: vi.fn(),
   config: vi.fn(), stopConfig: vi.fn(), transfer: vi.fn(), stopTransfer: vi.fn(),
   syncSize: vi.fn(), nativeSession: vi.fn(async () => "session"),
-  recoveryStart: vi.fn(async () => {}), recoveryDispose: vi.fn(async () => {}),
   gate: null as unknown as ForegroundGate,
   activeExplorer: null as unknown as { currentPath: string; setViewMode: (mode: string) => void },
   mode: "off", warmEnabled: true, paneBlocked: false,
 }));
-vi.mock("$lib/state/file-recovery-session.svelte", () => ({ createFileRecoverySession: () => ({ start: f.recoveryStart, dispose: f.recoveryDispose }) }));
 vi.mock("$lib/api/common", () => ({ isTauri: () => true }));
 vi.mock("$lib/api/native-resource-session", () => ({
   getNativeResourceSession: f.nativeSession,
@@ -282,50 +280,6 @@ describe("page session ownership", () => {
     expect(f.plugins).not.toHaveBeenCalled();
     expect(f.spawn).not.toHaveBeenCalled();
     expect(f.nativeSession).not.toHaveBeenCalled();
-    expect(f.recoveryStart).not.toHaveBeenCalled();
     session.dispose();
   });
-});
-
-
-it("starts recovery only on foreground readiness and retires it with the session", async () => {
-  const session = startWindowSession(options());
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(f.recoveryStart).not.toHaveBeenCalled();
-  session.markCoreReady();
-  expect(f.recoveryStart).toHaveBeenCalledOnce();
-  session.dispose();
-  expect(f.recoveryDispose).toHaveBeenCalledOnce();
-  session.markBackgroundReady();
-  expect(f.recoveryStart).toHaveBeenCalledOnce();
-});
-
-it("permits recovery after an initial listing error without priming a warm window", async () => {
-  const session = startWindowSession(options());
-  session.markBackgroundReady();
-  expect(f.recoveryStart).toHaveBeenCalledOnce();
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(f.spawn).not.toHaveBeenCalled();
-  session.dispose();
-});
-
-it.each(["park", "measure"])("waits for the %s page to enter the foreground before recovery", async (mode) => {
-  f.mode = mode;
-  f.gate = createForegroundGate(false);
-  const session = startWindowSession(options());
-  session.markCoreReady();
-  expect(f.recoveryStart).not.toHaveBeenCalled();
-  await f.gate.enterForeground();
-  expect(f.recoveryStart).toHaveBeenCalledOnce();
-  session.dispose();
-});
-
-it("never starts recovery for a parked session disposed before activation", async () => {
-  f.mode = "park";
-  f.gate = createForegroundGate(false);
-  const session = startWindowSession(options());
-  session.markCoreReady();
-  session.dispose();
-  await f.gate.enterForeground();
-  expect(f.recoveryStart).not.toHaveBeenCalled();
 });

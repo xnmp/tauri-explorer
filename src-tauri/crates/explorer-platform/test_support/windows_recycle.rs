@@ -264,10 +264,20 @@ fn what_is_in_use_stays_and_leaves_no_record() {
         // An open file inside holds the whole folder in place.
         let folder = root.join("folder");
         tree(&folder);
-        let held = open(&folder.join("nested").join("b.bin"));
+        let inside = folder.join("nested").join("b.bin");
+        let held = open(&inside);
         let reason = declines(recycler, root, &folder);
-        assert!(reason.contains("renamed"), "{reason}");
+        assert!(
+            reason.contains(&format!("{} is in use", inside.display())),
+            "{reason}"
+        );
+        // The Shell is not asked, so nothing in the folder changes (#2606).
+        let error = recycler.delete(&folder).unwrap_err().to_string();
+        assert!(error.contains("Nothing was deleted"), "{error}");
+        assert!(error.contains("b.bin is in use"), "{error}");
         assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "12345");
+        assert!(folder.join("nested").join("empty").is_dir());
+        assert!(inside.exists());
         drop(held);
         recycler.rename_into_bin(&folder).unwrap();
         recycler.rename_into_bin(&file).unwrap();
@@ -361,6 +371,35 @@ fn an_item_in_the_bin_is_not_recycled_again() {
         let success = recycler.rename_into_bin(&path).unwrap();
         let reason = declines(recycler, root, &payload(&success));
         assert!(reason.contains("already"), "{reason}");
+    });
+}
+
+/// Why the Shell is not asked for a folder with a file in use (#2606): what it
+/// does with one on its own.
+#[test]
+fn the_shell_alone_fails_on_a_folder_with_a_file_in_use() {
+    with_recycler(|recycler, root| {
+        let folder = root.join("large");
+        for group in 0..20 {
+            let group = folder.join(format!("{group:02}"));
+            fs::create_dir_all(&group).unwrap();
+            for file in 0..50 {
+                fs::write(group.join(format!("{file:02}.txt")), "kept").unwrap();
+            }
+        }
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+            .open(folder.join("10").join("25.txt"))
+            .unwrap();
+        let outcome = delete_item(&recycler.apartment, &folder);
+        let left = (0..20)
+            .filter_map(|group| fs::read_dir(folder.join(format!("{group:02}"))).ok())
+            .map(Iterator::count)
+            .sum::<usize>();
+        drop(held);
+        eprintln!("the Shell left {left} of 1000 files: {outcome:?}");
+        assert!(outcome.is_err(), "{left} left: {outcome:?}");
     });
 }
 
@@ -497,7 +536,7 @@ fn a_running_program_is_left_to_the_shell() {
         running.kill().unwrap();
         running.wait().unwrap();
         assert!(reason.contains("as a program"), "{reason}");
-        assert!(around.contains("a program in it"), "{around}");
+        assert!(around.contains("running.exe is in use"), "{around}");
         assert!(read_only.contains("as a program"), "{read_only}");
         assert!(shell.is_err(), "{shell:?}");
         assert!(program.exists());
@@ -517,7 +556,7 @@ fn an_item_that_took_the_place_of_the_chosen_one_is_kept() {
         fs::write(&path, "another").unwrap();
         let mut bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
         let before = records(root);
-        assert!(bin.take(chosen).unwrap_err().replaced);
+        assert!(bin.take(chosen).unwrap_err().settled);
         assert_eq!(fs::read_to_string(&path).unwrap(), "another");
         assert_eq!(records(root), before, "its record is gone");
         recycler.rename_into_bin(&path).unwrap();

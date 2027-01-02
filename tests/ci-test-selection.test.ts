@@ -195,8 +195,8 @@ describe("Rust suites (#2324)", () => {
     expect(calls()).toEqual([
       `cargo clippy ${manifest} --all-targets --features avif,e2e-hooks -- -D warnings`,
       `cargo test ${manifest} --features avif -p tauri-explorer`,
-      `cargo clippy ${gpuiManifest} -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings`,
-      `cargo test ${gpuiManifest} --features durable-recovery,e2e-hooks -p explorer-platform`,
+      `cargo clippy ${gpuiManifest} -p explorer-platform --all-targets --features e2e-renderer-recovery,e2e-hooks -- -D warnings`,
+      `cargo test ${gpuiManifest} --features e2e-hooks -p explorer-platform`,
     ]);
   });
 

@@ -20,14 +20,11 @@ use explorer_platform::files::mutation::FileMutationReceipt;
 
 pub use explorer_platform::file_history::model::{Action, ClientId, Direction, Summary};
 pub use explorer_platform::file_history::service::{
-    app_recovery_storage, runtime, transfer_outcome, ChangedDirs, Forward, HistoryReply, Transfer,
+    app_recovery_storage, runtime, transfer_outcome, Forward, HistoryReply, Transfer,
     TransferFailure, TransferMode, TransferOutcome,
 };
 pub use explorer_platform::files::copy_session::{
     Choice, Conflict, Control, Decision, Event, ItemOutcome, Outcome as SessionOutcome, Replaced,
-};
-pub use explorer_platform::files::recovery::model::{
-    RecoveryChoice, RecoveryItem, RecoverySnapshot,
 };
 
 use crate::model::platform;
@@ -42,7 +39,6 @@ pub fn action_label(action: &Action) -> String {
         }
         Action::Move { dest_path, .. } => format!("Moved to {}", base(dest_path)),
         Action::Copy { copied_path, .. } => format!("Copied {}", base(copied_path)),
-        Action::Replacement { path, .. } => format!("Replaced {}", base(path)),
         Action::Batch { label, .. } => label.clone(),
         Action::Delete { paths, .. } => format!(
             "Deleted {} item{}",
@@ -215,40 +211,6 @@ impl Mutations {
         emit: impl Fn(Event) -> bool + Send + Sync + 'static,
     ) -> impl Future<Output = Forward<SessionOutcome>> + Send + 'static {
         self.inner.transfer(client, transfer, control, emit)
-    }
-
-    pub fn recovery_list(&self) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
-        self.inner.recovery_list()
-    }
-
-    pub fn recovery_subscribe(
-        &self,
-        owner: explorer_platform::lifetime::Owner,
-        receive: impl Fn(&RecoverySnapshot) -> bool + Send + Sync + 'static,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
-        self.inner.recovery_subscribe(owner, receive)
-    }
-
-    pub fn recovery_retire_eligible(
-        &self,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
-        self.inner.recovery_retire_eligible()
-    }
-
-    pub fn recovery_inspect(
-        &self,
-        id: String,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
-        self.inner.recovery_inspect(id)
-    }
-
-    pub fn recovery_resolve(
-        &self,
-        id: String,
-        generation: u64,
-        choice: RecoveryChoice,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
-        self.inner.recovery_resolve(id, generation, choice)
     }
 }
 

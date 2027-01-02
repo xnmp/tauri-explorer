@@ -57,7 +57,6 @@ use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
-use crate::ui::recovery::RecoveryView;
 use crate::ui::report::ReportView;
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
@@ -162,7 +161,6 @@ pub enum Overlay {
     Settings(Entity<SettingsView>),
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
-    Recovery(Entity<RecoveryView>),
     OpenWith(Entity<OpenWithView>),
     About(Entity<AboutView>),
     Report(Entity<ReportView>),
@@ -178,10 +176,6 @@ pub enum Overlay {
 struct OpenOverlay {
     dialog: Overlay,
     view: AnyView,
-    /// What held focus when File recovery opened: closing it hands focus
-    /// back there (`FileRecoveryDialog.svelte`), any other dialog to the
-    /// active pane.
-    opener: Option<gpui_kit::WeakFocusHandle>,
     /// The pane a plugin dialog belongs to and covers; the others stay in
     /// use. See [`WorkspaceView::dialog_pane`].
     pane: Option<PaneId>,
@@ -2150,13 +2144,6 @@ impl WorkspaceView {
                     |w: &mut Window, cx: &mut Context<_>| CheatsheetView::new(available, w, cx);
                 self.open_dialog(Overlay::Cheatsheet, new, window, cx);
             }
-            FileRecovery => {
-                let opener = window.focused(cx).map(|h| h.downgrade());
-                self.open_dialog(Overlay::Recovery, RecoveryView::new, window, cx);
-                if let Some(open) = &mut self.overlay {
-                    open.opener = opener;
-                }
-            }
             // A hidden address bar has no field to focus (`admits` refuses
             // it): an unrendered input would swallow every key.
             FocusAddressBar => self.begin_address_edit(window, cx),
@@ -2597,7 +2584,6 @@ impl WorkspaceView {
         self.overlay = Some(OpenOverlay {
             dialog: overlay(view.clone()),
             view: view.clone().into(),
-            opener: None,
             pane: None,
             _events: events,
         });
@@ -3305,6 +3291,7 @@ impl WorkspaceView {
                     None => pane,
                 };
                 if let Some(cutout) = lt.cutout.filter(|_| split) {
+                    let cutout = cutout.split_pane(active);
                     let in_notch = lt.placement.address_bar
                         == crate::domain::layout::AddressBarPlace::TopLeftNotch;
                     let (nav, nav_row) = match in_notch {
@@ -4626,13 +4613,11 @@ impl Render for WorkspaceView {
         let status_in_notch = lt.placement.status_bar
             == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch;
         let vw_css = f32::from(window.viewport_size().width) / tk.scale.max(0.01);
-        let mut notch_status = (status_in_notch
-            && settings.show_status_bar
-            && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some()))
-        .then(|| {
-            let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
-            self.render_status_notch(show_path, &tk, &lt, window, cx)
-        });
+        let mut notch_status = (status_in_notch && settings.show_status_bar && !self.at_home(cx))
+            .then(|| {
+                let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
+                self.render_status_notch(show_path, &tk, &lt, window, cx)
+            });
         let single_tab_controls = (tabs.is_none()
             && self.file_picker.is_none()
             && lt.placement.single_tab_controls
@@ -4661,10 +4646,8 @@ impl Render for WorkspaceView {
             let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
                 || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
                     && self.titles_itself(*id, &lt, cx));
-            let has_bottom = status_in_notch
-                && settings.show_status_bar
-                && active
-                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
+            let has_bottom =
+                status_in_notch && settings.show_status_bar && active && !self.at_home(cx);
             // The window's buttons need the full height beside a title.
             let controls = pane_controls.is_some() && (!split || *id == tr_pane);
             let top_height = lt.cutout.map_or(0.0, |c| {
@@ -4781,17 +4764,8 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        let status = if status_in_notch {
-            if settings.show_status_bar {
-                None
-            } else {
-                self.render_recovery_attention(&tk, window, cx)
-            }
-        } else if settings.show_status_bar {
-            Some(self.render_status(&tk, &lt, window, cx))
-        } else {
-            self.render_recovery_attention(&tk, window, cx)
-        };
+        let status = (settings.show_status_bar && !status_in_notch)
+            .then(|| self.render_status(&tk, &lt, window, cx));
         let picker_footer = self.render_picker_footer(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
@@ -5342,10 +5316,9 @@ impl WorkspaceView {
     /// `"__host.resume"` as what it shows may have changed (connections just
     /// configured); else focus returns.
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opener = self.overlay.take().and_then(|open| {
+        if let Some(open) = self.overlay.take() {
             open.release(window, cx);
-            open.opener?.upgrade()
-        });
+        }
         // A dialog can close while covered (a reply or push that was under
         // way); brought back, it would answer nothing.
         self.overlay = std::iter::from_fn(|| self.covered.pop()).find(
@@ -5362,10 +5335,7 @@ impl WorkspaceView {
                 v.send_action("__host.resume", serde_json::Value::Null, window, cx);
             });
         } else if self.overlay.is_none() {
-            match opener {
-                Some(opener) => opener.focus(window, cx),
-                None => self.focus_active(window, cx),
-            }
+            self.focus_active(window, cx);
         }
         cx.notify();
     }

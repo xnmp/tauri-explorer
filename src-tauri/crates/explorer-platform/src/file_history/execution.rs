@@ -40,18 +40,6 @@ pub trait Operations: Sync {
             ))
         }
     }
-    fn replacement(
-        &self,
-        _history: crate::files::recovery::ReplacementHistory,
-        _direction: crate::files::recovery::ReplacementDirection,
-    ) -> impl Future<Output = Result<crate::files::recovery::ReplacementOutcome, OperationError>> + Send
-    {
-        async {
-            Err(OperationError::Unchanged(
-                "Replacement history is unavailable on this host".into(),
-            ))
-        }
-    }
     fn rename(&self, path: String, name: String) -> impl Future<Output = RenameResult> + Send;
     fn move_entry(&self, path: String, target: String) -> impl Future<Output = MoveResult> + Send;
     fn trash_many(
@@ -96,27 +84,6 @@ fn execute_plan<'a, O: Operations>(
             Err(error) => return failed(action, error),
         };
         match request {
-            Request::Replacement { history, direction } => {
-                match operations.replacement(history, direction).await {
-                    Ok(outcome) => {
-                        let Action::Replacement { path, .. } = &action else {
-                            unreachable!("replacement request must retain its native action");
-                        };
-                        Execution {
-                            // A consumed durable record has no opposite: never
-                            // offer a Redo whose evidence no longer exists.
-                            opposite: outcome.reapplicable.then(|| Action::Replacement {
-                                path: path.clone(),
-                                recovery: Some(outcome.history),
-                            }),
-                            completed: Some(action),
-                            warnings: outcome.warning.into_iter().collect::<Warnings>().into_vec(),
-                            ..Execution::default()
-                        }
-                    }
-                    Err(error) => failed(action, error),
-                }
-            }
             Request::Rename { path, name } => {
                 settled_rename(action, operations.rename(path, name).await)
             }

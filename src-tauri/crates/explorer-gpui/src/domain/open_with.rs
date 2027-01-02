@@ -4,11 +4,15 @@
 //! and launches; this decides what the chooser shows and accepts.
 
 /// One installed application offered for a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Application {
     /// The installed desktop ID the platform launches by; never a command.
     pub id: String,
     pub name: String,
+    /// What it says it is.
+    pub description: Option<String>,
+    /// Its icon, as a self-contained SVG.
+    pub icon: Option<String>,
 }
 
 /// Why Open with… is disabled for this selection, or `None` when it is
@@ -174,6 +178,7 @@ mod tests {
             .map(|(i, name)| Application {
                 id: format!("app-{i}.desktop"),
                 name: name.to_string(),
+                ..Default::default()
             })
             .collect()
     }

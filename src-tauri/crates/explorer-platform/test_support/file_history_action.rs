@@ -90,49 +90,6 @@ fn renderer_copy_is_accepted_but_cannot_deserialize_a_recovery_identity() {
 }
 
 #[test]
-fn replacement_authority_is_native_only_and_never_serialized_to_the_renderer() {
-    let action = Action::Replacement {
-        path: absolute(&["target.txt"]),
-        recovery: Some(crate::files::recovery::ReplacementHistory {
-            id: "a".repeat(64),
-            revision: 1,
-            refresh_dirs: vec![absolute(&[])],
-        }),
-    };
-    assert_eq!(
-        prepare(action.clone(), Supported).unwrap(),
-        Some(action.clone())
-    );
-    let wire = serde_json::to_value(&action).unwrap();
-    assert_eq!(wire.as_object().unwrap().len(), 2);
-    assert_eq!(wire["type"], "replacement");
-    assert!(wire.get("recovery").is_none());
-    assert!(prepare_renderer(action.clone(), Supported).is_err());
-    assert!(prepare_renderer(
-        Action::Batch {
-            actions: vec![Action::Batch {
-                actions: vec![action],
-                label: "inner".into()
-            }],
-            label: "outer".into()
-        },
-        Supported
-    )
-    .is_err());
-    let incoming: Action = serde_json::from_value(serde_json::json!({
-        "type": "replacement", "path": absolute(&["target.txt"]),
-        "recovery": { "id": "a".repeat(64), "revision": 1, "refresh_dirs": [absolute(&[])] }
-    }))
-    .unwrap();
-    assert!(matches!(
-        &incoming,
-        Action::Replacement { recovery: None, .. }
-    ));
-    assert!(prepare(incoming.clone(), Supported).is_err());
-    assert!(prepare_renderer(incoming, Supported).is_err());
-}
-
-#[test]
 fn renderer_delete_is_rejected_even_when_nested_beside_safe_actions() {
     let copied = copy(
         absolute(&["copies", "safe.txt"]),

@@ -53,7 +53,6 @@ mod plugins;
 mod plugins_dialog;
 mod popup_layers;
 mod preview;
-mod recovery;
 mod report;
 mod row_thumbnails;
 mod scar_verification;

@@ -71,44 +71,8 @@ where
     }
 }
 
-/// Journalled relocation. `PreparedMove` performs its own admission, so this
-/// path must not take a second reservation over the same resources.
-#[cfg(target_os = "linux")]
-struct DurableWork {
-    plan: MovePlan,
-    runtime: super::recovery::Runtime,
-}
-
-#[cfg(target_os = "linux")]
-impl DurableWork {
-    fn execute(&mut self) -> Result<FileMutationReceipt, AppError> {
-        struct Uninterrupted;
-        impl super::anchored_copy::CopyProgress for Uninterrupted {
-            fn check_cancelled(&mut self) -> Result<(), AppError> {
-                Ok(())
-            }
-
-            fn advance(&mut self, _: u64, _: &std::path::Path) -> Result<(), AppError> {
-                Ok(())
-            }
-        }
-        self.runtime
-            .move_entry(&self.plan.source, &self.plan.target, &mut Uninterrupted)
-    }
-}
-
+/// Admitted relocation.
 pub async fn execute(plan: MovePlan, runtime: &admission::Runtime) -> Outcome {
-    #[cfg(target_os = "linux")]
-    if super::recovery::Runtime::DURABLE {
-        let affected = plan.affected_dirs();
-        let runtime = runtime.clone();
-        let completion =
-            super::run_blocking_context(DurableWork { plan, runtime }, DurableWork::execute).await;
-        return Outcome {
-            completion,
-            affected,
-        };
-    }
     admission::admitted_execute(plan, runtime, execute_owned).await
 }
 

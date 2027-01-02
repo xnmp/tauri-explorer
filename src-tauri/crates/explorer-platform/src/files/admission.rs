@@ -110,20 +110,8 @@ pub type Owner = ();
 
 #[cfg(not(target_os = "linux"))]
 impl Runtime {
-    #[cfg(any(test, feature = "test-support"))]
     pub fn new(_storage: std::path::PathBuf) -> Self {
         Self
-    }
-
-    /// Only Linux recovery creates replacement records.
-    pub async fn execute_history(
-        &self,
-        _: super::recovery::ReplacementHistory,
-        _: super::recovery::ReplacementDirection,
-    ) -> Result<super::recovery::ReplacementOutcome, AppError> {
-        Err(AppError::Other(
-            "Replacement recovery is unsupported on this host".into(),
-        ))
     }
 }
 

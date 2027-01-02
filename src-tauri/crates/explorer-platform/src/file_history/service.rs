@@ -21,8 +21,6 @@ use crate::files::copy_session::{
 };
 use crate::files::entry_plan::EntryPlan;
 use crate::files::mutation::{FileMutationReceipt, PublishedEntry};
-use crate::files::recovery::model::{RecoveryChoice, RecoverySnapshot};
-use crate::files::recovery::{ReplacementDirection, ReplacementHistory, ReplacementOutcome};
 use crate::files::{
     admission, entry_execution, move_execution, move_plan, move_session, trash, trash_artifact,
     trash_inventory,
@@ -278,17 +276,6 @@ impl execution::Operations for NativeOperations {
             .map_err(operation_error)
     }
 
-    async fn replacement(
-        &self,
-        history: ReplacementHistory,
-        direction: ReplacementDirection,
-    ) -> Result<ReplacementOutcome, execution::OperationError> {
-        self.runtime
-            .execute_history(history, direction)
-            .await
-            .map_err(operation_error)
-    }
-
     async fn rename(&self, path: String, name: String) -> execution::RenameResult {
         let plan = match EntryPlan::rename(path, name) {
             Ok(plan) => plan,
@@ -373,22 +360,6 @@ where
     crate::executor::spawn(future)
         .await
         .map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "linux")]
-fn spawn_recovery<F>(future: F) -> impl Future<Output = F::Output> + Send + 'static
-where
-    F: Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    let task = crate::executor::spawn(future);
-    async move {
-        match task.await {
-            Ok(value) => value,
-            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            Err(error) => panic!("platform runtime stopped: {error}"),
-        }
-    }
 }
 
 /// The history service and the admission runtime every effect runs under.
@@ -812,121 +783,11 @@ impl MutationService {
             }
         })
     }
-
-    /// The interrupted operations recovery can restore or discard.
-    pub fn recovery_list(
-        &self,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send + 'static {
-        #[cfg(target_os = "linux")]
-        {
-            let runtime = self.runtime.clone();
-            spawn_recovery(async move { runtime.list().await.map_err(|e| e.to_string()) })
-        }
-        #[cfg(not(target_os = "linux"))]
-        std::future::ready(Ok(empty_snapshot()))
-    }
-
-    /// Lists the records now and calls `receive` with every later change
-    /// until `owner` retires.
-    pub fn recovery_subscribe(
-        &self,
-        owner: crate::lifetime::Owner,
-        receive: impl Fn(&RecoverySnapshot) -> bool + Send + Sync + 'static,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send + 'static {
-        #[cfg(target_os = "linux")]
-        {
-            static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-            let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let runtime = self.runtime.clone();
-            spawn_recovery(async move {
-                runtime
-                    .subscribe(owner, token, receive)
-                    .await
-                    .map_err(|e| e.to_string())
-            })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (owner, receive);
-            std::future::ready(Ok(empty_snapshot()))
-        }
-    }
-
-    /// Runs one bounded retention pass ("Reclaim space").
-    pub fn recovery_retire_eligible(
-        &self,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send + 'static {
-        #[cfg(target_os = "linux")]
-        {
-            let runtime = self.runtime.clone();
-            spawn_recovery(
-                async move { runtime.retire_eligible().await.map_err(|e| e.to_string()) },
-            )
-        }
-        #[cfg(not(target_os = "linux"))]
-        std::future::ready(Ok(empty_snapshot()))
-    }
-
-    /// Inspects one record: what restoring or discarding it would do.
-    pub fn recovery_inspect(
-        &self,
-        id: String,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send + 'static {
-        #[cfg(target_os = "linux")]
-        {
-            let runtime = self.runtime.clone();
-            spawn_recovery(async move { runtime.inspect(id).await.map_err(|e| e.to_string()) })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = id;
-            std::future::ready(Err(UNSUPPORTED.to_string()))
-        }
-    }
-
-    /// Restores, discards or releases one record at the generation the user saw.
-    pub fn recovery_resolve(
-        &self,
-        id: String,
-        generation: u64,
-        choice: RecoveryChoice,
-    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send + 'static {
-        #[cfg(target_os = "linux")]
-        {
-            let runtime = self.runtime.clone();
-            spawn_recovery(async move {
-                runtime
-                    .resolve(id, generation, choice)
-                    .await
-                    .map_err(|e| e.to_string())
-            })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (id, generation, choice);
-            std::future::ready(Err(UNSUPPORTED.to_string()))
-        }
-    }
 }
 
-#[cfg(not(target_os = "linux"))]
-const UNSUPPORTED: &str = "Native file recovery is not yet supported on this platform";
-
-#[cfg(not(target_os = "linux"))]
-fn empty_snapshot() -> RecoverySnapshot {
-    RecoverySnapshot {
-        revision: 0,
-        items: vec![],
-        storage: Default::default(),
-        error: None,
-    }
-}
-
-/// Where recovery records live: the Tauri app's own storage
-/// (`app_local_data_dir()/file-recovery`, identifier
-/// `io.github.xnmp.tauri-explorer`), so an operation interrupted in either
-/// shell is listed in both, and the journal's OS admission lock serialises
-/// the two processes' mutations of the same entries.
+/// Where admission coordinator storage lives: `app_local_data_dir()/file-recovery`
+/// (identifier `io.github.xnmp.tauri-explorer`), so the OS admission lock
+/// serialises mutations of the same entries across processes.
 pub fn app_recovery_storage() -> Option<std::path::PathBuf> {
     Some(
         dirs::data_local_dir()?
@@ -935,44 +796,7 @@ pub fn app_recovery_storage() -> Option<std::path::PathBuf> {
     )
 }
 
-/// The directory-change port as a closure: called from a platform worker
-/// with the listings a completed recovery effect changed.
-pub type ChangedDirs = Arc<dyn Fn(Vec<String>) + Send + Sync>;
-
-/// The admission runtime for `storage`. `shared_settings` reads retention
-/// budgets from the shared `settings.json` (the app); otherwise defaults
-/// (tests, which must not read the user's profile).
-pub fn runtime(
-    storage: std::path::PathBuf,
-    shared_settings: bool,
-    changed: ChangedDirs,
-) -> admission::Runtime {
-    #[cfg(target_os = "linux")]
-    {
-        use crate::files::recovery::{DirectoryChanges, Runtime};
-        use crate::settings::{Settings, SettingsFile};
-        struct Port(ChangedDirs);
-        impl DirectoryChanges for Port {
-            fn changed(&self, directories: &[String]) {
-                (self.0)(directories.to_vec());
-            }
-        }
-        struct Defaults;
-        impl Settings for Defaults {
-            fn read(&self) -> Option<serde_json::Value> {
-                None
-            }
-        }
-        let settings: Arc<dyn Settings> = if shared_settings {
-            Arc::new(SettingsFile)
-        } else {
-            Arc::new(Defaults)
-        };
-        Runtime::with_ports(storage, settings, Arc::new(Port(changed)))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (storage, shared_settings, changed);
-        admission::Runtime
-    }
+/// The admission runtime for `storage`.
+pub fn runtime(storage: std::path::PathBuf) -> admission::Runtime {
+    admission::Runtime::new(storage)
 }

@@ -13,12 +13,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::pdf_raster::Inks;
 use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV};
 use explorer_gpui::model::svg_worker::SvgWorker;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::preview::pdf::{Control, PdfViewer};
 use explorer_gpui::ui::preview::PreviewView;
@@ -694,75 +696,70 @@ fn a_page_click_goes_fullscreen_where_keys_page_and_zoom(cx: &mut TestAppContext
     }
 }
 
-/// `fullscreen PDF arrows render pages and clamp boundaries`, at fit and
-/// zoomed: Left/Right select pages before any pan or sibling step.
+/// #2706: Left and Right step to the previous and next file, and go on
+/// stepping, from the pane, filling the window and in the large card.
 #[gpui_kit::test]
-fn fullscreen_arrows_select_pages_and_clamp(cx: &mut TestAppContext) {
-    for zoomed in [false, true] {
+fn arrows_step_to_the_next_file_not_page(cx: &mut TestAppContext) {
+    for place in ["pane", "window", "card"] {
         let fx = fixture(cx, LANDMARKS);
         open(cx, &fx, 150.);
-        click(cx, &fx, "pdf-fullscreen");
-        let press = |cx: &mut TestAppContext, key: &str, number: u32| {
-            if zoomed {
-                zoom_to(cx, &fx, 130);
+        match place {
+            "pane" => focus(cx, &fx, |v, w, cx| v.focus_viewport(w, cx)),
+            "window" => click(cx, &fx, "pdf-fullscreen"),
+            _ => {
+                cx.dispatch_action(fx.handle, Run::keys(CommandId::OpenLargePreview));
+                settle(cx, &fx);
             }
-            focus(cx, &fx, |v, w, cx| v.focus_viewport(w, cx));
+        }
+        for (key, name) in [
+            ("right", "z-last.txt"),
+            ("left", "report.pdf"),
+            ("left", "a-first.txt"),
+            ("right", "report.pdf"),
+        ] {
             keys(cx, &fx, key);
-            expect_page(cx, &fx, number, true, &format!("{key}, zoomed {zoomed}"));
-        };
-        press(cx, "left", 1);
-        press(cx, "right", 2);
-        press(cx, "left", 1);
-        press(cx, "right", 2);
-        press(cx, "right", 3);
-        press(cx, "right", 3);
-        press(cx, "left", 2);
+            assert_eq!(selected(cx, &fx), [name], "{key} in the {place}");
+            assert_eq!(fullscreen(cx, &fx), place != "pane", "{key} in the {place}");
+        }
     }
 }
 
-/// The same with the preview, not the viewport, holding the keyboard (as
-/// after entering fullscreen from the toolbar).
+/// A zoomed page pans with the arrows, as a zoomed picture does, also with
+/// the preview, not the viewport, holding the keyboard.
 #[gpui_kit::test]
-fn fullscreen_arrows_select_pages_from_the_preview_too(cx: &mut TestAppContext) {
+fn fullscreen_arrows_pan_a_zoomed_page(cx: &mut TestAppContext) {
     let fx = fixture(cx, LANDMARKS);
     open(cx, &fx, 100.);
     click(cx, &fx, "pdf-fullscreen");
-    keys(cx, &fx, "right");
-    expect_page(cx, &fx, 2, true, "right");
     // Zoomed from the keyboard: a pressed button would keep the keys.
-    keys(cx, &fx, "+ + +");
-    assert_eq!(zoom(cx, &fx), "130%");
+    keys(cx, &fx, &["+"; 20].join(" "));
+    let (before, _) = geometry(cx, &fx);
     keys(cx, &fx, "left");
+    assert_eq!(geometry(cx, &fx).0.origin.x - before.origin.x, px(60.));
     expect_page(cx, &fx, 1, true, "zoomed left");
     keys(cx, &fx, "enter");
     assert!(fullscreen(cx, &fx), "Enter toggles only from the viewport");
 }
 
-/// `fullscreen PDF arrows respect focused links, buttons`: their keys
-/// are their own; Enter activates them.
+/// `fullscreen PDF arrows respect focused links, buttons`: Enter and Space
+/// activate them, and the arrows still step to another file (#2706).
 #[gpui_kit::test]
-fn fullscreen_arrows_leave_a_focused_link_or_button_alone(cx: &mut TestAppContext) {
+fn a_focused_link_or_button_keeps_its_keys_but_the_arrows(cx: &mut TestAppContext) {
     let fx = fixture(cx, LANDMARKS);
     open(cx, &fx, 150.);
     click(cx, &fx, "pdf-fullscreen");
     let proof = pdf(cx, &fx, |v| v.link_index(PROOF)).expect("the proof link");
     focus(cx, &fx, |v, w, cx| v.focus_link(proof, w, cx));
-    keys(cx, &fx, "right");
-    expect_page(cx, &fx, 1, true, "a focused link keeps Right");
-    keys(cx, &fx, "left");
-    expect_page(cx, &fx, 1, true, "and Left");
     assert!(
         with_window(cx, &fx, |w, cx| viewer_of(&fx, cx)
             .read(cx)
             .control_focused(w)),
-        "still focused"
+        "focused"
     );
     keys(cx, &fx, "enter");
     assert_eq!(*fx.opened.lock().unwrap(), [PROOF], "Enter opens it");
 
     focus(cx, &fx, |v, w, cx| v.focus_control(Control::Next, w, cx));
-    keys(cx, &fx, "right");
-    expect_page(cx, &fx, 1, true, "a focused button keeps Right");
     keys(cx, &fx, "enter");
     expect_page(cx, &fx, 2, true, "Enter presses it");
     key_event(cx, &fx, false, "enter", false);
@@ -772,6 +769,8 @@ fn fullscreen_arrows_leave_a_focused_link_or_button_alone(cx: &mut TestAppContex
     expect_page(cx, &fx, 2, true, "Space's press only arms it");
     key_event(cx, &fx, false, "space", false);
     expect_page(cx, &fx, 3, true, "Space's release presses it once");
+    keys(cx, &fx, "right");
+    assert_eq!(selected(cx, &fx), ["z-last.txt"], "not the button's key");
     keys(cx, &fx, "escape");
     assert!(!fullscreen(cx, &fx), "Escape still leaves");
 }

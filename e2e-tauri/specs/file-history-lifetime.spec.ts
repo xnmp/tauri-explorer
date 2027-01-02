@@ -353,14 +353,14 @@ gatedDescribe("native shared file-history lifetime", [
     const opened = await freshWindow(destination);
     childHandle = await switchToWindowLabel(opened.label);
     await waitForHistoryReady();
-    await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.e2eRecoveryReady === "true"));
+    await browser.waitUntil(async () => browser.execute(() => document.documentElement.dataset.e2eSessionReady === "true"));
     const token = crypto.randomUUID();
-    await browser.execute((detail) => window.dispatchEvent(new CustomEvent("e2e-recovery-operation", { detail })), {
+    await browser.execute((detail) => window.dispatchEvent(new CustomEvent("e2e-session-operation", { detail })), {
       token, op: "copy-many", sources: [source], destination, shared: true,
     });
     let copy: { token?: string; result?: string | null; error?: string } = {};
     await browser.waitUntil(async () => {
-      copy = JSON.parse(await browser.execute(() => document.documentElement.dataset.e2eRecoveryResult ?? "{}"));
+      copy = JSON.parse(await browser.execute(() => document.documentElement.dataset.e2eSessionResult ?? "{}"));
       return copy.token === token;
     }, { timeout: 20_000 });
     expect(copy.error).toBeUndefined();

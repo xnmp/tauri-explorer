@@ -38,7 +38,8 @@ pub enum Artwork {
     /// must name everything that changes its pixels (the folder preview's
     /// layers).
     Markup { key: String, svg: String },
-    /// A plugin's file icon: its own self-contained SVG (`registerFileIcon`).
+    /// Somebody else's self-contained SVG: a plugin's file icon
+    /// (`registerFileIcon`) or an application's own.
     Plugin(String),
 }
 

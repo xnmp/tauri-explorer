@@ -629,7 +629,7 @@ fn near(a: Rgba, b: Rgba, tol: i32) -> bool {
 
 /// What each pack paints (`FileIcon.svelte`, `FolderIcon.svelte`,
 /// `CatppuccinFileIcon.svelte`, `SpecialFolderArt.svelte`): Classic's TS
-/// badge in TypeScript blue and its large folder's white highlight;
+/// badge in the theme's nearest to TypeScript blue and its large folder's white highlight;
 /// Minimal's outline in the secondary text colour; Catppuccin's strokes in
 /// Latte on a light theme and Mocha on a dark one; special-folder badges
 /// ringed in the kind's hue mixed with the text (Classic), the folder ink
@@ -646,7 +646,7 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
     let badge = art(cx, "app.ts", false, 64.);
     assert_eq!(
         pixel(cx, &badge, 48., 2., 6., 6.),
-        Rgba::hex(0x3178c6),
+        Rgba::hex(0x3178c6).in_palette(&tk.t.icon_palette()),
         "TS badge"
     );
     let folder = art(cx, "plain", true, 64.);
@@ -659,7 +659,9 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
         "Classic highlight: {lit:?}"
     );
     let src = art(cx, "src", true, 16.);
-    let kind_ink = Rgba::hex(0x4caf50).mix(tk.t.text_primary.over(tk.t.background), 70.);
+    let kind_ink = Rgba::hex(0x4caf50)
+        .in_palette(&tk.t.icon_palette())
+        .mix(tk.t.text_primary.over(tk.t.background), 70.);
     assert!(
         near(pixel(cx, &src, 18., 4., 0.75, 12.75), kind_ink, 2),
         "Classic badge ring"

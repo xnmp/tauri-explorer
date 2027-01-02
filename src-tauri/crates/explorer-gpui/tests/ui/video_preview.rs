@@ -466,10 +466,10 @@ fn play_follows_the_clock_and_the_keys_seek_play_and_mute(cx: &mut TestAppContex
     keys(cx, &fx, "home");
     assert_eq!(time(cx, &fx), "0:00 / 0:06");
     assert_eq!(colour(cx, &fx), Some(RED));
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     assert_eq!(time(cx, &fx), "0:05 / 0:06");
     assert_eq!(colour(cx, &fx), Some(BLUE), "a seek shows its frame paused");
-    keys(cx, &fx, "left");
+    keys(cx, &fx, "j");
     assert_eq!(time(cx, &fx), "0:00 / 0:06");
     keys(cx, &fx, "space");
     assert!(playing(cx, &fx), "Space plays");
@@ -496,6 +496,31 @@ fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
             .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
             .collect()
     })
+}
+
+/// #2706: Left and Right step to the previous and next file, and go on
+/// stepping, from the player in the pane and filling the window.
+#[gpui_kit::test]
+fn arrows_step_to_the_next_file_not_through_the_video(cx: &mut TestAppContext) {
+    for full in [false, true] {
+        let fx = fixture(cx);
+        open(cx, &fx, "cl");
+        focus(cx, &fx, None);
+        if full {
+            keys(cx, &fx, "f");
+        }
+        for (key, name) in [
+            ("right", "gone.mp4"),
+            ("right", "talk.webm"),
+            ("left", "gone.mp4"),
+            ("left", "clip.webm"),
+        ] {
+            keys(cx, &fx, key);
+            assert_eq!(selected(cx, &fx), [name], "{key}, fullscreen {full}");
+            assert_eq!(fullscreen(cx, &fx), full, "{key}");
+        }
+        assert_eq!(time(cx, &fx), "0:00 / 0:06");
+    }
 }
 
 /// A focused button takes Space and Enter for itself, once; a range keeps
@@ -775,17 +800,13 @@ fn clicks_enter_fullscreen_and_toggle_play_and_a_double_click_leaves(cx: &mut Te
     assert!(!fullscreen(cx, &fx));
     click(cx, &fx, "video-fullscreen");
     assert!(fullscreen(cx, &fx), "the button enters");
-    // Fullscreen, the player owns Space and the arrows even with the
+    // Fullscreen, the player owns Space and its letters even with the
     // keyboard on the preview itself.
     keys(cx, &fx, "space");
     assert!(playing(cx, &fx), "Space plays fullscreen");
     keys(cx, &fx, "k");
-    keys(cx, &fx, "right");
-    assert_eq!(
-        time(cx, &fx),
-        "0:05 / 0:06",
-        "Right seeks, not the next file"
-    );
+    keys(cx, &fx, "l");
+    assert_eq!(time(cx, &fx), "0:05 / 0:06", "L seeks");
     assert_eq!(selected(cx, &fx), ["clip.webm"]);
     keys(cx, &fx, "f");
     assert!(!fullscreen(cx, &fx), "F leaves");
@@ -799,7 +820,7 @@ fn fullscreen_decodes_at_the_larger_size(cx: &mut TestAppContext) {
     open(cx, &fx, "cl");
     let docked = video(cx, &fx, |v| v.frame_size()).unwrap();
     focus(cx, &fx, None);
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     keys(cx, &fx, "f");
     let full = video(cx, &fx, |v| v.frame_size()).unwrap();
     assert!(full.0 > docked.0, "{full:?} > {docked:?}");
@@ -830,10 +851,10 @@ fn the_end_shows_the_last_frame(cx: &mut TestAppContext) {
     keys(cx, &fx, "end");
     at_the_end(cx, "End");
     keys(cx, &fx, "home");
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     assert!(video(cx, &fx, |v| v.shown_frame().unwrap().0) < 5.5);
-    keys(cx, &fx, "right");
-    let docked = at_the_end(cx, "Right within five seconds of the end");
+    keys(cx, &fx, "l");
+    let docked = at_the_end(cx, "L within five seconds of the end");
     keys(cx, &fx, "home");
     keys(cx, &fx, "space");
     play_for(cx, &fx, 6.5);
@@ -944,7 +965,7 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open(cx, &fx, "ta");
     focus(cx, &fx, None);
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     keys(cx, &fx, "space");
     assert_eq!(fx.decoder.audio_starts(), [5.0], "the sound starts at 0:05");
     assert_eq!(fx.sink.sounding(), 1);
@@ -970,7 +991,7 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
     keys(cx, &fx, "space");
     assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0]);
     // Pause, seek and resume reuse the one device the player opened.
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0, 5.0]);
     assert_eq!((fx.sink.opened(), fx.sink.open_now()), (1, 1));
 }
@@ -985,7 +1006,7 @@ fn a_paused_hung_seek_waits_quietly_for_its_frame(cx: &mut TestAppContext) {
     assert_eq!(colour(cx, &fx), Some(RED));
     focus(cx, &fx, None);
     fx.decoder.hold_frames(true);
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     assert_eq!(colour(cx, &fx), Some(RED), "the last picture stays");
     let pulls = fx.decoder.pulls();
     fx.clock.advance(explorer_gpui::model::video::LOADING_GRACE);
@@ -1391,7 +1412,7 @@ fn a_rewritten_video_reopens_from_its_start(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open(cx, &fx, "cl");
     focus(cx, &fx, None);
-    keys(cx, &fx, "right");
+    keys(cx, &fx, "l");
     let first = player(cx, &fx).unwrap().entity_id();
     fs::write(fx.root.join("clip.webm"), [CLIP, b"x"].concat()).unwrap();
     fx.watcher.changed(&fx.root);

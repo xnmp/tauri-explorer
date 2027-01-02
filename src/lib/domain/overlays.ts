@@ -24,7 +24,6 @@ export const OVERLAY_IDS = [
   "keybindings",
   "plugins",
   "userReport",
-  "fileRecovery",
 ] as const;
 
 export type OverlayId = (typeof OVERLAY_IDS)[number];

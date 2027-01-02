@@ -33,7 +33,6 @@
   import type { PickerInfo } from "$lib/components/FilePicker.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import PaneContainer from "$lib/components/PaneContainer.svelte";
-  import FileRecoveryNotice from "$lib/components/FileRecoveryNotice.svelte";
   import { dialogStore } from "$lib/state/dialogs.svelte";
   import StatusBar from "$lib/components/StatusBar.svelte";
   import AnimatedBackground from "$lib/components/AnimatedBackground.svelte";
@@ -229,11 +228,6 @@
   });
 
   let session = $state.raw<ReturnType<typeof startWindowSession> | undefined>();
-  const recoveryCount = $derived(session?.recovery?.state?.items.length ?? 0);
-  const recoveryError = $derived(session?.recovery?.error ?? null);
-  $effect(() => {
-    if (dialogStore.isFileRecoveryOpen) void session?.recovery?.start();
-  });
   onMount(() => {
     const lifetime = new AbortController();
     const start = (beforeInitialListing?: (signal: AbortSignal) => void) => {
@@ -314,14 +308,7 @@
     {/await}
   {/if}
   {#if settingsStore.showStatusBar}
-    <StatusBar>
-      <FileRecoveryNotice count={recoveryCount}
-        error={recoveryError} onOpen={() => dialogStore.openFileRecovery()} />
-    </StatusBar>
-  {:else if recoveryCount > 0 || recoveryError}
-    <div class="recovery-attention" aria-live="polite">
-      <FileRecoveryNotice count={recoveryCount} error={recoveryError} onOpen={() => dialogStore.openFileRecovery()} />
-    </div>
+    <StatusBar />
   {/if}
 </main>
 
@@ -329,19 +316,9 @@
 <UpdateCheck />
 {/if}
 
-<WindowDialogs {pickerInfo} recovery={session?.recovery} onFilesChanged={refreshAllPanes} />
+<WindowDialogs {pickerInfo} onFilesChanged={refreshAllPanes} />
 
 <style>
-  .recovery-attention {
-    display: flex;
-    justify-content: flex-end;
-    flex-shrink: 0;
-    padding: 3px 12px;
-    background: var(--background-card-secondary);
-    box-shadow: 0 -1px 0 var(--divider);
-    font-size: var(--font-size-caption);
-  }
-
   /* Windows 11 Fluent Design System */
   :global(*) {
     box-sizing: border-box;

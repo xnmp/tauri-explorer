@@ -11,7 +11,6 @@ import { installMockCommands, invokeMockCommand, type CommandHandler } from "./m
 import { aiCommands } from "./mock-ai";
 import { clipboardCommands } from "./mock-clipboard";
 import { fileCommands, runMockCopySession, withMockFileHistory } from "./mock-files";
-import { fileRecoveryCommands } from "./mock-file-recovery";
 import { gitCommands } from "./mock-git";
 import { gitHistoryCommands } from "./mock-git-history";
 import { paneSessionCommands } from "./mock-pane-sessions";
@@ -28,7 +27,6 @@ export const mockCommandFamilies: Readonly<Record<string, Readonly<Record<string
   ai: aiCommands,
   clipboard: clipboardCommands,
   files: fileCommands,
-  fileRecovery: fileRecoveryCommands,
   git: gitCommands,
   gitHistory: gitHistoryCommands,
   paneSessions: paneSessionCommands,

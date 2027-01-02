@@ -28,7 +28,9 @@ use gpui_kit::{
 };
 
 const FIXTURE_ID: &str = "explorer-test-alternate.desktop";
+const FIXTURE_TWIN: &str = "explorer-test-a-twin.desktop";
 const FIXTURE_NAME: &str = "Explorer Test Alternate Editor";
+const FIXTURE_COMMENT: &str = "Edits nothing at all";
 
 /// GIO reads the XDG directories once per process, so every test in this
 /// binary shares one private profile, set before the first GIO call. The
@@ -41,18 +43,29 @@ fn private_xdg_profile() {
         fs::create_dir_all(&apps).unwrap();
         fs::create_dir_all(base.join("config")).unwrap();
         // Never launched: the launch seam records instead.
+        let icons = base.join("data/icons/hicolor/64x64/apps");
+        fs::create_dir_all(&icons).unwrap();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 30, 30, 255]))
+            .save(icons.join("explorer-test.png"))
+            .unwrap();
         fs::write(
             apps.join(FIXTURE_ID),
             format!(
-                "[Desktop Entry]\nType=Application\nName={FIXTURE_NAME}\nExec=true %f\nMimeType=text/plain;\n"
+                "[Desktop Entry]\nType=Application\nName={FIXTURE_NAME}\nComment={FIXTURE_COMMENT}\nIcon=explorer-test\nExec=true %f\nMimeType=text/plain;\n"
             ),
+        )
+        .unwrap();
+        // The same program's second entry, as a hand-made one is.
+        fs::write(
+            apps.join(FIXTURE_TWIN),
+            format!("[Desktop Entry]\nType=Application\nName={FIXTURE_NAME}\nExec=true %U\nMimeType=text/plain;\n"),
         )
         .unwrap();
         // GIO finds handlers for a type through the folder's MIME index
         // (what `update-desktop-database` writes), not the entries' keys.
         fs::write(
             apps.join("mimeinfo.cache"),
-            format!("[MIME Cache]\ntext/plain={FIXTURE_ID};\n"),
+            format!("[MIME Cache]\ntext/plain={FIXTURE_TWIN};{FIXTURE_ID};\n"),
         )
         .unwrap();
         std::env::set_var("XDG_DATA_HOME", base.join("data"));
@@ -275,6 +288,28 @@ fn the_chooser_lists_installed_applications_and_launches_the_chosen_one(cx: &mut
     );
 }
 
+/// #2709: an application shows its own icon and what it says it is, and one
+/// with two entries for the same command is listed once, by the fuller one.
+#[gpui_kit::test]
+fn an_application_is_listed_once_with_its_icon_and_description(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::icons::{rasterise, Artwork};
+    let fx = fixture(cx, Ok(()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    let apps: Vec<_> = (listed(cx, &fx).into_iter())
+        .filter(|a| a.name == FIXTURE_NAME)
+        .collect();
+    let [app] = &apps[..] else {
+        panic!("listed once: {apps:?}");
+    };
+    assert_eq!(app.id, FIXTURE_ID);
+    assert!(texts_in(cx, &fx, "open-with-apps").contains(&FIXTURE_COMMENT.to_string()));
+    let icon = Artwork::Plugin(app.icon.clone().expect("its icon"));
+    let drawn = cx.update(|cx| rasterise(&icon, 28, cx)).expect("drawn");
+    let pixel = &drawn.as_bytes(0).unwrap()[(14 * 28 + 14) * 4..][..4];
+    assert_eq!(pixel, [30, 30, 200, 255], "the icon's red, as BGRA");
+}
+
 /// "keyboard chooses the alternate app": Cancel has the keyboard first,
 /// Shift+Tab walks back into the applications and Enter launches the one
 /// lit. Cancel and Escape launch nothing.
@@ -376,6 +411,7 @@ fn a_catalogue_answering_after_cancel_reopens_nothing(cx: &mut TestAppContext) {
     tx.send(vec![Application {
         id: FIXTURE_ID.into(),
         name: FIXTURE_NAME.into(),
+        ..Default::default()
     }])
     .unwrap();
     settle(cx, &fx);

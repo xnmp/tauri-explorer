@@ -384,7 +384,7 @@ where
             Choice::Merge => Answer::Skip,
             Choice::Overwrite => Answer::Apply(Resolution::Replace(match replaced {
                 Replaced::Permanent => Displace::Delete,
-                Replaced::Trash | Replaced::Recovery => Displace::Trash,
+                Replaced::Trash => Displace::Trash,
             })),
         }
     }
@@ -447,14 +447,10 @@ where
             .and_then(|receipt| receipt.entry.clone());
         let (outcome, warning) = match completion.result {
             Ok(mut receipt) => {
-                let messages: Warnings = [
-                    completion.warning,
-                    receipt.warning.take(),
-                    receipt.replacement.as_mut().and_then(|r| r.warning.take()),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
+                let messages: Warnings = [completion.warning, receipt.warning.take()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
                 let message = messages.into_vec().join("\n");
                 let warning = (!message.is_empty()).then(|| self.bounded(message));
                 let receipt = Box::new(receipt);
@@ -530,7 +526,6 @@ mod tests;
 #[path = "../../test_support/session_cancellation.rs"]
 mod cancellation_tests;
 
-// A `durable-recovery` build keeps replaced entries in File Recovery instead.
-#[cfg(all(test, not(target_os = "macos"), not(feature = "durable-recovery")))]
+#[cfg(all(test, not(target_os = "macos")))]
 #[path = "../../test_support/transfer_conflicts.rs"]
 mod conflict_tests;

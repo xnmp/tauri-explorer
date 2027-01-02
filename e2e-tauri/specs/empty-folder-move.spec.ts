@@ -38,15 +38,15 @@ async function setHidden(visible: boolean): Promise<void> {
 async function move(sources: string[], destination: string): Promise<{ error: string | null; complete: boolean }> {
   const token = crypto.randomUUID();
   await browser.waitUntil(async () => await browser.execute(() =>
-    document.documentElement.dataset.e2eRecoveryReady === "true"), {
+    document.documentElement.dataset.e2eSessionReady === "true"), {
     timeout: 20_000, timeoutMsg: "native move probe not ready",
   });
-  await browser.execute((detail) => window.dispatchEvent(new CustomEvent("e2e-recovery-operation", { detail })), {
+  await browser.execute((detail) => window.dispatchEvent(new CustomEvent("e2e-session-operation", { detail })), {
     token, op: "move-many", sources, destination,
   });
   let response: { token?: string; error?: string; result?: { error: string | null; complete: boolean } } = {};
   await browser.waitUntil(async () => {
-    response = JSON.parse(await browser.execute(() => document.documentElement.dataset.e2eRecoveryResult ?? "{}"));
+    response = JSON.parse(await browser.execute(() => document.documentElement.dataset.e2eSessionResult ?? "{}"));
     return response.token === token;
   }, { timeout: 30_000, timeoutMsg: "native presented move did not settle" });
   expect(response.error).toBeUndefined();

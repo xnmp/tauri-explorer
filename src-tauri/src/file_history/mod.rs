@@ -242,17 +242,6 @@ impl execution::Operations for NativeOperations {
             .await
             .map_err(operation_error)
     }
-    async fn replacement(
-        &self,
-        history: crate::files::recovery::ReplacementHistory,
-        direction: crate::files::recovery::ReplacementDirection,
-    ) -> Result<crate::files::recovery::ReplacementOutcome, execution::OperationError> {
-        self.runtime
-            .execute_history(history, direction)
-            .await
-            .map_err(operation_error)
-    }
-
     async fn rename(&self, path: String, name: String) -> execution::RenameResult {
         use crate::files::{entry_execution, entry_plan::EntryPlan};
         let plan = match EntryPlan::rename(path, name) {
@@ -311,7 +300,7 @@ impl execution::Operations for NativeOperations {
             result: outcome
                 .completion
                 .result
-                .map(|receipt| receipt.recovery.map(|recovery| recovery.message()))
+                .map(|_| None)
                 .map_err(operation_error),
             warning: outcome.completion.warning,
             // Return physical aliases through the existing outer refresh owner.
@@ -416,10 +405,6 @@ pub(crate) async fn execute_natively_for_test(
 #[cfg(test)]
 #[path = "../../test_support/file_history_uncertainty.rs"]
 mod uncertainty_tests;
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../test_support/file_history_replacement.rs"]
-mod replacement_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../test_support/file_history_publication.rs"]

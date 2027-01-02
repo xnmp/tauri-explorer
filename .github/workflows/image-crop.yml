@@ -1,7 +1,7 @@
 name: Image crop native codecs
 
-# By hand only (#2306): rust-platforms.yml (Windows, macOS) and ci.yml's opt-in
-# Rust suite (Linux, durable-recovery) run the same platform crate tests.
+# By hand only (#2306): rust-platforms.yml (Windows, macOS) and ci.yml's shared
+# Rust suite (Linux) run the same platform crate tests.
 on:
   workflow_dispatch:
 
@@ -48,10 +48,6 @@ jobs:
           # Crop encoding is the platform crate's (#2027); saves stay in the app.
           cargo test --manifest-path src-tauri/Cargo.toml -p tauri-explorer image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/tests.log
           cargo test --manifest-path src-tauri/crates/explorer-gpui/Cargo.toml -p explorer-platform image_crop -- --nocapture 2>&1 | tee -a qualification-results/image-crop/tests.log
-      - name: Verify opt-in durable replacement and retained history
-        if: runner.os == 'Linux'
-        shell: bash
-        run: cargo test --manifest-path src-tauri/crates/explorer-gpui/Cargo.toml -p explorer-platform --features durable-recovery --lib files::image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/durable-tests.log
       - name: Upload codec qualification
         if: always()
         uses: actions/upload-artifact@v7

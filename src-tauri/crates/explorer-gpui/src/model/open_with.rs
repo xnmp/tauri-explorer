@@ -73,7 +73,7 @@ pub fn system_catalogue() -> Catalogue {
             )
             .await
             .map_err(|e| e.to_string())?;
-            Ok(applications(&listed))
+            Ok(crate::model::platform::spawn_blocking(move || applications(&listed)).await)
         })
     })
 }
@@ -86,6 +86,33 @@ fn applications(
         .map(|app| Application {
             id: app.id().to_string(),
             name: app.name().to_string(),
+            description: app.description().map(str::to_string),
+            icon: app.icon().and_then(icon_svg),
         })
         .collect()
+}
+
+/// The widest an application's picture is kept, in pixels.
+const ICON_SIDE: u32 = 96;
+
+/// An application's icon file as a self-contained SVG: itself, or its
+/// picture, shrunk, in a square one.
+fn icon_svg(file: &std::path::Path) -> Option<String> {
+    use base64::Engine as _;
+    if file.extension().is_some_and(|ext| ext == "svg") {
+        return std::fs::read_to_string(file).ok();
+    }
+    let picture = image::open(file).ok()?;
+    let picture = match picture.width().max(picture.height()) > ICON_SIDE {
+        true => picture.thumbnail(ICON_SIDE, ICON_SIDE),
+        false => picture,
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    (picture.to_rgba8())
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {ICON_SIDE} {ICON_SIDE}"><image width="{ICON_SIDE}" height="{ICON_SIDE}" href="data:image/png;base64,{data}"/></svg>"#
+    ))
 }

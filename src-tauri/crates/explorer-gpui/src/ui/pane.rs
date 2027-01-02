@@ -28,6 +28,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
+use crate::domain::menu::MenuEntry;
 use crate::domain::meta_sort::{MetaField, SortValue};
 use crate::domain::miller_tree::Move;
 use crate::domain::naming::{self, RenameCheck};
@@ -3719,9 +3720,12 @@ impl PaneView {
         }
         let mut entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         // Under the tiles.
-        let under = |e: &_| matches!(e, crate::domain::menu::MenuEntry::Separator);
+        let under = |e: &_| matches!(e, MenuEntry::Separator);
         let tiles = entries.iter().position(under).map_or(0, |end| end + 1);
-        entries.splice(tiles..tiles, root.map(miller_tree::open_as_root_item));
+        if let Some(root) = root {
+            entries.insert(tiles, miller_tree::open_as_root_item(root));
+            entries.extend([MenuEntry::Separator, miller_tree::whats_this_item()]);
+        }
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
         let menu = cx.new(|cx| FileMenu::new(entries, target, ring, window, cx));

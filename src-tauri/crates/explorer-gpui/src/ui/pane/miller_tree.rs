@@ -12,10 +12,12 @@ use crate::domain::folder_peek::BranchEnd;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::miller::ColumnSpec;
 use crate::domain::miller_tree::{self, Act, Here, Key, Move, Row};
+use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::menus::MenuCommand;
 use crate::ui::theme::Tokens;
+use crate::ui::workspace::ShowToast;
 
 /// How much further in each level starts, in design px.
 pub(super) const INDENT: f32 = 14.;
@@ -31,6 +33,16 @@ pub(super) struct OpenAsRoot(pub String);
 pub(super) fn open_as_root_item(path: String) -> MenuEntry<MenuCommand> {
     let open = MenuCommand::action(OpenAsRoot(path));
     MenuEntry::Item(MenuItem::new("Open as Root", open).icon("menu-root"))
+}
+
+/// The menu's last row names the tree, so it can be found and turned off
+/// (#2667).
+pub(super) fn whats_this_item() -> MenuEntry<MenuCommand> {
+    let told = ShowToast(
+        ToastKind::Info,
+        "This is Miller Folder Peek. Turn it off in Settings or the command palette.".into(),
+    );
+    MenuEntry::Item(MenuItem::new("What's This?", MenuCommand::action(told)).icon("menu-help"))
 }
 
 pub(super) struct Tree {
@@ -118,15 +130,15 @@ impl PaneView {
         self.miller.tree.show(spec, rows);
     }
 
-    /// A click, Enter or Space on a row: goes into its folder and opens it,
-    /// or opens or closes the folder the pane is in. Not past a lone
+    /// A click, Enter or Space on a row: toggles whether the folder is open
+    /// and navigates into it if the pane is elsewhere (#2646). Not past a lone
     /// subfolder (Auto-Enter): it could then never be closed again.
     pub(super) fn press_miller_row(&mut self, path: &str, cx: &mut Context<Self>) {
         self.miller.tree.cursor = Some(path.to_string());
         if path == self.state.path() {
             return self.toggle_miller_row(path, cx);
         }
-        self.state.miller_open.open(path);
+        self.state.miller_open.toggle(path);
         self.commit_navigation(path, Move::Browse, cx);
     }
 

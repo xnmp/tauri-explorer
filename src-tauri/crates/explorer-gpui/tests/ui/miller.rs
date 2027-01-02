@@ -50,9 +50,9 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     fixture_with(cx, |_| {})
 }
 
-/// With Folder Peek off, where every column is a plain one (#2625).
+/// With Miller Folder Peek off, where every column is a plain one (#2625, #2645).
 fn plain_columns(cx: &mut TestAppContext) -> Fixture {
-    fixture_with(cx, |s| s.folder_peek = false)
+    fixture_with(cx, |s| s.miller_folder_peek = false)
 }
 
 fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {

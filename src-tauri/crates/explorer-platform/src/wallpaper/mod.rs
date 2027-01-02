@@ -230,8 +230,10 @@ fn hyprctl_reply(exited_ok: bool, stdout: &str, stderr: &str) -> Result<(), Stri
 /// as an invalid request (#2088); before 0.8, `wallpaper` needs the image
 /// preloaded first. The protocol is detected at runtime, never by machine:
 /// send the 0.8 `wallpaper` request first, and only when hyprpaper rejects it
-/// preload and retry, the pre-0.8 sequence. The 0.8 request names the `fill`
-/// (stretched) fit, as the config fallback does: without one hyprpaper crops
+/// preload and retry, the pre-0.8 sequence. The 0.8 request names `stretch`
+/// (matching `fit_mode = fill` in `hyprpaper.conf`): `hyprctl`'s IPC parser
+/// maps `stretch` and `fit` to `HYPRPAPER_CORE_WALLPAPER_FIT_MODE_STRETCH` (0)
+/// and silently falls back to `cover` (1) for unknown words including `fill`
 /// (#2627). Before 0.8 a request has no such field, and no stretched fit.
 #[cfg(not(windows))]
 fn set_hyprpaper_via_ipc(
@@ -244,7 +246,7 @@ fn set_hyprpaper_via_ipc(
             .iter()
             .try_for_each(|monitor| hyprctl(&["wallpaper", &format!("{monitor},{abs_path}{fit}")]))
     };
-    let Err(current) = set_all(hyprctl, ",fill") else {
+    let Err(current) = set_all(hyprctl, ",stretch") else {
         return Ok(());
     };
     hyprctl(&["preload", abs_path]).map_err(|legacy| {
@@ -619,8 +621,8 @@ mod tests {
         assert_eq!(
             calls,
             [
-                "wallpaper DP-1,/w/a.png,fill",
-                "wallpaper HDMI-A-1,/w/a.png,fill"
+                "wallpaper DP-1,/w/a.png,stretch",
+                "wallpaper HDMI-A-1,/w/a.png,stretch"
             ]
         );
     }
@@ -635,7 +637,7 @@ mod tests {
         assert_eq!(
             calls,
             [
-                "wallpaper DP-1,/w/a.png,fill",
+                "wallpaper DP-1,/w/a.png,stretch",
                 "preload /w/a.png",
                 "wallpaper DP-1,/w/a.png",
                 "wallpaper HDMI-A-1,/w/a.png",
@@ -649,11 +651,14 @@ mod tests {
         let (result, calls) = hyprpaper_ipc(|_, _| true);
         let error = result.unwrap_err().to_string();
         assert!(
-            error.contains("wallpaper DP-1,/w/a.png,fill failed"),
+            error.contains("wallpaper DP-1,/w/a.png,stretch failed"),
             "{error}"
         );
         assert!(error.contains("pre-0.8 preload also failed"), "{error}");
-        assert_eq!(calls, ["wallpaper DP-1,/w/a.png,fill", "preload /w/a.png"]);
+        assert_eq!(
+            calls,
+            ["wallpaper DP-1,/w/a.png,stretch", "preload /w/a.png"]
+        );
     }
 
     #[test]

@@ -5020,7 +5020,7 @@ impl Render for WorkspaceView {
             true => self.beside_miller_island(active_id, body, &settings, window, cx),
             false => body,
         };
-        let radii = layout::window_corners(&lt, window, cx);
+        let radii = crate::ui::cutout::window_corners(&lt, window, cx);
         // The frame's bottom corners are the window's where no bar is under it.
         let frame_bottom = match picker_footer.is_some() || status.is_some() {
             true => [px(0.); 2],

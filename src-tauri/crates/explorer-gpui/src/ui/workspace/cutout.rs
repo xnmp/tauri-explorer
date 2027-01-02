@@ -151,7 +151,8 @@ impl WorkspaceView {
             edge: cutout.edge,
             edge_width: cutout.edge_width,
         };
-        let window_radius = f32::from(layout::window_corners(lt, window, cx).top_left) / scale;
+        let window_radius =
+            f32::from(crate::ui::cutout::window_corners(lt, window, cx).top_left) / scale;
         let total_h = tk.px(bar_h
             + if tight {
                 cutout.surface_radius.max(cutout.window_radius)

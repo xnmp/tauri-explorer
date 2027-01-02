@@ -194,7 +194,7 @@ impl BackdropView {
             self.wallpaper_anim = None;
             0
         };
-        let radii = layout::window_corners(&layout::tokens(window, cx), window, cx);
+        let radii = crate::ui::cutout::window_corners(&layout::tokens(window, cx), window, cx);
         let dims = image.size(frame_index);
         let cover = wallpaper::cover(layer, (dims.width.0 as u32, dims.height.0 as u32));
         Some(

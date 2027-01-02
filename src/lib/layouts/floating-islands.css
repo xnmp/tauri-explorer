@@ -387,15 +387,22 @@
 :root[data-layout-base="floating-islands"] [data-region="panes"][data-split] [data-region="pane"] {
   border-radius: var(--layout-radius);
   background: var(--islands-surface);
-  border: var(--layout-border);
+  /* Stronger than the other islands' edge: panes side by side have to read
+     apart on any backdrop (#2675). */
+  border: 1px solid color-mix(in srgb, var(--text-primary) 24%, transparent);
   box-shadow: var(--layout-shadow);
   overflow: hidden;
 }
 
-/* Keep the active-pane cue. */
+:root[data-layout-base="floating-islands"] [data-region="panes"][data-split] [data-region="pane"]:not([data-active]):hover {
+  border-color: color-mix(in srgb, var(--text-primary) 36%, transparent);
+}
+
+/* The active pane: the accent, and a dark line round it that keeps it sharp
+   on a bright backdrop (#2675). */
 :root[data-layout-base="floating-islands"] [data-region="panes"][data-split] [data-region="pane"][data-active] {
   border-color: var(--accent);
-  box-shadow: var(--layout-shadow), 0 0 6px -2px var(--accent);
+  box-shadow: var(--layout-shadow), 0 0 0 1px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.72));
 }
 
 /* Resize handles are the gutters between islands (#1925): no line is drawn.

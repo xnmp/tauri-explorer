@@ -21,6 +21,13 @@ use gpui_kit::{
     TestAppContext, WindowBounds, WindowOptions,
 };
 
+/// The box's keys as its card lists them: each label, then its shortcut.
+const HINTS: &str = if cfg!(target_os = "macos") {
+    "Only resultsCmd+EnterAI filterAlt+Enter"
+} else {
+    "Only resultsCtrl+EnterAI filterAlt+Enter"
+};
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -167,7 +174,7 @@ fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &m
     ai.reply(r#"{"names":["Invoice-0142.pdf","invented.pdf","invoice-0143.PDF"]}"#);
     let fx = fixture(cx, ai);
     filter(cx, &fx, "invoices from last 3 days");
-    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"], "the hint shows");
+    assert_eq!(status(cx, &fx), [HINTS], "the hint shows");
     assert!(
         shown(cx, &fx).is_empty(),
         "the substring filter matches nothing"
@@ -277,7 +284,7 @@ fn editing_the_query_returns_to_the_substring_filter(cx: &mut TestAppContext) {
     cx.simulate_input(fx.handle, "Invoice");
     settle(cx, &fx);
     assert_eq!(shown(cx, &fx).len(), 3);
-    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"]);
+    assert_eq!(status(cx, &fx), [HINTS]);
 }
 
 #[gpui_kit::test]
@@ -336,7 +343,8 @@ fn without_a_language_model_alt_enter_explains_and_sends_nothing(cx: &mut TestAp
     let ai = Scripted::default();
     let fx = fixture(cx, ai);
     filter(cx, &fx, "Invoice");
-    assert!(status(cx, &fx).is_empty(), "no hint without a model");
+    let hint = status(cx, &fx).concat();
+    assert!(!hint.contains("AI"), "no AI hint without a model: {hint}");
     keys(cx, &fx, "alt-enter");
     let message = "AI filter needs a language model. Set one up in Settings → AI.";
     assert_eq!(toasts(cx, &fx), [(ToastKind::Error, message.into())]);
@@ -463,7 +471,7 @@ fn the_status_popup_follows_the_boxs_focus(cx: &mut TestAppContext) {
         settle(cx, &fx);
     };
     filter(cx, &fx, "invoices");
-    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"]);
+    assert_eq!(status(cx, &fx), [HINTS]);
     blur(cx);
     assert!(status(cx, &fx).is_empty(), "the hint needs focus");
 

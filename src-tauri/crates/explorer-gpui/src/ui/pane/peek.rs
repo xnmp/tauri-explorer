@@ -285,7 +285,7 @@ impl PaneView {
     }
 
     fn request_filter_scan(&mut self, cx: &mut Context<Self>) {
-        if self.state.capability() == PeekCapability::None
+        if (self.state.capability() == PeekCapability::None && !self.state.shows_results())
             || self.state.filter().trim().is_empty()
             || self.state.listing().is_none()
         {

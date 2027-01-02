@@ -2439,7 +2439,7 @@ impl WorkspaceView {
             // `explorer.closeFilter()`: the bar closes and the full listing
             // returns; the keyboard stays where it was.
             Some(SurfaceKey::CloseFilter) => {
-                self.close_filter(cx);
+                self.escape_filter(cx);
                 cx.notify();
                 return !within(crate::ui::menus::MENU_CONTEXT);
             }
@@ -2938,6 +2938,11 @@ impl WorkspaceView {
                     this.active_pane()
                         .update(cx, |p, cx| p.set_filter(&text, cx));
                 }
+                InputEvent::PressEnter { secondary, .. } if *secondary => {
+                    this.clear_ai_filter(cx);
+                    this.active_pane()
+                        .update(cx, |p, cx| p.show_results(true, cx));
+                }
                 InputEvent::PressEnter { .. } => this.focus_active(window, cx),
                 _ => {}
             },
@@ -2956,6 +2961,17 @@ impl WorkspaceView {
         self.filter_pane
             .and_then(|id| self.panes.get(&id).cloned())
             .or_else(|| self.filter.is_some().then(|| self.active_pane()))
+    }
+
+    /// Escape: from the results alone back to the filtered folder, then out.
+    fn escape_filter(&mut self, cx: &mut Context<Self>) {
+        match self.filter_owner() {
+            Some(pane) if pane.read(cx).state.shows_results() => {
+                pane.update(cx, |p, cx| p.show_results(false, cx));
+                cx.notify();
+            }
+            _ => self.close_filter(cx),
+        }
     }
 
     fn close_filter(&mut self, cx: &mut Context<Self>) {

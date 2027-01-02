@@ -3656,3 +3656,105 @@ fn a_caret_pressed_off_the_cursor_does_not_scroll_the_list(cx: &mut TestAppConte
     assert!(pane(cx, &fx, |p| p.is_expanded(&s(&folder))), "it opened");
     assert_eq!(bounds(cx, &fx, id("caret", &folder)), before);
 }
+
+// ── The filter's results alone (#2684) ─────────────────────────────────────
+
+const RESULTS_KEY: &str = "secondary-enter";
+
+/// Ctrl+Enter in the filter lists its matches from every folder it reaches,
+/// flat, in every view and with Folder Peek off; typing goes on narrowing
+/// them. Escape brings the filtered folder back, and a second the whole one.
+#[gpui_kit::test]
+fn ctrl_enter_lists_only_the_matches_and_escape_steps_back(cx: &mut TestAppContext) {
+    for (view, peek) in [
+        (CommandId::ViewDetails, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewDetails, false),
+    ] {
+        let fx = fixture(cx);
+        settings(cx, &fx, |s| s.folder_peek = peek);
+        run(cx, &fx, view);
+        let whole = rows(cx, &fx);
+        filter(cx, &fx, "e");
+        let filtered = rows(cx, &fx);
+        keys(cx, &fx, RESULTS_KEY);
+        let case = format!("{view:?} peek {peek}");
+        let results = rows(cx, &fx);
+        for want in ["alpha/inner/deep.txt", "alpha/one.txt", "notes.txt"] {
+            assert!(results.contains(&want.to_string()), "{case}: {results:?}");
+        }
+        assert!(
+            !results.contains(&"alpha".to_string()),
+            "{case}: {results:?}"
+        );
+        assert_eq!(selected(cx, &fx), results[..1], "{case}");
+        let deep = fx.root.join("alpha/inner/deep.txt");
+        assert!(find(cx, &fx, id("entry", &deep)).is_some(), "{case}");
+
+        cx.simulate_input(fx.handle, "ep");
+        settle(cx, &fx);
+        assert_eq!(rows(cx, &fx), ["alpha/inner/deep.txt"], "{case}");
+        keys(cx, &fx, "backspace backspace");
+
+        keys(cx, &fx, "escape");
+        assert_eq!(rows(cx, &fx), filtered, "{case}: the filter stays");
+        assert!(find(cx, &fx, "filter-bar").is_some(), "{case}");
+        keys(cx, &fx, "escape");
+        assert_eq!(rows(cx, &fx), whole, "{case}");
+        assert!(find(cx, &fx, "filter-bar").is_none(), "{case}");
+    }
+}
+
+/// Details says where each result is; one in the pane's own folder needs no
+/// saying. Escape from the list steps back as it does in the box.
+#[gpui_kit::test]
+fn a_result_in_details_shows_the_folder_it_is_in(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, ".txt");
+    keys(cx, &fx, RESULTS_KEY);
+    let inner = format!("alpha{}inner", std::path::MAIN_SEPARATOR);
+    let drawn = texts(cx, &fx);
+    assert!(drawn.contains(&"deep.txt".to_string()), "{drawn:?}");
+    assert!(drawn.contains(&inner), "{drawn:?}");
+    let folders = cx
+        .update_window(fx.handle, |_, w, _| w.find_all("result-folder").len())
+        .unwrap();
+    let (listed, shown) = pane(cx, &fx, |st| (st.listing_counts().files, st.len()));
+    assert_eq!(listed, shown, "the status bar counts the results");
+    let below = rows(cx, &fx).iter().filter(|r| r.contains('/')).count();
+    assert!(below > 0 && below < rows(cx, &fx).len());
+    assert_eq!(folders, below);
+
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "filter-bar").is_some());
+    assert!(!rows(cx, &fx).contains(&"alpha/inner/deep.txt".to_string()));
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "filter-bar").is_none());
+}
+
+/// A result that is gone leaves the list on a refresh, and a renamed file is
+/// renamed where it is.
+#[gpui_kit::test]
+fn results_follow_the_disk_and_rename_in_their_own_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    filter(cx, &fx, "deep");
+    keys(cx, &fx, RESULTS_KEY);
+    assert_eq!(rows(cx, &fx), ["alpha/inner/deep.txt"]);
+    keys(cx, &fx, "enter f2");
+    keys(cx, &fx, "secondary-a");
+    cx.simulate_input(fx.handle, "deeper.txt");
+    keys(cx, &fx, "enter");
+    cx.run_until_parked();
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/inner/deeper.txt").exists());
+    assert_eq!(rows(cx, &fx), ["alpha/inner/deeper.txt"]);
+
+    std::fs::remove_file(fx.root.join("alpha/inner/deeper.txt")).unwrap();
+    run(cx, &fx, CommandId::Refresh);
+    settle(cx, &fx);
+    assert!(rows(cx, &fx).is_empty(), "{:?}", rows(cx, &fx));
+}

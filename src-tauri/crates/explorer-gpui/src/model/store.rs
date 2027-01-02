@@ -281,13 +281,7 @@ fn lenient_or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
 
 /// Default system bookmark rows, in order, with their accent colours
 /// (`domain/quick-access.ts`).
-pub const SYSTEM_FOLDERS: &[(&str, &str)] = &[
-    ("Downloads", "#0078d4"),
-    ("Documents", "#2b579a"),
-    ("Pictures", "#008272"),
-    ("Videos", "#a855f7"),
-    ("Music", "#f472b6"),
-];
+pub const SYSTEM_FOLDERS: &[&str] = &["Downloads", "Documents", "Pictures", "Videos", "Music"];
 
 impl Store {
     pub fn default_path() -> Option<PathBuf> {
@@ -597,12 +591,12 @@ impl Store {
         }
     }
 
-    /// Visible system rows as `(label, path, colour)` under `home`.
-    pub fn system_folders(&self, home: &str) -> Vec<(&'static str, String, &'static str)> {
+    /// Visible system rows as `(label, path)` under `home`.
+    pub fn system_folders(&self, home: &str) -> Vec<(&'static str, String)> {
         SYSTEM_FOLDERS
             .iter()
-            .filter(|(label, _)| !self.hidden_system_folders.iter().any(|h| h == label))
-            .map(|&(label, color)| (label, paths::join(home, label), color))
+            .filter(|label| !self.hidden_system_folders.iter().any(|h| h == *label))
+            .map(|&label| (label, paths::join(home, label)))
             .collect()
     }
 
@@ -741,7 +735,7 @@ impl Store {
     ) -> Vec<String> {
         let system: Vec<String> = SYSTEM_FOLDERS
             .iter()
-            .map(|(l, _)| paths::join(home, l))
+            .map(|l| paths::join(home, l))
             .collect();
         let mut ranked: Vec<(f64, &str)> = self
             .frecency

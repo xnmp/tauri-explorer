@@ -4209,7 +4209,10 @@ impl WorkspaceView {
                 AnchorKind::WslHome => ("anchor-wsl-home", 16., muted, "WSL home folder"),
                 AnchorKind::WslRoot => ("tux", 16., muted, "WSL distribution root"),
                 AnchorKind::GoogleDrive => ("google-drive", 15., muted, "Google Drive"),
-                AnchorKind::Removable => ("anchor-usb", 16., sidebar::DRIVE, "Removable drive"),
+                AnchorKind::Removable => {
+                    let color = crate::domain::place_icons::color("drive", &tk.t);
+                    ("anchor-usb", 16., color, "Removable drive")
+                }
                 AnchorKind::Trash => ("recycle-bin", 16., muted, "Recycle Bin"),
                 AnchorKind::Root => ("anchor-root", 14., muted, "Root"),
             };

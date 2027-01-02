@@ -12,8 +12,7 @@ use crate::domain::dialog::webkit_normal_line;
 use crate::domain::file_icons::pixel::Picture;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::sidebar_mode::SidebarMode;
-use crate::domain::theme::Rgba;
-use crate::domain::{paths, wire};
+use crate::domain::{paths, place_icons, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::icons::{artwork_image, glyph};
@@ -67,8 +66,6 @@ pub struct Row {
     pub path: String,
     /// A glyph from [`crate::ui::icons::glyph_svg`].
     pub glyph: &'static str,
-    /// The glyph's colour; `None` takes the theme's folder colour.
-    pub color: Option<Rgba>,
     pub removable: Option<SidebarAction>,
     /// Dim text after the label (a drive's letter).
     pub detail: Option<String>,
@@ -128,13 +125,6 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
-const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
-/// Removable drive glyph colour.
-pub(crate) const DRIVE: Rgba = Rgba::hex(0x10b981);
-/// Cloud & Remote glyph colour (`FilesSidebarView.svelte`).
-const CLOUD: Rgba = Rgba::hex(0x3b82f6);
-
 /// The sidebar's drive rows, from the platform's drive list
 /// (`files::drives`, L:546): "Removable Drives" holds removable and
 /// unknown volumes, "Cloud & Remote" every cloud mount on every platform
@@ -160,7 +150,6 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
                 (true, Some(CloudProvider::Wsl)) => "tux",
                 (true, None) => "cloud",
             },
-            color: Some(if cloud { CLOUD } else { DRIVE }),
             removable: None,
             detail: d.path.as_ref().and(d.detail.clone()),
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
@@ -178,12 +167,10 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
 
 fn bookmark_row(path: &str, depth: usize) -> Row {
     let label = wire::display(paths::basename(path));
-    let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
     Row {
+        glyph: crate::domain::special_folders::bookmark_icon(&label),
         label,
         path: path.into(),
-        glyph,
-        color: color.and_then(Rgba::parse),
         removable: Some(SidebarAction::RemoveBookmark(path.into())),
         detail: None,
         mount: None,
@@ -205,7 +192,6 @@ fn folder_rows(store: &crate::model::store::Store, parent: Option<&str>) -> Vec<
             label: folder.name.clone(),
             path: String::new(),
             glyph: "bookmark-group",
-            color: None,
             removable: None,
             detail: None,
             mount: None,
@@ -233,7 +219,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
     let mut bookmarks: Vec<Row> = store
         .system_folders(home)
         .into_iter()
-        .map(|(label, path, color)| Row {
+        .map(|(label, path)| Row {
             label: label.into(),
             glyph: match label {
                 "Downloads" => "download",
@@ -244,7 +230,6 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
                 _ => "bookmark-folder",
             },
             path,
-            color: Rgba::parse(color),
             removable: Some(SidebarAction::HideSystemFolder(label.into())),
             detail: None,
             mount: None,
@@ -263,7 +248,6 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             label: "Recycle Bin".into(),
             path: crate::model::trash::LOCATION.into(),
             glyph: "recycle-bin",
-            color: Some(RECYCLE_BIN),
             removable: None,
             detail: None,
             mount: None,
@@ -296,7 +280,6 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             removable: Some(SidebarAction::DismissRecent(p.clone())),
             path: p,
             glyph: "recent-folder",
-            color: None,
             detail: None,
             mount: None,
             button: false,
@@ -792,7 +775,7 @@ pub fn render(
             Card::Naming(_) => "Bookmark Folder".into(),
         };
         if let (Card::Naming(_), Some(rename)) = (&card, &ws.sidebar_rename) {
-            let icon = crate::ui::icons::named_image("bookmark-group", tk.t.folder, 16., tk);
+            let icon = place_image("bookmark-group", 16., tk);
             let field = folders::rename_row(icon, &rename.input, 8., style, tk, cx);
             rows.push(field);
         }
@@ -896,15 +879,22 @@ pub(super) fn press_row(row: &Row) -> keyed::Press {
     })
 }
 
-/// `row`'s icon in `color`, `size` across. A bookmarked or recent special
-/// folder takes the icon pack's own (`NamedFolderIcon.svelte`, #1499).
-fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
-    let special = matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
-        && crate::domain::special_folders::special_folder_kind(&row.label).is_some();
-    match special {
-        true => crate::ui::icons::entry_icon(tk, &row.label, true, false, false, size, cx),
-        false => crate::ui::icons::named_image(row.glyph, color, size, tk),
+/// `row`'s icon, `size` across: a folder is the icon pack's own, as in a
+/// pane (`NamedFolderIcon.svelte`, #1499).
+fn row_picture(row: &Row, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
+    match row.glyph {
+        "bookmark-folder" | "recent-folder" => {
+            crate::ui::icons::entry_icon(tk, &row.label, true, false, false, size, cx)
+        }
+        glyph => place_image(glyph, size, tk),
     }
+}
+
+/// The place drawn as `glyph`, in the theme's colours and the icon pack's
+/// style (#2650).
+fn place_image(glyph: &'static str, size: f32, tk: &Tokens) -> AnyElement {
+    let color = place_icons::color(glyph, &tk.t);
+    crate::ui::icons::named_image(place_icons::styled(glyph, tk.icon_pack), color, size, tk)
 }
 
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
@@ -941,9 +931,7 @@ fn render_row(
     let mounting = mount
         .as_ref()
         .is_some_and(|device| AppState::get(cx).mounting.contains(device));
-    // One ink for every icon where the layout tints them.
-    let color = tk.t.icons.file_tint.filter(|_| style.current.is_some());
-    let color = color.or(row.color).unwrap_or(tk.t.folder);
+    let color = place_icons::color(row.glyph, &tk.t);
     let id = SharedString::from(format!("side-{section}-{i}"));
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
     let narrow = look.mode != SidebarMode::Full;
@@ -962,7 +950,7 @@ fn render_row(
             .bg(crate::ui::theme::hsla(color))
             .into_any_element()
     } else {
-        row_picture(&row, color, 16., tk, cx)
+        row_picture(&row, 16., tk, cx)
     };
     let rename = ws.sidebar_rename.as_ref().filter(|_| !narrow);
     if let Some(input) = rename.and_then(|r| r.field(&row)) {
@@ -1336,7 +1324,6 @@ mod tests {
     use super::{bookmarks_menu, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
-    use crate::domain::theme::Rgba;
     use crate::ui::menus::{Dispatch, MenuCommand};
 
     /// What a menu lists: labels, with each item's check and disabled state.
@@ -1470,23 +1457,21 @@ mod tests {
         assert!(crate::ui::icons::glyph_svg("tux").is_some());
     }
 
-    /// #2286: `getBookmarkIconColor` and `isCodeFolder`, by the folder's
-    /// name in any case.
+    /// #2286: `isCodeFolder`, by the folder's name in any case.
     #[test]
-    fn code_and_work_bookmarks_have_their_own_icon_and_colour() {
+    fn code_bookmarks_have_their_own_icon() {
         let mut st = state("/home/me");
-        for name in ["Repos", "work", "workshop"] {
+        for name in ["Repos", "workshop"] {
             st.store.add_bookmark(&format!("/data/{name}"));
         }
         let icon = |label: &str| {
             let secs = sections(&st, 0);
             let row = secs[0].rows.iter().find(|r| r.label == label).unwrap();
             assert!(crate::ui::icons::glyph_svg(row.glyph).is_some());
-            (row.glyph, row.color)
+            row.glyph
         };
-        assert_eq!(icon("Repos"), ("bookmark-code", Rgba::parse("#f97316")));
-        assert_eq!(icon("work"), ("bookmark-folder", Rgba::parse("#0ea5e9")));
-        assert_eq!(icon("workshop"), ("bookmark-folder", None));
+        assert_eq!(icon("Repos"), "bookmark-code");
+        assert_eq!(icon("workshop"), "bookmark-folder");
     }
 
     #[test]

@@ -337,14 +337,12 @@ pub fn badge_svg(kind: SpecialFolderKind, large: bool, paint: &BadgePaint) -> St
     )
 }
 
-/// A bookmark's own icon by its folder's name (`getBookmarkIconColor`,
-/// `isCodeFolder`, `FilesSidebarView.svelte`): its glyph, and its colour
-/// unless it is the theme's folder colour.
-pub fn bookmark_icon(name: &str) -> (&'static str, Option<&'static str>) {
+/// A bookmark's glyph by its folder's name (`isCodeFolder`,
+/// `FilesSidebarView.svelte`).
+pub fn bookmark_icon(name: &str) -> &'static str {
     match name.to_lowercase().as_str() {
-        "repos" | "repositories" | "projects" | "code" => ("bookmark-code", Some("#f97316")),
-        "work" => ("bookmark-folder", Some("#0ea5e9")),
-        _ => ("bookmark-folder", None),
+        "repos" | "repositories" | "projects" | "code" => "bookmark-code",
+        _ => "bookmark-folder",
     }
 }
 

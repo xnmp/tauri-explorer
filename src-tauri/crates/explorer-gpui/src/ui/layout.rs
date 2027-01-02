@@ -21,7 +21,7 @@ use crate::domain::file_icons::pixel::Picture;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
     over_any, BackdropInputs, Background, Bevel, Context as LayoutContext, Frame, LayoutTokens,
-    Panel, ResizeHandle, Shadow, ThemeVars,
+    Panel, ResizeHandle, Shadow, Stroke, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -458,12 +458,8 @@ fn handle_mark(axis: Axis, scale: f32, colour: Rgba, girth: f32, len: Option<f32
 /// turns into a wider accent bar while hovered or dragged), and its grip.
 /// The handle's content box is a 1px line centred in the gutter between
 /// the panes; the marks are centred on it.
-///
-/// `bulges`: the sides (first, second) a cutout frame may bulge into round the
-/// grip (`ui::cutout::grip_bulge`).
-pub fn split_handle(lt: &LayoutTokens, bulges: [bool; 2], tk: &Tokens) -> ResizeHandleRenderer {
+pub fn split_handle(lt: &LayoutTokens, tk: &Tokens) -> ResizeHandleRenderer {
     let d = lt.split_divider.clone();
-    let (cutout, gutter) = (lt.cutout, lt.pane_divider);
     let scale = tk.scale;
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
         let hot = handle.state() != ResizeHandleState::Idle;
@@ -483,38 +479,36 @@ pub fn split_handle(lt: &LayoutTokens, bulges: [bool; 2], tk: &Tokens) -> Resize
                 (_, true) => (g.hot, g.len),
                 _ => (g.rest, g.len),
             };
-            if g.dots {
-                if colour.3 == 0 {
-                    return None;
-                }
-                let dot = px(4.0 * scale);
-                let gap = px(5.0 * scale);
-                let row = handle.axis() == Axis::Vertical;
-                return Some(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .when(row, |d| d.flex_row())
-                        .when(!row, |d| d.flex_col())
-                        .items_center()
-                        .justify_center()
-                        .gap(gap)
-                        .children((0..4).map(|_| div().size(dot).rounded_full().bg(hsla(colour))))
-                        .into_any_element(),
-                );
-            }
-            mark(colour, g.girth, Some(len)).map(|d| d.into_any_element())
+            mark(colour, g.girth, Some(len))
         });
         let el = div().flex_none().relative().size_full();
-        let bulge = cutout.and_then(|c| {
-            let across = handle.axis() == Axis::Vertical;
-            crate::ui::cutout::grip_bulge(c, gutter, bulges, across, scale)
-        });
-        let line = line.map(|d| d.into_any_element());
-        let marks = [line, bulge, grip].into_iter().flatten();
+        let marks = [line, grip].into_iter().flatten();
         Some(el.children(marks).into_any_element())
     })
+}
+
+/// How far a split divider's strip reaches on either side of its line: the
+/// whole gutter, and never less than `--resize-hit` across
+/// (`PaneLayoutView.svelte`'s `::after`).
+pub fn split_reach(lt: &LayoutTokens, tk: &Tokens) -> Pixels {
+    (tk.px(lt.pane_divider.max(crate::domain::layout::RESIZE_HIT)) - px(1.)) / 2.
+}
+
+/// How far in from a panel's box the line of its [`edge_handle`] lies: past
+/// its `border`. A grip is placed from the box itself.
+pub fn edge_inset(r: &ResizeHandle, border: Option<Stroke>, tk: &Tokens) -> Pixels {
+    let border = border.filter(|_| r.grip.is_none());
+    len(tk, border.map_or(0.0, |b| b.width))
+}
+
+/// How far the strip of a docked panel's [`edge_handle`] reaches before and
+/// after the panel's edge, `trailing` as there.
+pub fn edge_reach(r: &ResizeHandle, trailing: bool, tk: &Tokens) -> [Pixels; 2] {
+    let (out, over) = (tk.px(r.outward.max(4.)), tk.px(4.));
+    match trailing {
+        true => [over, out],
+        false => [out, over],
+    }
 }
 
 /// `--resize-hover-delay`: a resize handle's bar waits this long under the
@@ -559,16 +553,12 @@ impl DelayedHover {
     }
 }
 
-/// `--resize-hit`: a resize handle's strip, across.
-pub const RESIZE_HIT: f32 = 10.0;
-
 /// What a docked panel's edge handle paints (the preview's and the
 /// terminal's, `LayoutTokens::resize`), in place of the kit's hairline: the
 /// layout's line in its rest, hot and dragging colours, or, where the
-/// layout draws a grip instead (Floating Islands), the grip on the line
-/// while hot, so nothing crosses an island's rounded corners at rest. The
-/// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
-/// stay inside their panel, which clips them.
+/// layout draws a grip instead (Floating Islands, Frame), the grip while hot,
+/// so nothing crosses an island's rounded corners at rest: in the middle of
+/// the gap beside the panel, or on the line of a handle kept inside one.
 ///
 /// `trailing`: the edge is the panel's right or bottom one.
 ///
@@ -605,12 +595,23 @@ pub fn edge_handle(
             Some(g) => (g.girth, Some(if held { g.drag_len } else { g.len })),
             None => (if hot { r.active_width } else { r.rest_width }, None),
         };
-        let mark = handle_mark(handle.axis(), scale, colour, girth, len);
+        let gap = match (&r.grip, handle.edge()) {
+            (Some(g), None) => px(r.grip_reach(g) * scale),
+            _ => px(0.),
+        };
+        let shift = if trailing { gap } else { -gap };
+        let mark = handle_mark(handle.axis(), scale, colour, girth, len).map(|mark| {
+            let at = div().absolute().size_full();
+            match across {
+                true => at.left(shift).top_0().child(mark),
+                false => at.top(shift).left_0().child(mark),
+            }
+        });
         let mut el = div().flex_none().relative().size_full().children(mark);
         if ringed {
             // The renderer's box is the edge's outermost pixel; the strip
             // runs from there into the panel.
-            let depth = px((RESIZE_HIT - r.outward) * scale);
+            let depth = px(r.inward() * scale);
             let ring = div()
                 .id("resize-focus-ring")
                 .test_support()

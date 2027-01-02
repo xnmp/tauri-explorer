@@ -3697,25 +3697,8 @@ impl WorkspaceView {
                                 .ok();
                         }
                     })
-                    .with_handle_appearance(layout::split_handle(
-                        lt,
-                        // Above a horizontal divider the focused pane's status
-                        // notch may stand where the bulge would, and below it
-                        // the address bar's does.
-                        if row {
-                            [
-                                first.unbroken_edge(*axis, true),
-                                second.unbroken_edge(*axis, false),
-                            ]
-                        } else {
-                            let broken = first.leaves().iter().any(|id| {
-                                **id == self.model.active_pane()
-                                    || self.panes[*id].read(cx).has_inline_left(cx)
-                            });
-                            [!broken && first.unbroken_edge(*axis, true), false]
-                        },
-                        tk,
-                    ))
+                    .with_handle_appearance(layout::split_handle(lt, tk))
+                    .with_handle_reach(layout::split_reach(lt, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
                         resizable_panel()
@@ -4919,7 +4902,7 @@ impl Render for WorkspaceView {
             true => [px(0.); 2],
             false => [radii.bottom_left, radii.bottom_right],
         };
-        let terminal = self.render_terminal(frame_bottom, &tk, &lt, cx);
+        let terminal = self.render_terminal(frame_bottom, &tk, &lt, window, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).

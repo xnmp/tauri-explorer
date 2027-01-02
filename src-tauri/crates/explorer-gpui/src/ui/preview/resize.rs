@@ -13,7 +13,7 @@ impl PreviewView {
         })
     }
 
-    /// The separator's grab strip, half on each side of the dock's edge
+    /// The separator's grab strip, on both sides of the dock's edge
     /// (#2671): the workspace lays it over the dock, whose own box clips what
     /// hangs out of it.
     pub fn resize_strip(
@@ -28,12 +28,14 @@ impl PreviewView {
             DockPosition::Right => Axis::Horizontal,
             DockPosition::Bottom | DockPosition::Top => Axis::Vertical,
         };
-        let border = crate::ui::layout::len(&tk, lt.preview.border.map_or(0.0, |b| b.width));
+        let border = crate::ui::layout::edge_inset(&lt.resize, lt.preview.border, &tk);
+        let trailing = position == DockPosition::Top;
         let strip = resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+            .with_reach(crate::ui::layout::edge_reach(&lt.resize, trailing, &tk))
             .with_appearance(crate::ui::layout::edge_handle(
                 &lt.resize,
                 &tk,
-                position == DockPosition::Top,
+                trailing,
                 crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
                 self.resize_hover.lit(),
             ))

@@ -2688,7 +2688,7 @@ impl PreviewView {
         let frame_bounds = self.frame_bounds.clone();
         // A bottom dock's separator is on the same edge.
         let below = match position {
-            DockPosition::Bottom => crate::ui::layout::RESIZE_HIT - lt.resize.outward,
+            DockPosition::Bottom => lt.resize.inward(),
             DockPosition::Right | DockPosition::Top => 0.0,
         };
         let move_handle = self.move_handle(tk.px(below.max(2.0)), &tk);

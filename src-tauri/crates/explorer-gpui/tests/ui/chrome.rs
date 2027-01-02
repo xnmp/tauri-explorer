@@ -603,7 +603,7 @@ fn press_and_move(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to
     );
     for step in 1..=6 {
         let f = step as f32 / 6.0;
-        mouse_move(cx, fx, point(from.x + (to.x - from.x) * f, from.y), true);
+        mouse_move(cx, fx, from + (to - from) * f, true);
     }
 }
 
@@ -654,6 +654,91 @@ fn dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio(cx: &mut TestA
     assert_eq!(saved_ratio(cx, &fx), committed);
     let a3 = get(cx, &fx, "pane-frame-1");
     assert!((f32::from(a3.size.width) - f32::from(a2.size.width)).abs() < 1.0);
+}
+
+/// #2694: where panels stand apart, the gap between two is what resizes them:
+/// all of it, at any zoom, with nothing drawn in it until the pointer rests
+/// there, and then a small grip in its middle.
+#[gpui_kit::test]
+fn the_whole_gap_between_two_panels_resizes_them(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::layout::{FLOATING_ISLANDS_ID, FRAME_ID};
+    for (layout, zoom) in [(FRAME_ID, 100), (FRAME_ID, 140), (FLOATING_ISLANDS_ID, 140)] {
+        let fx = fixture(cx, 1800., |s| s.layout_theme = layout.into());
+        set_zoom(cx, &fx, zoom);
+        run(cx, &fx, CommandId::SplitRight);
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        run(cx, &fx, CommandId::ToggleTerminal);
+        let scale = zoom as f32 / 100.;
+        for (first, second, across) in [
+            ("sidebar-container", "pane-frame-1", true),
+            ("pane-frame-1", "pane-frame-2", true),
+            ("pane-frame-2", "preview-dock", true),
+            ("pane-frame-1", "terminal-island", false),
+        ] {
+            let what = format!("{layout} at {zoom}%, {first} and {second}");
+            let gap = |cx: &mut TestAppContext| {
+                let (a, b) = (get(cx, &fx, first), get(cx, &fx, second));
+                match across {
+                    true => (f32::from(a.right()), f32::from(b.left())),
+                    false => (f32::from(a.bottom()), f32::from(b.top())),
+                }
+            };
+            let (from, to) = gap(cx);
+            assert!(to - from > 5. * scale, "{what}: {from}..{to}");
+            let level = get(cx, &fx, "pane-frame-1").center();
+            let at = |v: f32| match across {
+                true => point(px(v), level.y),
+                false => point(level.x, px(v)),
+            };
+            let marks = |cx: &mut TestAppContext| {
+                let t = tokens(cx);
+                let (painted, device) = painted_quads(cx, fx.handle);
+                let along = |q: &Quad| {
+                    let b = common::paint::f32_bounds_scaled(q.bounds, device);
+                    match across {
+                        true => (b.left(), b.right(), b.size.height),
+                        false => (b.top(), b.bottom(), b.size.width),
+                    }
+                };
+                let hot = [c(t.text_tertiary), c(t.accent)];
+                (painted.iter())
+                    .filter(|q| {
+                        let middle = common::paint::f32_bounds_scaled(q.bounds, device).center();
+                        let paint = paint_at(q, device, middle);
+                        hot.iter().any(|c| is(paint.as_ref(), *c))
+                    })
+                    .map(along)
+                    .filter(|(a, b, _)| *a >= from - 2. && *b <= to + 2.)
+                    .collect::<Vec<_>>()
+            };
+            mouse_move(cx, &fx, point(px(1.), px(1.)), false);
+            settle(cx, &fx);
+            assert_eq!(marks(cx), [], "{what}: nothing at rest");
+            mouse_move(cx, &fx, at((from + to) / 2.), false);
+            cx.executor().advance_clock(Duration::from_millis(300));
+            settle(cx, &fx);
+            let [(a, b, len)] = marks(cx)[..] else {
+                panic!("{what}: one grip under the pointer: {:?}", marks(cx));
+            };
+            let off = (a + b) / 2. - (from + to) / 2.;
+            assert!(off.abs() <= 1.5, "{what}: {off}px off the gap's middle");
+            assert!(len <= 50. * scale, "{what}: a grip, not a line: {len}");
+            for end in [from + 1.5, to - 1.5] {
+                let (before, _) = gap(cx);
+                press_and_move(cx, &fx, at(end), at(end - 30.));
+                release(cx, &fx, at(end - 30.));
+                settle(cx, &fx);
+                let (after, _) = gap(cx);
+                assert!(
+                    (before - after - 30.).abs() < 2.,
+                    "{what}: grabbed at {end} of {from}..{to}: {before} -> {after}"
+                );
+                press_and_move(cx, &fx, at(end - 30.), at(end));
+                release(cx, &fx, at(end));
+                settle(cx, &fx);
+            }
+        }
+    }
 }
 
 /// AUD-7b (`ExplorerPane.svelte:481-506`): a split pane taking the focus

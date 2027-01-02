@@ -1761,6 +1761,7 @@ impl LayoutTokens {
             PANE_IDLE,
             SPLIT,
             region!("pane" ":not([data-active]):hover"),
+            region!("panes" "[data-split] [data-region=\"pane\"]:not([data-active]):hover"),
         ]);
         let preview_body = &[
             region!("preview-body"),
@@ -2569,6 +2570,23 @@ mod tests {
             blur,
             spread: 0.0,
             color,
+        }
+    }
+
+    /// #2675: side by side, an unfocused island's edge is stronger than a lone
+    /// panel's and stronger still under the pointer; the focused one's accent
+    /// has a sharp dark line round it.
+    #[test]
+    fn split_islands_stand_out_from_the_backdrop() {
+        for theme in ["light", "dark"] {
+            let t = tokens(FLOATING_ISLANDS_ID, theme, CTX);
+            let edge = |p: &Panel| p.border.expect("an edge").color.3;
+            assert!(edge(&t.split_pane) > edge(&t.preview), "{theme}");
+            assert!(edge(&t.split_hover) > edge(&t.split_pane), "{theme}");
+            let ring = |p: &Panel| {
+                (p.shadows.iter()).any(|s| !s.inset && s.spread == 1.0 && s.blur == 0.0)
+            };
+            assert!(ring(&t.split_active) && !ring(&t.split_pane), "{theme}");
         }
     }
 

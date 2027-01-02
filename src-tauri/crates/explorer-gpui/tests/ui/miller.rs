@@ -480,7 +480,7 @@ fn arrow_keys_keep_their_file_list_meaning_with_miller_columns(cx: &mut TestAppC
 /// a choice overrides it, and split panes and new tabs inherit the choice
 /// (#229, #1964).
 #[gpui_kit::test]
-fn the_choice_is_per_pane_and_new_panes_inherit_it(cx: &mut TestAppContext) {
+fn the_choice_is_per_pane_and_new_panes_follow_settings(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |s| s.miller_layers = 1);
     let first = pane_id(cx, &fx);
     assert_eq!(column_texts(cx, &fx, 0)[0], "B", "Settings: one layer");
@@ -490,7 +490,10 @@ fn the_choice_is_per_pane_and_new_panes_inherit_it(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::SplitRight);
     let second = pane_id(cx, &fx);
     assert_ne!(first, second);
-    assert!(column(cx, &fx, second, 2).is_some(), "a split inherits 3");
+    assert!(
+        column(cx, &fx, second, 0).is_some() && column(cx, &fx, second, 1).is_none(),
+        "a split follows Settings (1 layer) instead of inheriting 3 (#2648)"
+    );
     run(cx, &fx, CommandId::MillerLayers0);
     assert!(panel(cx, &fx, second).is_none());
     assert!(
@@ -500,9 +503,15 @@ fn the_choice_is_per_pane_and_new_panes_inherit_it(cx: &mut TestAppContext) {
 
     run(cx, &fx, CommandId::NewTab);
     let third = pane_id(cx, &fx);
-    assert!(panel(cx, &fx, third).is_none(), "a new tab inherits off");
-    // Settings no longer reach panes with a choice.
+    assert!(
+        column(cx, &fx, third, 0).is_some() && column(cx, &fx, third, 1).is_none(),
+        "a new tab follows Settings (1 layer) instead of inheriting off (#2648)"
+    );
+    // Settings still reach panes without an override of their own.
     settings(cx, &fx, |s| s.miller_layers = 2);
+    assert!(column(cx, &fx, third, 1).is_some());
+    assert!(panel(cx, &fx, second).is_none(), "second kept its override");
+    run(cx, &fx, CommandId::ToggleMillerColumns);
     assert!(panel(cx, &fx, third).is_none());
     run(cx, &fx, CommandId::ToggleMillerColumns);
     assert!(

@@ -392,12 +392,15 @@ fn read_content(subject: &PreviewSubject) -> PreviewContent {
         PreviewKind::Video => PreviewContent::Video {
             path: subject.path.clone(),
         },
-        // A larger file shows its start (#2231), except HTML: a cut
-        // document loses its structure, so it stays refused.
-        kind if kind.reads_text() => match read_text(&path, kind != PreviewKind::Html) {
+        // A larger file shows its start (#2231).
+        kind if kind.reads_text() => match read_text(&path) {
             // Without an extension it was only taken to be text (#2670).
             Ok((text, _)) if guessed && text.contains('\0') => PreviewContent::Unsupported,
             Err(_) if guessed => PreviewContent::Unsupported,
+            // A cut page loses its structure: show its source (#2703).
+            Ok((text, true)) if kind == PreviewKind::Html => {
+                text_content(PreviewKind::Text, &subject.name, text, true)
+            }
             Ok((text, cut)) => text_content(kind, &subject.name, text, cut),
             Err(message) => PreviewContent::Error(message),
         },
@@ -469,19 +472,13 @@ fn text_content(kind: PreviewKind, name: &str, text: String, cut: bool) -> Previ
 }
 
 /// `read_text_file` with the preview's 512 KB limit: regular files only
-/// (a FIFO would block), bounded even if the file grows, UTF-8 only. With
-/// `head`, a larger file yields its start cut back to the last whole line
-/// and `true`; without, it is an error (#2231).
-pub fn read_text(path: &Path, head: bool) -> Result<(String, bool), String> {
+/// (a FIFO would block), bounded even if the file grows, UTF-8 only. A
+/// larger file yields its start cut back to the last whole line and `true`
+/// (#2231).
+pub fn read_text(path: &Path) -> Result<(String, bool), String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("Not a regular file".into());
-    }
-    if meta.len() > TEXT_READ_LIMIT && !head {
-        return Err(format!(
-            "File too large: {} bytes (limit: {TEXT_READ_LIMIT})",
-            meta.len()
-        ));
     }
     let mut bytes = Vec::with_capacity(meta.len().min(TEXT_READ_LIMIT + 1) as usize);
     std::fs::File::open(path)
@@ -489,11 +486,6 @@ pub fn read_text(path: &Path, head: bool) -> Result<(String, bool), String> {
         .map_err(|e| e.to_string())?;
     let cut = bytes.len() as u64 > TEXT_READ_LIMIT;
     if cut {
-        if !head {
-            return Err(format!(
-                "File too large: exceeds limit of {TEXT_READ_LIMIT} bytes"
-            ));
-        }
         bytes.truncate(TEXT_READ_LIMIT as usize);
         bytes = crate::domain::preview::whole_lines_head(bytes);
     }
@@ -848,12 +840,13 @@ mod tests {
     }
 
     #[test]
-    fn text_over_the_read_limit_shows_its_start_and_html_is_refused() {
+    fn text_over_the_read_limit_shows_its_start() {
         let dir = tempfile::tempdir().unwrap();
         // Just over the limit, in lines that do not divide it evenly.
         let rows = TEXT_READ_LIMIT as usize / 7 + 10;
         let big: String = "abcdef\n".repeat(rows);
-        for name in ["big.txt", "big.rs", "big.md"] {
+        // A web page shows its source: cut, it has no structure (#2703).
+        for name in ["big.txt", "big.rs", "big.md", "big.html"] {
             let path = dir.path().join(name);
             fs::write(&path, &big).unwrap();
             let content = load(&subject(&path, false));
@@ -895,11 +888,6 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        let html = dir.path().join("big.html");
-        fs::write(&html, &big).unwrap();
-        assert!(
-            matches!(load(&subject(&html, false)), PreviewContent::Error(m) if m.starts_with("File too large"))
-        );
         // Binary data over the limit is still refused.
         let bin = dir.path().join("bin.txt");
         fs::write(&bin, vec![0xffu8; TEXT_READ_LIMIT as usize + 5]).unwrap();

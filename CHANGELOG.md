@@ -12,6 +12,14 @@ All notable changes to Tauri Explorer.
   entries once (#2709).
 - Material and Classic file icons, and the badges on special folders, take the colour
   theme's hues: an all-red theme no longer has blue icons (#2711).
+- Left and Right go to the previous and next file in every preview, also for PDFs and videos.
+  PageUp and PageDown turn a PDF's pages, and `J` and `L` skip through a video (#2706).
+
+### Fixed
+
+- A web page over 512 KB shows the start of its source instead of an error (#2703).
+- With Auto-Enter Single Subfolder on, a folder dragged into a new pane opens past its lone
+  subfolder, as it does when opened (#2669).
 
 ## v0.62.0 — 2027-01-02
 

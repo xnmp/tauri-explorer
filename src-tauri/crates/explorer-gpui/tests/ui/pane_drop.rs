@@ -352,6 +352,24 @@ fn a_bookmark_opens_in_a_new_pane_on_the_nearest_side(cx: &mut TestAppContext) {
     }
 }
 
+/// #2669: with Auto-Enter Single Subfolder on, a dropped folder opens past
+/// the lone subfolder in it, as a folder opened in a pane does.
+#[gpui_kit::test]
+fn a_dropped_folder_opens_past_its_lone_subfolder(cx: &mut TestAppContext) {
+    for (on, opens) in [(true, "docs/inner"), (false, "docs")] {
+        let fx = fixture_with(cx, |s| s.auto_enter_single_subdir = on);
+        let old = active(cx, &fx);
+        let from = bookmark(cx, &fx);
+        let to = edge(pane_column(cx, &fx), Side::Right, 200.);
+        hold(cx, &fx, from, to);
+        release(cx, &fx, to);
+        assert_eq!(panes(cx, &fx).len(), 2);
+        let new = active(cx, &fx);
+        assert_eq!(folder(cx, &fx, new), opens);
+        assert_eq!(folder(cx, &fx, old), "work/proj");
+    }
+}
+
 #[gpui_kit::test]
 fn a_miller_folder_opens_at_an_edge_and_moves_in_the_middle(cx: &mut TestAppContext) {
     for side in SIDES {

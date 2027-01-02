@@ -52,6 +52,7 @@ pub mod plugins_dialog;
 #[cfg(target_os = "linux")]
 pub mod portal;
 pub mod preview;
+pub mod raster_cache;
 pub mod recovery;
 pub mod report;
 pub mod resolutions;

@@ -412,15 +412,8 @@ impl PaneView {
             .and_then(|sides| sides.get(&texts.path))
             .copied();
         // Without names (#2226) a tile is its icon block alone.
-        let show_names = self.state.tile_layout.show_names;
-        let sel_ink = selected
-            .then(|| {
-                self.layout
-                    .as_ref()
-                    .and_then(|lt| lt.row_style.other_selected.fg)
-            })
-            .flatten();
-        let label: Option<AnyElement> = show_names.then(|| {
+        let sel_ink = self.selected_ink(selected);
+        let label: Option<AnyElement> = self.state.tile_layout.show_names.then(|| {
             if editing {
                 // The name's own block stays (the tile keeps its height); the
                 // box floats over it (A:181).
@@ -495,7 +488,7 @@ impl PaneView {
                         .relative()
                         // With names hidden the icon carries the name as
                         // its tooltip (`title`, #2226).
-                        .when(!show_names && texts.label.is_none(), |d| {
+                        .when(label.is_none() && texts.label.is_none(), |d| {
                             d.gtk_tooltip(SharedString::from(texts.name.clone()))
                         })
                         .test_support()

@@ -813,7 +813,6 @@ pub fn render(
         .flex_none()
         .h_full();
     let container = crate::ui::layout::panel(container, &lt.sidebar, lt.app.color, tk)
-        .when_some(lt.cutout, |d, c| d.bg(crate::ui::theme::hsla(c.frame)))
         .child(body)
         // The rule beside the file pane (`.sidebar`'s box shadow): Default's
         // lies inside the edge, as the sidebar and the pane are one surface

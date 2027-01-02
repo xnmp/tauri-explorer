@@ -1199,49 +1199,6 @@ impl PreviewView {
         )
     }
 
-    /// Compact horizontal header (filename + type badge) for a cutout
-    /// preview notch (`Placement::preview_header == TopLeftNotch`).
-    pub fn notch_header(&self, tk: &Tokens) -> Option<AnyElement> {
-        let (name, badge) = self.header()?;
-        let path: SharedString = self
-            .subject()
-            .map(|s| wire::display(&s.path))
-            .or_else(|| self.target().map(|t| t.title.clone()))
-            .unwrap_or_default()
-            .into();
-        let accent = tk.t.accent;
-        Some(
-            div()
-                .id("preview-header")
-                .test_support()
-                .flex()
-                .items_center()
-                .gap(tk.px(8.))
-                .pl(tk.px(8.))
-                .pr(tk.px(6.))
-                .min_w_0()
-                .child(
-                    chrome::file_name(tk)
-                        .text_size(tk.text_px(13.))
-                        .aria_label(name.clone())
-                        .text_color(tk.c(|t| t.text_primary))
-                        .gtk_tooltip(path)
-                        .whitespace_nowrap()
-                        .child(name),
-                )
-                .child(
-                    chrome::type_badge("preview-type", accent, accent.mix_transparent(14.0), tk)
-                        .text_size(tk.text_px(11.))
-                        .letter_spacing(px(0.))
-                        .aria_label(badge.clone())
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(badge.clone().test_text(badge)),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// `.preview-header`: the name (14px semibold) over an uppercase accent
     /// pill naming the type, above a divider. A wide, short dock keeps them
     /// on one row so the content keeps its height.
@@ -2616,11 +2573,7 @@ impl PreviewView {
             };
             crate::domain::preview::vertical_header_limit(f32::from(frame) / tk.scale.max(0.01))
         });
-        let header_in_notch = !self.fullscreen
-            && crate::ui::layout::tokens(window, cx)
-                .placement
-                .preview_header
-                == crate::domain::layout::PreviewHeaderPlace::TopLeftNotch;
+        let header_in_notch = self.header_in_notch(window, cx);
         let header = (show_info && !header_in_notch)
             .then(|| self.render_header(row_limit, &tk))
             .flatten();

@@ -171,7 +171,7 @@
 /* Sidebar sits directly on the solid frame (no box or border of its own). */
 :root [data-region="sidebar"],
 :root [data-region="sidebar-body"] {
-  background: transparent;
+  background: var(--layout-cutout-frame);
   border: none;
   border-radius: 0;
   box-shadow: none;

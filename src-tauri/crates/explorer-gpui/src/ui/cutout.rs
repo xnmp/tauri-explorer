@@ -13,7 +13,7 @@
 //!    measured during prepaint so the overlay matches their exact size on the
 //!    same frame with zero flicker.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,10 +26,24 @@ use crate::domain::cutout_shape::{
 };
 use crate::domain::layout::{over_any, Cutout};
 use crate::domain::theme::Rgba;
+use crate::ui::raster_cache::RasterCache;
 use crate::ui::theme::{hsla, Tokens};
 
 /// Room between a top notch's contents and its curved side.
 const NOTCH_PAD: f32 = 10.0;
+/// Room a notch keeps past its contents, clear of its convex curve.
+pub const NOTCH_CLEAR: f32 = 6.0;
+
+/// Where an opening's notches were laid out, in the window's pixels.
+#[derive(Clone, Default)]
+pub struct NotchBounds {
+    pub top_left: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub top_right: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub bottom_right: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The width of the panels before the files, which the bottom notch keeps
+    /// off, in design pixels.
+    pub before_files: Rc<Cell<f32>>,
+}
 
 /// Notch children placed into an opening's corners.
 #[derive(Default)]
@@ -46,41 +60,15 @@ pub struct OpeningNotches {
 /// top-left notch).
 #[derive(Clone, Default)]
 pub struct NotchHints {
-    /// External measured bounds for top-left notch, minus `top_left_offset_x`.
-    pub tl_override: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    /// The notches the parent drew over this opening.
+    pub measured: Option<NotchBounds>,
     /// Horizontal CSS-pixel width of sibling panels to the left of this opening
     /// under the shared top-left notch.
     pub top_left_offset_x: f32,
-    /// External measured bounds for top-right notch.
-    pub tr_override: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
-    /// External measured bounds for bottom-right notch.
-    pub br_override: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
     /// Whether this opening has a top notch (reserves top content padding).
     pub reserve_top: bool,
     /// Whether this opening has a bottom notch (reserves bottom content padding).
     pub reserve_bottom: bool,
-    /// Minimum horizontal padding added to measured notch widths so content
-    /// stays clear of the notch's convex curve.
-    pub pad_x: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Slot {
-    Corner,
-    Full,
-    TabStrip,
-    Grip,
-}
-
-impl Slot {
-    const fn cap(self) -> usize {
-        match self {
-            Slot::Corner => 48,
-            Slot::Full => 4,
-            Slot::TabStrip => 1,
-            Slot::Grip => 4,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,85 +148,27 @@ impl PaintKey {
     }
 }
 
-type Entry = (u64, Slot, CacheKey, Arc<RenderImage>);
-
 thread_local! {
-    static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RasterCache<CacheKey> = RasterCache::default();
 }
 
 /// Drops cached cutout rasters for a closed window.
 pub fn forget_window(id: u64) {
-    CACHE.with(|c| c.borrow_mut().retain(|(w, ..)| *w != id));
-}
-
-fn to_render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
-    if width == 0 || height == 0 {
-        return None;
-    }
-    for p in rgba.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
-    }
-    let buf = image::ImageBuffer::from_raw(width, height, rgba)?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buf)])))
-}
-
-fn cached_image(
-    window: &mut Window,
-    slot: Slot,
-    key: CacheKey,
-    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
-) -> Option<Arc<RenderImage>> {
-    let win_id = window.window_handle().window_id().as_u64();
-    let hit = CACHE.with_borrow_mut(|cache| {
-        let pos = cache
-            .iter()
-            .position(|(w, s, k, _)| *w == win_id && *s == slot && *k == key)?;
-        cache[pos..].rotate_left(1);
-        cache.last().map(|(.., img)| img.clone())
-    });
-    if hit.is_some() {
-        return hit;
-    }
-    let (w, h, rgba) = build()?;
-    let img = to_render_image(w, h, rgba)?;
-    let evicted = CACHE.with_borrow_mut(|cache| {
-        cache.push((win_id, slot, key, img.clone()));
-        let mut count = 0usize;
-        let mut first_idx = None;
-        for (i, (w, s, ..)) in cache.iter().enumerate() {
-            if *w == win_id && *s == slot {
-                if first_idx.is_none() {
-                    first_idx = Some(i);
-                }
-                count += 1;
-            }
-        }
-        if count > slot.cap() {
-            first_idx.map(|i| cache.remove(i).3)
-        } else {
-            None
-        }
-    });
-    if let Some(old) = evicted {
-        let _ = window.drop_image(old);
-    }
-    Some(img)
+    CACHE.with(|c| c.forget_window(id));
 }
 
 /// Attaches optional interactive notch children at `el`'s corners, measuring
 /// each into its `Cell` during prepaint and optionally requesting a redraw
 /// when a notch's width changes (used by inline Miller/SCM coordination).
-#[allow(clippy::too_many_arguments)]
-pub fn attach_notches(
+fn attach_notches(
     mut el: Stateful<Div>,
     cutout: Cutout,
     notches: OpeningNotches,
-    tl_m: Rc<Cell<Option<Bounds<Pixels>>>>,
-    tr_m: Rc<Cell<Option<Bounds<Pixels>>>>,
-    br_m: Rc<Cell<Option<Bounds<Pixels>>>>,
+    measured: NotchBounds,
     redraw_on_change: bool,
     tk: &Tokens,
 ) -> Stateful<Div> {
+    let (tl_m, tr_m, br_m) = (measured.top_left, measured.top_right, measured.bottom_right);
     if notches.top_left.is_none() {
         tl_m.set(None);
     }
@@ -302,14 +232,21 @@ pub fn attach_notches(
                 .absolute()
                 .bottom_0()
                 .right_0()
+                .left(tk.px(measured.before_files.get()))
                 .h(tk.px(cutout.status_notch_height))
-                .max_w_full()
                 .flex()
-                .items_center()
-                .pl(tk.px(20.0))
-                .pr(tk.px(12.0))
-                .on_prepaint(move |b, w, _| record(m.clone(), b, w))
-                .child(br),
+                .justify_end()
+                .child(
+                    div()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(tk.px(20.0))
+                        .pr(tk.px(12.0))
+                        .on_prepaint(move |b, w, _| record(m.clone(), b, w))
+                        .child(br),
+                ),
         );
     }
     el
@@ -317,15 +254,12 @@ pub fn attach_notches(
 
 /// Overlays interactive notch chrome on a pane that hosts its own inline
 /// Miller/SCM sibling openings to the left of its file list.
-#[allow(clippy::too_many_arguments)]
 pub fn overlay_notches(
     id: impl Into<ElementId>,
     cutout: Cutout,
     inner: AnyElement,
     notches: OpeningNotches,
-    tl_m: Rc<Cell<Option<Bounds<Pixels>>>>,
-    tr_m: Rc<Cell<Option<Bounds<Pixels>>>>,
-    br_m: Rc<Cell<Option<Bounds<Pixels>>>>,
+    measured: NotchBounds,
     tk: &Tokens,
 ) -> Stateful<Div> {
     let host = div()
@@ -347,7 +281,7 @@ pub fn overlay_notches(
                 .size_full()
                 .child(inner),
         );
-    attach_notches(host, cutout, notches, tl_m, tr_m, br_m, true, tk)
+    attach_notches(host, cutout, notches, measured, true, tk)
 }
 
 /// Wraps `content` in a cutout opening with optional corner notches.
@@ -370,9 +304,7 @@ pub fn opening(
     let has_top = notches.top_left.is_some() || notches.top_right.is_some() || hints.reserve_top;
     let has_bottom = notches.bottom_right.is_some() || hints.reserve_bottom;
 
-    let tl_measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-    let tr_measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-    let br_measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+    let measured = NotchBounds::default();
 
     let glass_fill = {
         let raw = if focused {
@@ -388,20 +320,14 @@ pub fn opening(
     };
 
     let resolve_from_measured = {
-        let tl_m = hints
-            .tl_override
-            .clone()
-            .unwrap_or_else(|| tl_measured.clone());
-        let tr_m = hints
-            .tr_override
-            .clone()
-            .unwrap_or_else(|| tr_measured.clone());
-        let br_m = hints
-            .br_override
-            .clone()
-            .unwrap_or_else(|| br_measured.clone());
+        let NotchBounds {
+            top_left: tl_m,
+            top_right: tr_m,
+            bottom_right: br_m,
+            ..
+        } = hints.measured.clone().unwrap_or_else(|| measured.clone());
         let tl_offset = hints.top_left_offset_x;
-        let pad_x = hints.pad_x;
+        let pad_x = NOTCH_CLEAR;
         move |bounds: Bounds<Pixels>, device: f32| -> ResolvedOpening {
             let whole = |css: f32| (css * zoom * device).ceil() / (zoom * device);
             let w_css = (f32::from(bounds.size.width) / zoom).max(0.0);
@@ -520,16 +446,7 @@ pub fn opening(
         )
         .child(overlay_layer);
 
-    attach_notches(
-        el,
-        cutout,
-        notches,
-        tl_measured,
-        tr_measured,
-        br_measured,
-        false,
-        tk,
-    )
+    attach_notches(el, cutout, notches, measured, false, tk)
 }
 
 fn paint_opening_overlay(
@@ -609,9 +526,12 @@ fn paint_opening_overlay(
                 paint: pkey,
                 scale_milli,
             };
-            let img = cached_image(window, Slot::Full, key, || {
-                let p = rasterize_region(resolved, paint, rect.x, rect.y, rect.w, rect.h, scale);
-                Some((p.width, p.height, p.rgba))
+            let img = CACHE.with(|c| {
+                c.get(window, "full", key, 4, || {
+                    let p =
+                        rasterize_region(resolved, paint, rect.x, rect.y, rect.w, rect.h, scale);
+                    Some((p.width, p.height, p.rgba))
+                })
             });
             paint_rect(rect, img, window);
         }
@@ -649,10 +569,13 @@ fn paint_opening_overlay(
                     paint: pkey,
                     scale_milli,
                 };
-                let img = cached_image(window, Slot::Corner, key, || {
-                    let p =
-                        rasterize_region(resolved, paint, rect.x, rect.y, rect.w, rect.h, scale);
-                    Some((p.width, p.height, p.rgba))
+                let img = CACHE.with(|c| {
+                    c.get(window, "corner", key, 48, || {
+                        let p = rasterize_region(
+                            resolved, paint, rect.x, rect.y, rect.w, rect.h, scale,
+                        );
+                        Some((p.width, p.height, p.rgba))
+                    })
                 });
                 paint_rect(rect, img, window);
             }
@@ -769,16 +692,18 @@ pub fn grip_bulge(
                 paint: PaintKey::from(&paint),
                 scale_milli: (scale * 1000.0).round() as u32,
             };
-            let image = cached_image(window, Slot::Grip, key, || {
-                let p = rasterize_grip_bulge(&bulge, &paint, scale);
-                let (w, h) = (p.width as usize, p.height as usize);
-                if !across {
-                    return Some((p.width, p.height, p.rgba));
-                }
-                // On its side: the first (left) opening is the one above.
-                let pixel = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
-                let turned = (0..w).flat_map(|x| (0..h).flat_map(move |y| pixel(x, y)));
-                Some((p.height, p.width, turned.copied().collect()))
+            let image = CACHE.with(|c| {
+                c.get(window, "grip", key, 4, || {
+                    let p = rasterize_grip_bulge(&bulge, &paint, scale);
+                    let (w, h) = (p.width as usize, p.height as usize);
+                    if !across {
+                        return Some((p.width, p.height, p.rgba));
+                    }
+                    // On its side: the first (left) opening is the one above.
+                    let pixel = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
+                    let turned = (0..w).flat_map(|x| (0..h).flat_map(move |y| pixel(x, y)));
+                    Some((p.height, p.width, turned.copied().collect()))
+                })
             });
             if let Some(image) = image {
                 let size = image.size(0).map(|v| px(i32::from(v) as f32 / device));
@@ -835,9 +760,11 @@ pub fn tab_strip_layer(
                 edge_w: (paint.edge_width * 100.0).round() as i32,
                 scale_milli,
             };
-            let img = cached_image(window, Slot::TabStrip, key, || {
-                let p = rasterize_tab_strip(&shape, &paint, scale);
-                Some((p.width, p.height, p.rgba))
+            let img = CACHE.with(|c| {
+                c.get(window, "tab-strip", key, 1, || {
+                    let p = rasterize_tab_strip(&shape, &paint, scale);
+                    Some((p.width, p.height, p.rgba))
+                })
             });
             if let Some(img) = img {
                 let dst = Bounds::new(

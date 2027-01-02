@@ -9,10 +9,12 @@ use gpui_kit::base::{ObservedElement, TestTextExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::layout::PreviewHeaderPlace;
 use crate::domain::theme::Rgba;
 use crate::ui::bevel;
 use crate::ui::keyed;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// A toolbar's `<button>`: 28px tall, at least `min` wide.
 pub(super) struct ToolButton {
@@ -154,5 +156,58 @@ pub(super) fn badge_text(text: &str, tk: &Tokens) -> SharedString {
     match tk.bevel {
         Some(_) => text.to_string().into(),
         None => text.to_uppercase().into(),
+    }
+}
+
+impl super::PreviewView {
+    /// Whether the docked pane's header stands in its opening's notch.
+    pub fn header_in_notch(&self, window: &Window, cx: &App) -> bool {
+        let place = crate::ui::layout::tokens(window, cx)
+            .placement
+            .preview_header;
+        !self.fullscreen && place == PreviewHeaderPlace::TopLeftNotch
+    }
+
+    /// Compact horizontal header (filename + type badge) for a cutout
+    /// preview notch (`Placement::preview_header == TopLeftNotch`).
+    pub fn notch_header(&self, tk: &Tokens) -> Option<AnyElement> {
+        let (name, badge) = self.header()?;
+        let path: SharedString = self
+            .subject()
+            .map(|s| crate::domain::wire::display(&s.path))
+            .or_else(|| self.target().map(|t| t.title.clone()))
+            .unwrap_or_default()
+            .into();
+        let accent = tk.t.accent;
+        Some(
+            div()
+                .id("preview-header")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(tk.px(8.))
+                .pl(tk.px(8.))
+                .pr(tk.px(6.))
+                .min_w_0()
+                .child(
+                    file_name(tk)
+                        .text_size(tk.text_px(13.))
+                        .aria_label(name.clone())
+                        .text_color(tk.c(|t| t.text_primary))
+                        .gtk_tooltip(path)
+                        .whitespace_nowrap()
+                        .child(name),
+                )
+                .child(
+                    type_badge("preview-type", accent, accent.mix_transparent(14.0), tk)
+                        .text_size(tk.text_px(11.))
+                        .letter_spacing(px(0.))
+                        .aria_label(badge.clone())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(badge.clone().test_text(badge)),
+                )
+                .into_any_element(),
+        )
     }
 }

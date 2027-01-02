@@ -60,6 +60,7 @@ use spring::Zone;
 mod bin;
 mod clipboard_card;
 mod columns;
+pub(crate) mod cutout;
 mod distinct_text;
 pub mod drag_ghost;
 mod edit_field;
@@ -463,15 +464,8 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by the workspace).
     pub(crate) miller_hoisted: bool,
-    /// Cutout layout inline-panel coordination: when true, `PaneView` wraps its
-    /// own file list in a cutout opening beside inline Miller/SCM openings and
-    /// reads notch bounds measured by the workspace's overlaid notch chrome.
-    pub(crate) cutout_inline: bool,
-    pub(crate) cutout_has_top: bool,
-    pub(crate) cutout_has_bottom: bool,
-    pub(crate) cutout_tl: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) cutout_tr: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) cutout_br: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// What the workspace drew over this pane's opening (set each frame).
+    pub(crate) cutout: cutout::PaneCutout,
     /// The SCM panel's separator (`ScmPanel.svelte`).
     scm_resize: inline_panel::PanelResize,
     /// In-flight declarative `entryLineage` query for the current folder (#1431).
@@ -837,12 +831,7 @@ impl PaneView {
             active: false,
             layout: None,
             miller_hoisted: false,
-            cutout_inline: false,
-            cutout_has_top: false,
-            cutout_has_bottom: false,
-            cutout_tl: std::rc::Rc::default(),
-            cutout_tr: std::rc::Rc::default(),
-            cutout_br: std::rc::Rc::default(),
+            cutout: Default::default(),
             scm_resize: inline_panel::PanelResize::new(cx),
             lineage_task: None,
             miller_ring: None,
@@ -4427,9 +4416,9 @@ impl PaneView {
             bold,
             trailing,
             selected,
-            sel_ink,
             chip_at_end,
         } = deco;
+        let sel_ink = self.selected_ink(selected);
         // List's `.list-icon` is 16px with an 8px gap (`.list-entry`);
         // thumbnails keep their box. Details' `.icon` is 22px, gap 10.
         let list = self.state.drawn_view() == ViewMode::List;
@@ -4621,17 +4610,18 @@ impl PaneView {
     /// layout fills with the accent (Terminal), the row's own ink. The rename
     /// box is a field of its own, so an entry being renamed keeps the theme's.
     fn entry_tokens(&self, tk: &Tokens, selected: bool, editing: bool) -> Tokens {
-        let details = self.state.drawn_view() == ViewMode::Details;
-        let ink = self.layout.as_ref().and_then(|lt| {
-            if details {
-                lt.row_style.details_selected.fg
-            } else {
-                lt.row_style.other_selected.fg
-            }
-        });
-        match ink.filter(|_| selected && !editing) {
+        match self.selected_ink(selected && !editing) {
             Some(ink) => tk.on_accent(ink),
             None => *tk,
+        }
+    }
+
+    /// The layout's ink on a selected entry, where it has one.
+    fn selected_ink(&self, selected: bool) -> Option<crate::domain::theme::Rgba> {
+        let style = &self.layout.as_ref().filter(|_| selected)?.row_style;
+        match self.state.drawn_view() {
+            ViewMode::Details => style.details_selected.fg,
+            _ => style.other_selected.fg,
         }
     }
 
@@ -4987,7 +4977,6 @@ impl PaneView {
                 })
                 .flatten(),
             selected: false,
-            sel_ink: None,
             chip_at_end: false,
         }
     }
@@ -5054,9 +5043,7 @@ impl PaneView {
                     cx,
                 );
                 let row_style = self.layout.as_ref().map(|lt| &lt.row_style);
-                let sel_ink = selected
-                    .then(|| row_style.and_then(|rs| rs.details_selected.fg))
-                    .flatten();
+                let sel_ink = self.selected_ink(selected);
                 let cell_fg = sel_ink
                     .map(hsla)
                     .or_else(|| selected.then(|| tk.c(|t| t.selected_muted())));
@@ -5070,7 +5057,6 @@ impl PaneView {
                     .filter(|_| cell_mono)
                     .map(|lt| crate::ui::layout::mono_font(lt, cx));
                 deco.selected = selected;
-                deco.sel_ink = sel_ink;
                 deco.chip_at_end = true;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
@@ -6043,12 +6029,6 @@ impl PaneView {
             || (self.state.is_empty() && self.state.edit.is_none() && !self.state.shows_file_view())
     }
 
-    /// True when this pane renders inline Miller columns or an inline SCM panel
-    /// to the left of its file list.
-    pub(crate) fn has_inline_left(&self, cx: &App) -> bool {
-        (!self.miller_hoisted && !self.miller_specs(cx).is_empty()) || self.scm_panel(cx).is_some()
-    }
-
     /// The column header's fill, while one runs along the pane's whole top:
     /// not beside Miller columns or the SCM panel.
     pub(super) fn header_fill(&self, cx: &App) -> Option<crate::domain::theme::Rgba> {
@@ -6535,8 +6515,6 @@ struct NameDeco {
     trailing: Option<AnyElement>,
     /// Whether this entry is selected (#2261).
     selected: bool,
-    /// Foreground ink override for filled selected rows (Terminal).
-    sel_ink: Option<crate::domain::theme::Rgba>,
     /// Details (`.name-cell`): the chip's 8px margin and the clipboard
     /// badge.
     chip_at_end: bool,
@@ -7241,84 +7219,18 @@ impl PaneView {
                 .child(panel);
             self.with_panel_handle(wrap, Panel::Scm, ScmResize, &tk, &lt, window, cx)
         });
-        if let Some(lt) = self.layout.clone() {
-            if let Some(cutout) = lt.cutout {
-                if self.cutout_inline && (miller.is_some() || scm.is_some()) {
-                    let inline_left_w = widths.miller.unwrap_or(0.0) + widths.scm.unwrap_or(0.0);
-                    let top_band = self.cutout_has_top.then_some(tk.px(cutout.notch_height));
-                    let wrap_left = |el: AnyElement| {
-                        div()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .when_some(top_band, |d, h| {
-                                d.border_t(h)
-                                    .border_color(crate::ui::theme::hsla(cutout.frame))
-                            })
-                            .child(div().flex().flex_col().flex_1().min_h_0().child(el))
-                            .into_any_element()
-                    };
-                    let tl_w_hint = self.cutout_tl.get().map(|b| {
-                        (f32::from(b.size.width) / tk.scale + 6.0 - inline_left_w).max(0.0)
-                    });
-                    let has_main_top = self.cutout_tr.get().is_some()
-                        || tl_w_hint.is_none_or(|w| w > 0.5) && self.cutout_has_top;
-                    let scm_open = scm.map(|s| {
-                        let open = crate::ui::cutout::opening(
-                            SharedString::from(format!("scm-cutout-{}", self.id)),
-                            cutout,
-                            false,
-                            lt.app.color,
-                            Default::default(),
-                            Default::default(),
-                            s.into_any_element(),
-                            &tk,
-                        );
-                        wrap_left(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .size_full()
-                                .border_r(tk.px(10.))
-                                .border_color(crate::ui::theme::hsla(cutout.frame))
-                                .child(open)
-                                .into_any_element(),
-                        )
-                    });
-                    let main_open = crate::ui::cutout::opening(
-                        SharedString::from(format!("pane-main-cutout-{}", self.id)),
-                        cutout,
-                        self.active,
-                        lt.app.color,
-                        Default::default(),
-                        crate::ui::cutout::NotchHints {
-                            tl_override: Some(self.cutout_tl.clone()),
-                            top_left_offset_x: inline_left_w,
-                            tr_override: Some(self.cutout_tr.clone()),
-                            br_override: Some(self.cutout_br.clone()),
-                            reserve_top: has_main_top,
-                            reserve_bottom: self.cutout_has_bottom,
-                            pad_x: 6.0,
-                        },
-                        main,
-                        &tk,
-                    );
-                    return div()
-                        .size_full()
-                        .flex()
-                        .children(miller.map(wrap_left))
-                        .children(scm_open)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .child(main_open),
-                        );
-                }
-            }
+        let lt = (self.layout.clone()).filter(|_| miller.is_some() || scm.is_some());
+        if let Some((cutout, lt)) = lt.and_then(|lt| Some((lt.cutout?, lt))) {
+            return self.cutout_row(
+                cutout,
+                lt.app.color,
+                &widths,
+                miller,
+                scm,
+                main,
+                &tk,
+                window,
+            );
         }
         div()
             .size_full()

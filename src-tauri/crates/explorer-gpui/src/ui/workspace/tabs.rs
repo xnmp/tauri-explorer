@@ -103,10 +103,10 @@ pub(super) struct TabStrip {
     narrow: Cell<bool>,
     /// The active tab and the tab viewport as this frame's prepaint laid
     /// them out, for the island seam painted under them.
-    active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The `+` (or search) button's bounds, for a tight cutout tab strip's right end.
-    strip_end_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) strip_end_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A split tab's inline rename (`.tab-rename-input`, #228).
     rename: Option<TabRename>,
     /// A tab's open context menu (`WindowTabMenu.svelte`).
@@ -1245,36 +1245,6 @@ impl WorkspaceView {
         }
     }
 
-    /// Whether the strip ends after its last button, leaving the desktop
-    /// beside it: there is nothing at its far end, and the window can be seen
-    /// through.
-    pub(super) fn strip_stops_at_last_tab(
-        lt: &crate::domain::layout::LayoutTokens,
-        window: &Window,
-        cx: &App,
-    ) -> bool {
-        lt.placement.tab_strip_extent == crate::domain::layout::TabStripExtent::TightWhenNoControls
-            && !window_chrome::draws_controls(cx)
-            && crate::ui::layout::window_material(window, cx).is_some()
-    }
-
-    /// Whether the tab strip shows under `lt`. A file picker has a header in its place.
-    pub(super) fn shows_tab_strip_for(
-        &self,
-        lt: &crate::domain::layout::LayoutTokens,
-        cx: &App,
-    ) -> bool {
-        let app = AppState::get(cx);
-        let controls_hold = lt.placement.single_tab_controls
-            == crate::domain::layout::SingleTabControlsPlace::HoldTitleRow;
-        let held_open = titlebar::title_row_held_open(
-            self.integrated_title_bar,
-            controls_hold && app.settings.show_window_controls,
-            app.window_os.is_mac(),
-        );
-        self.file_picker.is_none() && titlebar::show_tab_strip(self.model.tabs().len(), held_open)
-    }
-
     /// Whether the tab strip shows. A file picker has a header in its place.
     pub(super) fn shows_tab_strip(&self, cx: &App) -> bool {
         let app = AppState::get(cx);
@@ -1301,7 +1271,7 @@ impl WorkspaceView {
     ) -> Option<AnyElement> {
         let lt = crate::ui::layout::tokens(window, cx);
         let count = self.model.tabs().len();
-        let shown = self.shows_tab_strip_for(&lt, cx);
+        let shown = self.shows_tab_strip(cx);
         // Tabs opened or closed under a drag end it, as does the strip
         // going away.
         if self
@@ -1328,10 +1298,7 @@ impl WorkspaceView {
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
-        // The open tab rises above the strip only where the desktop shows
-        // beside it; an opaque window's strip fills the row to the top.
-        let see_through = crate::ui::layout::window_material(window, cx).is_some();
-        let tab_raise = (lt.cutout.filter(|_| see_through)).map_or(0., |c| c.tab_raise);
+        let tab_raise = (lt.cutout).map_or(0., |c| Self::tab_raise(c, window, cx));
         let tab_h = if lt.cutout.is_some() {
             bar_h - tab_raise
         } else {
@@ -2095,70 +2062,9 @@ impl WorkspaceView {
         });
         let listeners = self.tab_drag_listeners(cx);
 
-        let seam = if let Some(cutout) = lt.cutout {
-            let active_cell = self.tabs.active_bounds.clone();
-            let end_cell = self.tabs.strip_end_bounds.clone();
-            let tight = Self::strip_stops_at_last_tab(&lt, window, cx);
-            let left_inset = if self.integrated_title_bar {
-                crate::domain::titlebar::TRAFFIC_LIGHT_INSET
-            } else {
-                0.0
-            };
-            let first_active = active == 0;
-            let paint = crate::domain::cutout_shape::TabStripPaint {
-                frame: cutout.frame,
-                strip: cutout.strip_fill,
-                edge: cutout.edge,
-                edge_width: cutout.edge_width,
-            };
-            let client_rounded =
-                gpui_kit::component::window_corner_radii(window, cx).top_left > px(0.);
-            let total_h = tk.px(bar_h
-                + if tight {
-                    cutout.surface_radius.max(cutout.window_radius)
-                } else {
-                    cutout.surface_radius
-                });
-            Some(crate::ui::cutout::tab_strip_layer(
-                scale,
-                total_h,
-                paint,
-                move |bounds, window| {
-                    let w_css = (f32::from(bounds.size.width) / scale).max(0.0);
-                    let active_tab = active_cell.get().map(|b| {
-                        let l = (f32::from(b.left() - bounds.left()) / scale).max(0.0);
-                        let r = (f32::from(b.right() - bounds.left()) / scale).min(w_css);
-                        (l, r)
-                    });
-                    let strip_end_x = if tight {
-                        end_cell.get().map(|b| {
-                            (f32::from(b.right() - bounds.left()) / scale + 10.0).min(w_css)
-                        })
-                    } else {
-                        None
-                    };
-                    let wr = if !client_rounded || window.is_maximized() {
-                        0.0
-                    } else {
-                        cutout.window_radius
-                    };
-                    Some(crate::domain::cutout_shape::TabStripShape {
-                        width: w_css,
-                        base: bar_h,
-                        tab_raise,
-                        window_radius: wr,
-                        surface_radius: cutout.surface_radius,
-                        active_tab,
-                        first_tab_active: first_active,
-                        tab_radius: cutout.tab_radius,
-                        tab_fillet: cutout.tab_fillet,
-                        left_inset,
-                        strip_end_x,
-                    })
-                },
-            ))
-        } else {
-            raster.then(|| self.seam_layer(&lt, tk))
+        let seam = match lt.cutout {
+            Some(cutout) => Some(self.cutout_strip(cutout, &lt, tk, window, cx)),
+            None => raster.then(|| self.seam_layer(&lt, tk)),
         };
         let bar_fill = if cutout_mode {
             transparent_black()

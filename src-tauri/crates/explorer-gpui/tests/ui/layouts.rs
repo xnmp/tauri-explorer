@@ -2881,3 +2881,29 @@ fn frame_miller_columns_render_visible_openings(cx: &mut TestAppContext) {
         "file list opening sits beside the Miller column: header={header:?} miller={miller:?}"
     );
 }
+
+/// #2628: a status bar wider than the file list keeps off the columns
+/// beside it.
+#[gpui_kit::test]
+fn frame_status_bar_keeps_off_the_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 700., "frame", |s| {
+        s.zoom_level = 100.;
+        s.miller_layers = 2;
+        s.show_status_bar = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::SelectAll);
+    settle(cx, &fx);
+    let status = get(cx, &fx, "status-bar");
+    let columns = cx
+        .update_window(fx.handle, |_, w, _| {
+            (0..8)
+                .flat_map(|i| (0..3).map(move |c| format!("miller-col-{i}-{c}")))
+                .flat_map(|id| w.find_all(SharedString::from(id)))
+                .map(|column| column.bounds().right())
+                .max_by(|a, b| a.partial_cmp(b).unwrap())
+                .expect("the columns show")
+        })
+        .unwrap();
+    assert!(status.left() >= columns, "{status:?} {columns:?}");
+}

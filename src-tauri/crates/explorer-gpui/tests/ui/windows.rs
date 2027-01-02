@@ -4405,7 +4405,41 @@ fn the_address_bar_toggles_in_one_pane_only(cx: &mut TestAppContext) {
     assert_eq!(bars(cx, win), [true, false], "a restart keeps it");
 
     run(cx, win, CommandId::SplitDown);
-    assert_eq!(bars(cx, win), [true, false], "a split starts with it");
+    assert_eq!(
+        bars(cx, win),
+        [true, true],
+        "a split follows Settings rather than inheriting the active pane's override (#2648)"
+    );
     run(cx, win, CommandId::ToggleAddressBar);
-    assert_eq!(bars(cx, win), [true, true], "and the toggle brings it back");
+    assert_eq!(bars(cx, win), [true, false], "and the toggle hides it");
+}
+
+/// #2648: a new tab or split pane does not inherit a per-pane Miller columns
+/// override from the active pane; it follows Settings instead.
+#[gpui_kit::test]
+fn new_tab_and_split_do_not_inherit_per_pane_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| {
+        st.settings.new_tab_home = false;
+        st.settings.set_miller_layers(0);
+    });
+    run(cx, fx.handle, CommandId::ToggleMillerColumns);
+    assert!(panels(cx, fx.handle)[2], "active pane turned Miller on");
+
+    run(cx, fx.handle, CommandId::NewTab);
+    assert!(
+        !panels(cx, fx.handle)[2],
+        "new tab follows Settings (Miller off) instead of inheriting"
+    );
+
+    // Back to tab 0 where Miller is on, then split: the new pane has no Miller.
+    run(cx, fx.handle, CommandId::CloseTab);
+    assert!(panels(cx, fx.handle)[2]);
+    run(cx, fx.handle, CommandId::SplitRight);
+    let split_miller = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_layers(cx));
+    assert_eq!(
+        split_miller, 0,
+        "split pane follows Settings (Miller off) instead of inheriting"
+    );
 }

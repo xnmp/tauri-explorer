@@ -15,6 +15,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod content_search;
 pub mod contributions;
+pub mod cutout_shape;
 pub mod details_columns;
 pub mod diagnostics;
 pub mod dialog;

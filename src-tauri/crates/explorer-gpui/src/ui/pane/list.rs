@@ -376,6 +376,13 @@ impl PaneView {
             cx,
         );
         deco.selected = selected;
+        deco.sel_ink = selected
+            .then(|| {
+                self.layout
+                    .as_ref()
+                    .and_then(|lt| lt.row_style.other_selected.fg)
+            })
+            .flatten();
         let metrics = self.state.row_metrics;
         let row = self
             .row_shell(pos, &texts, selected, tk, cx)

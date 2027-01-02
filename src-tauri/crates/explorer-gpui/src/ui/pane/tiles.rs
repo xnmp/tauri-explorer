@@ -413,6 +413,13 @@ impl PaneView {
             .copied();
         // Without names (#2226) a tile is its icon block alone.
         let show_names = self.state.tile_layout.show_names;
+        let sel_ink = selected
+            .then(|| {
+                self.layout
+                    .as_ref()
+                    .and_then(|lt| lt.row_style.other_selected.fg)
+            })
+            .flatten();
         let label: Option<AnyElement> = show_names.then(|| {
             if editing {
                 // The name's own block stays (the tile keeps its height); the
@@ -449,7 +456,7 @@ impl PaneView {
                     .items_center()
                     .text_size(tk.text_px(13.))
                     .line_height(relative(1.4))
-                    .text_color(name_color(&texts, selected, None, tk))
+                    .text_color(name_color(&texts, selected, sel_ink, tk))
                     .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .children(lines.into_iter().map(|l| {
                         div()
@@ -534,7 +541,7 @@ impl PaneView {
                 // `.tile-item .git-indicator { position: absolute; top: 4px;
                 // right: 6px }` inside the tile's 1px border.
                 .children(
-                    git_chip(&texts, selected, None, tk)
+                    git_chip(&texts, selected, sel_ink, tk)
                         .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(6.)).child(chip)),
                 )
                 // `.tile-item .symlink-badge`: top-left, 14px box (the git

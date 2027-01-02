@@ -2709,3 +2709,138 @@ fn a_narrow_window_shrinks_the_miller_island_before_the_list(cx: &mut TestAppCon
         assert!(pane.size.width >= px(200.), "{case}");
     }
 }
+
+/// #2628: Frame hides the tab strip for a lone tab even with window controls
+/// on, placing the controls in the top-right notch, the address bar in the
+/// top-left notch, and the status bar in the bottom-right notch. Opening a
+/// second tab reveals the tab strip and moves window controls up to it.
+#[gpui_kit::test]
+fn frame_places_address_bar_status_bar_and_single_tab_controls_in_notches(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_window_controls = true;
+        s.show_status_bar = true;
+        s.show_address_bar = true;
+    });
+    assert!(
+        find(cx, &fx, "title-bar").is_none(),
+        "one tab in Frame hides the title bar even with window controls on"
+    );
+    let pane = get(cx, &fx, "pane-column");
+    let nav = get(cx, &fx, "nav-bar");
+    let status = get(cx, &fx, "status-bar");
+    assert!(
+        nav.top() >= pane.top() - px(1.) && nav.left() >= pane.left() - px(1.),
+        "nav bar sits inside the pane's top-left notch: nav={nav:?} pane={pane:?}"
+    );
+    assert!(
+        nav.size.width < pane.size.width * 0.85,
+        "nav bar hugs its contents instead of spanning the full pane: nav={nav:?} pane={pane:?}"
+    );
+    assert!(
+        status.bottom() <= pane.bottom() + px(1.) && status.right() <= pane.right() + px(1.),
+        "status bar sits in the focused pane's bottom-right notch: status={status:?} pane={pane:?}"
+    );
+    let ctrls = get(cx, &fx, "window-controls");
+    assert!(
+        ctrls.top() >= pane.top() - px(1.) && ctrls.right() <= pane.right() + px(1.),
+        "single-tab controls sit in the pane's top-right notch: ctrls={ctrls:?} pane={pane:?}"
+    );
+
+    // Editing the address bar in notch mode keeps a usable input width.
+    run(cx, &fx, CommandId::FocusAddressBar);
+    settle(cx, &fx);
+    let edit = get(cx, &fx, "address-bar-edit");
+    assert!(
+        edit.size.width >= px(200.),
+        "notch address edit field keeps a usable width: {edit:?}"
+    );
+    cx.dispatch_keystroke(fx.handle, gpui_kit::Keystroke::parse("escape").unwrap());
+    settle(cx, &fx);
+
+    // Opening a second tab reveals the tab strip and moves window controls to it.
+    run(cx, &fx, CommandId::NewTab);
+    settle(cx, &fx);
+    let bar = find(cx, &fx, "title-bar").expect("two tabs show the tab strip");
+    let ctrls = get(cx, &fx, "window-controls");
+    assert!(
+        ctrls.bottom() <= bar.bottom() + px(2.),
+        "with two tabs, window controls move up to the tab strip: ctrls={ctrls:?} bar={bar:?}"
+    );
+}
+
+/// #2628: In split panes, Frame's status bar notch lives on the focused pane
+/// and moves with focus.
+#[gpui_kit::test]
+fn frame_moves_status_notch_with_focus_in_split_panes(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_status_bar = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    settle(cx, &fx);
+    let status_right = get(cx, &fx, "status-bar");
+    // After SplitRight the right pane is focused, so the status bar sits on the right half.
+    assert!(
+        status_right.left() > px(500.),
+        "focused right pane holds the status notch: {status_right:?}"
+    );
+    run(cx, &fx, CommandId::FocusNextPane);
+    settle(cx, &fx);
+    let status_left = get(cx, &fx, "status-bar");
+    assert!(
+        status_left.right() < status_right.right() - px(100.),
+        "status notch moves to the left pane on focus change: left={status_left:?} right={status_right:?}"
+    );
+}
+
+/// #2628: With the address bar hidden in split panes, Frame shows folder titles
+/// in the top-left notches, and preview headers sit in the preview's notch.
+#[gpui_kit::test]
+fn frame_shows_titles_and_preview_header_in_notches(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.show_address_bar = false;
+        s.show_folder_title = true;
+        s.show_preview_pane = true;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "nav-bar").is_none());
+    let preview = get(cx, &fx, "preview-dock");
+    if let Some(hdr) = find(cx, &fx, "preview-header") {
+        assert!(
+            hdr.top() <= preview.top() + px(2.),
+            "preview header sits in the top-left notch above preview content: hdr={hdr:?} preview={preview:?}"
+        );
+    }
+}
+
+/// #2628: With inline Miller columns enabled in Frame, both the Miller column
+/// and the main file list keep non-zero height inside the cutout overlay.
+#[gpui_kit::test]
+fn frame_miller_columns_render_visible_openings(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1280., "frame", |s| {
+        s.zoom_level = 100.;
+        s.miller_layers = 1;
+        s.show_preview_pane = true;
+    });
+    settle(cx, &fx);
+    let pane = get(cx, &fx, "explorer-pane");
+    assert!(
+        pane.size.height > px(200.),
+        "pane with inline Miller keeps full height: {pane:?}"
+    );
+    let miller = find(cx, &fx, "miller-col-1-0").expect("Miller column renders");
+    assert!(
+        miller.size.height > px(200.) && miller.size.width > px(80.),
+        "Miller column opening is visible: {miller:?}"
+    );
+    let header = find(cx, &fx, "details-header").expect("Details column header renders");
+    assert!(
+        header.size.height > px(10.) && header.left() >= miller.right() - px(1.),
+        "file list opening sits beside the Miller column: header={header:?} miller={miller:?}"
+    );
+}

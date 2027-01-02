@@ -647,6 +647,50 @@ layout_scene("bevel-settings", "Bevel, Settings", BEVEL, size=BEVEL_SIZE,
              steps=[("key", "ctrl+comma"), ("wait", 1.5)])
 layout_scene("bevel-dialog", "Bevel, a dialog", BEVEL, size=BEVEL_SIZE,
              steps=palette("Workspaces: Manage...") + [("wait", 1.0)])
+# Frame (#2628) is the native app's alone: run with `--apps gpui --only frame-...`.
+FRAME_LIGHT = {"layoutTheme": "frame", "theme": "light", "iconTheme": "default", "zoomLevel": 100,
+               "showSidebar": True, "sidebarStyle": "icons", "showWindowControls": True,
+               "showStatusBar": True, "showAddressBar": True, "newTabHome": False,
+               "columnVisibility": {"size": True, "date": True, "type": True, "resolution": False}}
+FRAME_SIZE = (1280, 780)
+layout_scene("frame-details", "Frame, one tab, one pane, light", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"showWindowControls": False}, path="explorer-demo-repo",
+             steps=select("README.md"))
+layout_scene("frame-one-tab-controls", "Frame, one tab, window controls on", FRAME_LIGHT, size=FRAME_SIZE,
+             path="explorer-demo-repo", steps=select("README.md"))
+layout_scene("frame-tabs-controls", "Frame, several tabs, window controls on", FRAME_LIGHT, size=FRAME_SIZE,
+             path="explorer-demo-repo",
+             steps=[("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+shift+Tab"), ("wait", 0.8)] + select("README.md"))
+layout_scene("frame-tabs-no-controls", "Frame, several tabs, window controls off", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"showWindowControls": False}, path="explorer-demo-repo",
+             steps=[("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+shift+Tab"), ("wait", 0.8)] + select("README.md"))
+layout_scene("frame-first-tab", "Frame, first tab open", FRAME_LIGHT, size=FRAME_SIZE,
+             path="explorer-demo-repo",
+             steps=[("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+Tab"), ("wait", 0.8)] + select("README.md"))
+layout_scene("frame-split-dark", "Frame, split panes, dark", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"theme": "dark"}, path="explorer-demo-repo",
+             steps=[("key", "ctrl+t"), ("wait", 0.8),
+                    ("key", "ctrl+Tab"), ("wait", 0.8)]
+                   + palette("Split Pane Right") + [("wait", 0.8)] + select("README.md"))
+layout_scene("frame-everything", "Frame, wide sidebar, Miller, preview and terminal", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"sidebarStyle": "full", "millerLayers": 1, "showPreviewPane": True,
+                       "previewPaneWidth": 280},
+             path="explorer-demo-repo",
+             steps=[("key", "ctrl+t"), ("wait", 0.8)]
+                   + select("README.md") + [("wait", 1.5)]
+                   + palette("Toggle Terminal") + [("wait", 2.0)])
+layout_scene("frame-list", "Frame, List view", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"showWindowControls": False}, path="explorer-demo-repo",
+             steps=view("list") + select("README.md"))
+layout_scene("frame-tiles", "Frame, Tiles view", FRAME_LIGHT, size=FRAME_SIZE,
+             settings={"showWindowControls": False}, path="explorer-demo-repo",
+             steps=view("tiles") + select("README.md"))
 # Compact is flush: the checks are the rules.
 FLUSH_RULES = {"rules": ["sidebar|pane", "status bar top"]}
 layout_scene("compact-main", "Default layout, Compact density", {"layoutTheme": "default"},

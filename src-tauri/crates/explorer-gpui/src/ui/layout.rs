@@ -132,6 +132,19 @@ pub fn bevel(cx: &App) -> Option<Bevel> {
     cached.as_ref()?.1.frame?.bevel
 }
 
+/// Whether single-tab window controls sit in a pane notch rather than holding
+/// the title row open (`LayoutTokens::placement.single_tab_controls`).
+pub fn single_tab_controls_in_notch(cx: &App) -> bool {
+    let Some(active) = cx.try_global::<ActiveLayout>() else {
+        return false;
+    };
+    let cached = active.cached.borrow();
+    cached.as_ref().is_some_and(|(_, lt)| {
+        lt.placement.single_tab_controls
+            == crate::domain::layout::SingleTabControlsPlace::TopRightNotch
+    })
+}
+
 /// The resolved tokens for `window`.
 pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
     let state = AppState::get(cx);
@@ -465,7 +478,28 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
                 (_, true) => (g.hot, g.len),
                 _ => (g.rest, g.len),
             };
-            mark(colour, g.girth, Some(len))
+            if g.dots {
+                if colour.3 == 0 {
+                    return None;
+                }
+                let dot = px(3.0 * scale);
+                let gap = px(3.0 * scale);
+                let row = handle.axis() == Axis::Vertical;
+                return Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .when(row, |d| d.flex_row())
+                        .when(!row, |d| d.flex_col())
+                        .items_center()
+                        .justify_center()
+                        .gap(gap)
+                        .children((0..4).map(|_| div().size(dot).rounded_full().bg(hsla(colour))))
+                        .into_any_element(),
+                );
+            }
+            mark(colour, g.girth, Some(len)).map(|d| d.into_any_element())
         });
         let el = div().flex_none().relative().size_full();
         Some(el.children(line).children(grip).into_any_element())
@@ -653,6 +687,7 @@ fn raster(
 /// Forgets a closed window's rasters and material.
 pub fn forget_window(id: u64, cx: &mut App) {
     RASTERS.with(|r| r.borrow_mut().retain(|(w, ..)| *w != id));
+    crate::ui::cutout::forget_window(id);
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         active.window_materials.borrow_mut().remove(&id);
     }

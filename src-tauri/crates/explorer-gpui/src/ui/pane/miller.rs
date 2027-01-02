@@ -376,10 +376,13 @@ impl PaneView {
                 d.bg(tk.c(|t| lt.miller_fill.over(t.card.over(t.background))))
             })
             // Inline, a hairline parts the columns from the list; in
-            // its own island the gap does (and a line would paint into
-            // the island's rounded corners).
-            .when(!self.miller_hoisted, |d| {
+            // its own island (or cutout openings) the gap does.
+            .when(!self.miller_hoisted && lt.cutout.is_none(), |d| {
                 d.border_r_1().border_color(tk.c(|t| t.divider))
+            })
+            .when_some(lt.cutout, |d, c| {
+                d.border_r(tk.px(10.))
+                    .border_color(crate::ui::theme::hsla(c.frame))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -388,12 +391,22 @@ impl PaneView {
                     cx.emit(PaneEvent::Activated);
                 }),
             )
-            .children(
-                columns
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, window, cx)),
-            );
+            .children(columns.into_iter().enumerate().map(|(i, c)| {
+                let col = self.render_miller_column(i, i + 1 == count, c, tk, lt, window, cx);
+                if let Some(cutout) = lt.cutout {
+                    if i + 1 < count {
+                        return div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .border_r(tk.px(10.))
+                            .border_color(crate::ui::theme::hsla(cutout.frame))
+                            .child(col)
+                            .into_any_element();
+                    }
+                }
+                col
+            }));
         Some(
             self.with_panel_handle(panel, Panel::Miller, MillerResize, tk, lt, window, cx)
                 .test_support()
@@ -401,12 +414,14 @@ impl PaneView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_miller_column(
         &self,
         i: usize,
         last: bool,
         column: Column,
         tk: &Tokens,
+        lt: &crate::domain::layout::LayoutTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -529,12 +544,31 @@ impl PaneView {
             .relative()
             .overflow_hidden()
             .children(edge)
-            .when(!last, |d| d.border_r_1().border_color(tk.c(|t| t.divider)))
+            .when(!last && lt.cutout.is_none(), |d| {
+                d.border_r_1().border_color(tk.c(|t| t.divider))
+            })
             .child(header)
             .child(body);
         // A drop on a column's background goes into that column's folder
         // (A:024, `miller-background`).
-        self.drop_into(column, spec.path, cx).into_any_element()
+        let col = self.drop_into(column, spec.path, cx).into_any_element();
+        if let Some(cutout) = lt.cutout {
+            crate::ui::cutout::opening(
+                SharedString::from(format!("miller-cutout-{id}-{i}")),
+                cutout,
+                false,
+                lt.app.color,
+                Default::default(),
+                Default::default(),
+                col,
+                tk,
+            )
+            .flex_1()
+            .min_w_0()
+            .into_any_element()
+        } else {
+            col
+        }
     }
 }
 

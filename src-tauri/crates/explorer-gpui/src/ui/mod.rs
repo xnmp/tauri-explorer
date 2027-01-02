@@ -15,6 +15,7 @@ pub mod cheatsheet;
 pub mod clip;
 pub mod clipboard;
 pub mod content_search;
+pub mod cutout;
 pub mod dialogs;
 pub mod drives;
 pub mod field;

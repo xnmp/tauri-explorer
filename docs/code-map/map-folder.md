@@ -811,6 +811,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `hairline-ledger.css` — Hairline Ledger, lazy `?inline` sheet injected like a user layout; colours the shared tab seam square, on its paper (#1871); chrome in its monospace, names in the theme face (#1879).
 - `terminal.css` — Terminal (#2362), native app only (`explorer-gpui`'s `domain::layout`): titled 1px frames, monospace throughout, accent bars for the selection.
 - `bevel.css` — Bevel (#2388), native app only (`explorer-gpui`'s `domain::layout`): the 90s layout's edge, title-bar and well colours as `--layout-bevel-*`.
+- `frame.css` — Frame (#2628), native app only (`explorer-gpui`'s `domain::layout`): one solid window frame with rounded glass openings and notches for the address bar, titles, status bar and single-tab window controls, driven by `--layout-place-*` and `--layout-cutout-*`.
 - `compact-density.css` — compact density (#1878, formerly the Compact layout #1548): `:root[data-density="compact"]` rules injected after every layout sheet; shorter title bar, tabs, toolbar, status bar, header, sidebar entries, 22px Details rows and tighter List entries, tunable per layout with `--layout-compact-*`; lazy `?inline` sheet.
 
 ## src/lib/types/

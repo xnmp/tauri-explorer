@@ -216,8 +216,32 @@ struct PaneHead {
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
+    /// Folder title in the top-left notch when the address bar is hidden.
+    title_notch: Option<AnyElement>,
+    /// Single-tab window controls in the top-right notch.
+    controls: Option<AnyElement>,
+    /// Focused pane's status bar in the bottom-right notch.
+    status: Option<AnyElement>,
     /// The dialog over this pane alone.
     dialog: Option<AnyElement>,
+}
+
+/// The top-rightmost leaf pane in a split tree (hosts single-tab window
+/// controls when no preview is docked to the right).
+fn top_right_pane(node: &Node) -> PaneId {
+    match node {
+        Node::Leaf(id) => *id,
+        Node::Split {
+            axis: Axis::Row,
+            second,
+            ..
+        } => top_right_pane(second),
+        Node::Split {
+            axis: Axis::Column,
+            first,
+            ..
+        } => top_right_pane(first),
+    }
 }
 
 /// Whose split dividers a tree draws: the window (to commit a ratio), the
@@ -3182,7 +3206,25 @@ impl WorkspaceView {
         lt: &LayoutTokens,
         cx: &App,
     ) -> Option<AnyElement> {
-        let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
+        let shown = lt.title_raise <= 0.
+            && lt.placement.pane_title != crate::domain::layout::PaneTitlePlace::TopLeftNotch
+            && self.titles_itself(id, lt, cx);
+        shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
+    }
+
+    /// Folder title placed inside a pane's top-left cutout notch when the
+    /// address bar is hidden (`Placement::pane_title == TopLeftNotch`).
+    fn title_notch(
+        &self,
+        id: PaneId,
+        this: &WeakEntity<Self>,
+        active: bool,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let shown = lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
+            && self.titles_itself(id, lt, cx);
         shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
     }
 
@@ -3259,6 +3301,83 @@ impl WorkspaceView {
                 let mut head = heads.remove(id).unwrap_or_default();
                 let pane =
                     (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
+                if let Some(cutout) = lt.cutout {
+                    if split {
+                        let pane_ent = self.panes[id].clone();
+                        let inline = !self.pane_at_home(*id, cx) && pane_ent.read(cx).has_inline_left(cx);
+                        let tl = head.nav.take().or_else(|| head.title_notch.take());
+                        let tr = head.controls.take();
+                        let br = head.status.take();
+                        let inner = div()
+                            .id(SharedString::from(format!("pane-frame-{id}")))
+                            .test_support()
+                            .key_context(actions::PANE)
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .children(head.section.take())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .child(pane),
+                            )
+                            .children(head.dialog.take())
+                            .into_any_element();
+                        let open = if inline {
+                            let (tl_m, tr_m, br_m) = {
+                                let p = pane_ent.read(cx);
+                                (p.cutout_tl.clone(), p.cutout_tr.clone(), p.cutout_br.clone())
+                            };
+                            crate::ui::cutout::overlay_notches(
+                                SharedString::from(format!("pane-cutout-{id}")),
+                                cutout,
+                                inner,
+                                crate::ui::cutout::OpeningNotches {
+                                    top_left: tl,
+                                    top_right: tr,
+                                    bottom_right: br,
+                                },
+                                tl_m,
+                                tr_m,
+                                br_m,
+                                tk,
+                            )
+                        } else {
+                            crate::ui::cutout::opening(
+                                SharedString::from(format!("pane-cutout-{id}")),
+                                cutout,
+                                active,
+                                lt.app.color,
+                                crate::ui::cutout::OpeningNotches {
+                                    top_left: tl,
+                                    top_right: tr,
+                                    bottom_right: br,
+                                },
+                                crate::ui::cutout::NotchHints {
+                                    pad_x: 6.0,
+                                    ..Default::default()
+                                },
+                                inner,
+                                tk,
+                            )
+                        };
+                        let open = self.pane_drop.record(open, *id, None, tk);
+                        return match head.ring.take() {
+                            Some(ring) => div()
+                                .relative()
+                                .size_full()
+                                .child(open)
+                                .child(ring)
+                                .into_any_element(),
+                            None => open.into_any_element(),
+                        };
+                    }
+                }
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
                 let text = owner.frame_text(*id, active);
@@ -3574,13 +3693,23 @@ impl WorkspaceView {
                 };
                 let first_el = div()
                     .size_full()
-                    .when(row, |d| d.pr(half))
-                    .when(!row, |d| d.pb(half))
+                    .map(|d| match lt.cutout {
+                        Some(c) => d
+                            .when(row, |d| d.border_r(half))
+                            .when(!row, |d| d.border_b(half))
+                            .border_color(theme::hsla(c.frame)),
+                        None => d.when(row, |d| d.pr(half)).when(!row, |d| d.pb(half)),
+                    })
                     .child(first_node);
                 let second_el = div()
                     .size_full()
-                    .when(row, |d| d.pl(half))
-                    .when(!row, |d| d.pt(half))
+                    .map(|d| match lt.cutout {
+                        Some(c) => d
+                            .when(row, |d| d.border_l(half))
+                            .when(!row, |d| d.border_t(half))
+                            .border_color(theme::hsla(c.frame)),
+                        None => d.when(row, |d| d.pl(half)).when(!row, |d| d.pt(half)),
+                    })
                     .child(second_node);
                 let total = 1000.0;
                 // The divider's drag state belongs to this split of this
@@ -4025,6 +4154,8 @@ impl WorkspaceView {
             crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
                 .into_any_element()
         });
+        let notch_nav = lt.placement.address_bar
+            == crate::domain::layout::AddressBarPlace::TopLeftNotch;
         let center: AnyElement = if let Some((input, _)) = address {
             // `.breadcrumbs-container.editing`: the address bar's own pill
             // (the layout's height, radius and padding) around a
@@ -4044,7 +4175,13 @@ impl WorkspaceView {
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
             field::pill("address-bar-edit", pill_box, chrome, tk)
-                .flex_1()
+                .map(|d| {
+                    if notch_nav {
+                        d.w(tk.px(280.))
+                    } else {
+                        d.flex_1()
+                    }
+                })
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
@@ -4109,8 +4246,16 @@ impl WorkspaceView {
                 .iter()
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
-            // Reserve the anchor icon; the rest is the measured strip.
-            let shown = paths::truncate_crumbs(&widths, measure.crumbs.get() - 40.0);
+            let notch_mode = notch_nav;
+            // In notch mode the breadcrumb box shrink-wraps its content, so
+            // feeding its own width back into `truncate_crumbs` would ratchet
+            // deep paths down permanently; budget against the viewport instead.
+            let avail = if notch_mode {
+                (f32::from(window.viewport_size().width) * 0.45).max(200.0 * tk.scale)
+            } else {
+                measure.crumbs.get() - 40.0
+            };
+            let shown = paths::truncate_crumbs(&widths, avail);
             let measured = measure.crumbs.clone();
             let ab = &lt.address_bar;
             let hover = ab
@@ -4175,9 +4320,23 @@ impl WorkspaceView {
                     .hover(move |s| s.bg(hover))
                     .map(|d| {
                         if current {
-                            d.when_some(crumb_active_bg, |d, c| d.bg(c))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tk.c(|t| t.accent))
+                            if ab.active_crumb_pill {
+                                if active {
+                                    d.bg(tk.c(|t| t.accent))
+                                        .rounded_full()
+                                        .px(tk.px(10.))
+                                        .py(tk.px(2.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tk.c(|t| t.text_on_accent))
+                                } else {
+                                    d.font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tk.c(|t| t.text_primary))
+                                }
+                            } else {
+                                d.when_some(crumb_active_bg, |d, c| d.bg(c))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.accent))
+                            }
                         } else {
                             d.when_some(crumb_bg, |d, c| d.bg(c))
                                 .when_some(crumb_text, |d, c| d.text_color(c))
@@ -4239,7 +4398,7 @@ impl WorkspaceView {
             div()
                 .id("breadcrumbs")
                 .test_support()
-                .flex_1()
+                .when(!notch_mode, |d| d.flex_1())
                 .min_w_0()
                 .h(tk.px(ab.height))
                 .px(tk.px(ab.pad_x))
@@ -4250,11 +4409,13 @@ impl WorkspaceView {
                         d.rounded(tk.radius(ab.radius))
                     }
                 })
-                .bg(bar_bg)
-                .border_1()
-                .border_color(bar_stroke)
-                .when(tk.bevel.is_none(), |d| {
-                    d.hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                .when(!notch_mode, |d| {
+                    d.bg(bar_bg)
+                        .border_1()
+                        .border_color(bar_stroke)
+                        .when(tk.bevel.is_none(), |d| {
+                            d.hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                        })
                 })
                 .flex()
                 .items_center()
@@ -4416,7 +4577,7 @@ impl WorkspaceView {
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
         let scale = tk.scale;
-        let nav_controls = paths::nav_controls_fit(nav_width).then(|| {
+        let nav_controls = (notch_nav || paths::nav_controls_fit(nav_width)).then(|| {
             let mut btns: Vec<AnyElement> = Vec::new();
             for (show, id, icon, enabled, tip, cmd) in [
                 (
@@ -4565,6 +4726,55 @@ impl WorkspaceView {
                 .child(self.recovery_notice(notice, tk, window, cx))
                 .into_any_element(),
         )
+    }
+
+    /// Compact status bar for the focused pane's bottom-right cutout notch
+    /// (`Placement::status_bar == FocusedPaneBottomRightNotch`).
+    fn render_status_notch(
+        &self,
+        show_path: bool,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pane = self.active_pane();
+        let view = pane.read(cx);
+        let s = &view.state;
+        let (listed, chosen) = (s.listing_counts(), s.selection_counts());
+        let listing = listing_summary(&listed);
+        let selected = selection_summary(&chosen);
+        let home = self.at_home(cx);
+        let path = if home { "" } else { s.path() }.to_string();
+        let recovery = AppState::get(cx).recovery.notice();
+        let detail = tk.c(|t| t.text_tertiary);
+        let status_mono = lt
+            .status_bar
+            .mono
+            .then(|| crate::ui::layout::mono_font(lt, cx));
+        div()
+            .id("status-bar")
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(tk.px(12.))
+            .h(tk.px(lt.status_bar.height))
+            .text_size(tk.text_px(lt.status_bar.font_size))
+            .when_some(status_mono, |d, f| d.font_family(f))
+            .text_color(tk.c(|t| t.text_secondary))
+            .whitespace_nowrap()
+            .when(!home, |d| d.child(status_item(listing, detail)))
+            .children(selected.map(|sel| {
+                status_item(sel, detail)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.c(|t| t.accent))
+            }))
+            .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx)))
+            .when(show_path && !path.is_empty(), |d| {
+                d.child(status_path(&path, tk))
+            })
+            .into_any_element()
     }
 
     fn render_status(
@@ -4936,9 +5146,11 @@ impl WorkspaceView {
     /// The file area with the preview docked at its edge. While the preview
     /// is fullscreen its slot stays as an empty spacer, so the panes keep
     /// their size, and the preview itself is returned for the overlay.
+    #[allow(clippy::too_many_arguments)]
     fn render_preview_dock(
         &self,
         files: AnyElement,
+        single_tab_controls: Option<AnyElement>,
         settings: &Settings,
         tk: &Tokens,
         lt: &LayoutTokens,
@@ -4971,31 +5183,66 @@ impl WorkspaceView {
                 d.flex_none().w(size).h_full()
             }
         };
-        let slot = if lt.frame.is_some() {
-            div().size_full()
-        } else {
-            place(div())
-        };
-        let slot = slot
-            .id("preview-dock")
-            .test_support()
-            .when(!fullscreen, |d| d.child(self.preview.clone()));
-        // `.preview-island`: the layout's preview box.
-        let slot = layout::panel(slot, &lt.preview, lt.app.color, tk);
-        let slot = match &lt.frame {
-            Some(frame) => {
-                let text = FrameText {
-                    title: "Preview".into(),
-                    icon: Some(Picture::Image),
-                    grip: Some(PaneGrip::preview(cx.weak_entity())),
+        let slot = if let Some(cutout) = lt.cutout {
+            let preview_notch = (lt.placement.preview_header
+                == crate::domain::layout::PreviewHeaderPlace::TopLeftNotch
+                && !fullscreen)
+                .then(|| self.preview.read(cx).notch_header(tk))
+                .flatten();
+            let controls_notch = matches!(position, DockPosition::Right | DockPosition::Top)
+                .then_some(single_tab_controls)
+                .flatten();
+            let inner = div()
+                .id("preview-dock")
+                .test_support()
+                .size_full()
+                .when(!fullscreen, |d| d.child(self.preview.clone()))
+                .into_any_element();
+            let open = crate::ui::cutout::opening(
+                "preview-cutout",
+                cutout,
+                false,
+                lt.app.color,
+                crate::ui::cutout::OpeningNotches {
+                    top_left: preview_notch,
+                    top_right: controls_notch,
+                    bottom_right: None,
+                },
+                crate::ui::cutout::NotchHints {
+                    pad_x: 6.0,
                     ..Default::default()
-                };
-                place(layout::framed(slot, frame, text, tk, cx))
-                    .id("preview-box")
-                    .test_support()
-                    .into_any_element()
+                },
+                inner,
+                tk,
+            );
+            place(div().child(open)).into_any_element()
+        } else {
+            let slot = if lt.frame.is_some() {
+                div().size_full()
+            } else {
+                place(div())
+            };
+            let slot = slot
+                .id("preview-dock")
+                .test_support()
+                .when(!fullscreen, |d| d.child(self.preview.clone()));
+            // `.preview-island`: the layout's preview box.
+            let slot = layout::panel(slot, &lt.preview, lt.app.color, tk);
+            match &lt.frame {
+                Some(frame) => {
+                    let text = FrameText {
+                        title: "Preview".into(),
+                        icon: Some(Picture::Image),
+                        grip: Some(PaneGrip::preview(cx.weak_entity())),
+                        ..Default::default()
+                    };
+                    place(layout::framed(slot, frame, text, tk, cx))
+                        .id("preview-box")
+                        .test_support()
+                        .into_any_element()
+                }
+                None => slot.into_any_element(),
             }
-            None => slot.into_any_element(),
         };
         let files = if position.is_vertical() {
             div()
@@ -5008,12 +5255,24 @@ impl WorkspaceView {
         } else {
             files
         };
-        let row = div().flex().flex_1().min_h_0().min_w_0().gap(gap);
+        let row = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(lt.cutout.is_none(), |d| d.gap(gap));
         let row = self.pane_drop.record_dock_room(row);
+        let spacer = lt.cutout.map(|c| {
+            div()
+                .flex_none()
+                .when(position.is_vertical(), |d| d.h(gap).w_full())
+                .when(!position.is_vertical(), |d| d.w(gap).h_full())
+                .bg(theme::hsla(c.frame))
+        });
         let body = match position {
-            DockPosition::Right => row.child(files).child(slot),
-            DockPosition::Bottom => row.flex_col().child(files).child(slot),
-            DockPosition::Top => row.flex_col().child(slot).child(files),
+            DockPosition::Right => row.child(files).children(spacer).child(slot),
+            DockPosition::Bottom => row.flex_col().child(files).children(spacer).child(slot),
+            DockPosition::Top => row.flex_col().child(slot).children(spacer).child(files),
         };
         (body.into_any_element(), over)
     }
@@ -5115,6 +5374,41 @@ impl Render for WorkspaceView {
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
+        let mut tabs = match self.render_picker_header(&tk, window, cx) {
+            Some(header) => Some(header),
+            None => self.render_title_bar(&tk, window, cx),
+        };
+        let status_in_notch = lt.placement.status_bar
+            == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch
+            && lt.cutout.is_some();
+        let vw_css = f32::from(window.viewport_size().width) / tk.scale.max(0.01);
+        let mut notch_status = (status_in_notch
+            && settings.show_status_bar
+            && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some()))
+        .then(|| {
+            let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
+            self.render_status_notch(show_path, &tk, &lt, window, cx)
+        });
+        let single_tab_controls = (tabs.is_none()
+            && self.file_picker.is_none()
+            && lt.placement.single_tab_controls
+                == crate::domain::layout::SingleTabControlsPlace::TopRightNotch
+            && lt.cutout.is_some())
+        .then(|| crate::ui::window_chrome::controls(&tk, window, cx))
+        .flatten();
+        let preview_takes_controls = settings.show_preview_pane
+            && !self.preview.read(cx).is_fullscreen()
+            && matches!(
+                preview::dock_position(&settings, window),
+                DockPosition::Right | DockPosition::Top
+            );
+        let (preview_controls, mut pane_controls) = if preview_takes_controls {
+            (single_tab_controls, None)
+        } else {
+            (None, single_tab_controls)
+        };
+        let tr_pane = top_right_pane(&tab.root);
+        let owner_view = cx.entity().downgrade();
         let dialog_pane = self.dialog_pane(cx);
         let mut heads: HashMap<PaneId, PaneHead> = if split {
             pane_ids
@@ -5129,11 +5423,20 @@ impl Render for WorkspaceView {
                     // Its ring lies over the frame, from its outer edge.
                     let (stop, ring) =
                         self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
+                    let nav_el = navs.remove(id);
+                    let title_notch = if nav_el.is_none() {
+                        self.title_notch(*id, &owner_view, *id == active_id, &tk, &lt, cx)
+                    } else {
+                        None
+                    };
                     let head = PaneHead {
                         body: self.render_home(*id, &tk, &lt, window, cx),
                         section: Some(stop),
                         ring,
-                        nav: navs.remove(id),
+                        nav: nav_el,
+                        title_notch,
+                        controls: (*id == tr_pane).then(|| pane_controls.take()).flatten(),
+                        status: (*id == active_id).then(|| notch_status.take()).flatten(),
                         dialog: self
                             .overlay
                             .as_ref()
@@ -5205,19 +5508,33 @@ impl Render for WorkspaceView {
         // keeps them inline in each pane (#1699).
         let hoist = lt.hoists_miller && !split && !self.at_home(cx);
         for id in &pane_ids {
+            let active = *id == active_id;
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
+                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
+                    && self.titles_itself(*id, &lt, cx));
+            let has_bottom = status_in_notch
+                && settings.show_status_bar
+                && active
+                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
             self.panes[id].update(cx, |p, _| {
-                p.active = *id == active_id;
-                p.miller_hoisted = hoist && *id == active_id;
+                p.active = active;
+                p.miller_hoisted = hoist && active;
+                p.cutout_inline = lt.cutout.is_some();
+                p.cutout_has_top = has_top;
+                p.cutout_has_bottom = has_bottom;
             });
         }
-        let status = if settings.show_status_bar {
+        let status = if status_in_notch {
+            if settings.show_status_bar {
+                None
+            } else {
+                self.render_recovery_attention(&tk, window, cx)
+            }
+        } else if settings.show_status_bar {
             Some(self.render_status(&tk, &lt, window, cx))
         } else {
             self.render_recovery_attention(&tk, window, cx)
-        };
-        let tabs = match self.render_picker_header(&tk, window, cx) {
-            Some(header) => Some(header),
-            None => self.render_title_bar(&tk, window, cx),
         };
         let picker_footer = self.render_picker_footer(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
@@ -5260,8 +5577,18 @@ impl Render for WorkspaceView {
             (Some(stop), ring)
         };
         let title = self.pane_title(active_id, &lt, cx).filter(|_| !split);
-        let owner_view = cx.entity().downgrade();
         let first = (self.title_row(active_id, &owner_view, true, &tk, &lt, cx)).filter(|_| !split);
+        let lone_cutout = (!split).then_some(lt.cutout).flatten();
+        let (lone_nav_notch, nav_in_flow) = if lone_cutout.is_some()
+            && lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch
+        {
+            (
+                nav.or_else(|| self.title_notch(active_id, &owner_view, true, &tk, &lt, cx)),
+                None,
+            )
+        } else {
+            (None, nav)
+        };
         let pane = div()
             .id("explorer-pane")
             .test_support()
@@ -5274,15 +5601,23 @@ impl Render for WorkspaceView {
             .min_w_0()
             // Framed panels line up with the sidebar's instead.
             // Under a title nothing parts them from it.
-            .when(!split && lt.frame.is_none(), |d| {
+            .when(!split && lt.frame.is_none() && lone_cutout.is_none(), |d| {
                 d.border_1()
                     .border_color(transparent_black())
                     .when(title.is_some(), |d| d.border_t_0())
             })
             .children(section)
             .children(first)
-            .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().child(tree))
+            .children(nav_in_flow)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(tree),
+            )
             // An outline paints over the box's content.
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
@@ -5296,6 +5631,52 @@ impl Render for WorkspaceView {
         };
         let files = if split {
             files.child(pane)
+        } else if let Some(cutout) = lone_cutout {
+            let pane_ent = self.panes[&active_id].clone();
+            let inline = !self.at_home(cx) && pane_ent.read(cx).has_inline_left(cx);
+            let tl = lone_nav_notch;
+            let tr = pane_controls.take();
+            let br = notch_status.take();
+            let open = if inline {
+                let (tl_m, tr_m, br_m) = {
+                    let p = pane_ent.read(cx);
+                    (p.cutout_tl.clone(), p.cutout_tr.clone(), p.cutout_br.clone())
+                };
+                crate::ui::cutout::overlay_notches(
+                    "lone-pane-cutout",
+                    cutout,
+                    pane,
+                    crate::ui::cutout::OpeningNotches {
+                        top_left: tl,
+                        top_right: tr,
+                        bottom_right: br,
+                    },
+                    tl_m,
+                    tr_m,
+                    br_m,
+                    &tk,
+                )
+            } else {
+                crate::ui::cutout::opening(
+                    "lone-pane-cutout",
+                    cutout,
+                    true,
+                    lt.app.color,
+                    crate::ui::cutout::OpeningNotches {
+                        top_left: tl,
+                        top_right: tr,
+                        bottom_right: br,
+                    },
+                    crate::ui::cutout::NotchHints {
+                        pad_x: 6.0,
+                        ..Default::default()
+                    },
+                    pane,
+                    &tk,
+                )
+            };
+            let files = self.pane_drop.record(files, active_id, None, &tk);
+            files.child(open)
         } else {
             let whole = lt.panes.border.filter(|_| title.is_none());
             let files = self.pane_drop.record(files, active_id, whole, &tk);
@@ -5314,7 +5695,8 @@ impl Render for WorkspaceView {
             }
         }
         .into_any_element();
-        let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
+        let (body, fullscreen) =
+            self.render_preview_dock(files, preview_controls, &settings, &tk, &lt, window, cx);
         let body = div().flex().flex_col().flex_1().min_w_0().child(body);
         let body = match hoist {
             true => self.beside_miller_island(active_id, body, &settings, window, cx),
@@ -5324,8 +5706,26 @@ impl Render for WorkspaceView {
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).
+        let has_terminal = terminal.is_some();
+        let sidebar_gap = (sidebar_el.is_some() && lt.cutout.is_some()).then(|| {
+            let frame = lt.cutout.unwrap().frame;
+            div()
+                .flex_none()
+                .w(tk.px(lt.gap))
+                .h_full()
+                .bg(theme::hsla(frame))
+        });
         let radii = gpui_kit::component::window_corner_radii(window, cx);
+        let radii = match lt.cutout {
+            Some(c) if radii.top_left > px(0.) && !window.is_maximized() => {
+                Corners::all(tk.px(c.window_radius))
+            }
+            _ => radii,
+        };
         let backdrop = layout::body(&lt, radii);
+        let frame_drag = lt.cutout.is_some() && tabs.is_none();
+        let frame_move = window.use_keyed_state("frame-window-move", cx, |_, _| false);
+        let (f_down, f_up, f_out) = (frame_move.clone(), frame_move.clone(), frame_move.clone());
         div()
             .id("workspace")
             .rounded_tl(radii.top_left)
@@ -5484,38 +5884,93 @@ impl Render for WorkspaceView {
                 this.navigate_active_exact(&a.0, cx);
                 this.focus_active(w, cx);
             }))
-            .children(tabs)
-            // `.main-content`: the sidebar beside the panes; the terminal
-            // runs the window's full width under both, as in the WebView
-            // (`TerminalPanel` is a sibling of `.main-content`).
-            // `.main-content`: the layout's inset round the panels and its
-            // gap between them (Floating Islands: 8px, 6px at the sides).
-            // `.main-content` stacks above the terminal (`position:
-            // relative; z-index: 1` in `+page.svelte`), so its islands'
-            // shadows fall over the terminal island: this column lays the
-            // terminal out last but paints it first.
+            // Lay out `tabs` above the body, but in cutout layouts paint `tabs`
+            // after the body (`flex_col_reverse`) so the glass strip's curved
+            // corner wraps (`surface_radius`) draw cleanly over the frame's
+            // top corners.
             .child(
                 div()
                     .flex()
-                    .flex_col_reverse()
+                    .when(lt.cutout.is_some(), |d| d.flex_col_reverse())
+                    .when(lt.cutout.is_none(), |d| d.flex_col())
                     .flex_1()
                     .min_h_0()
-                    .children(terminal)
+                    .when(lt.cutout.is_none(), |d| d.children(tabs.take()))
                     .child(
                         div()
-                            .id("main-content")
-                            .test_support()
                             .flex()
+                            .flex_col_reverse()
                             .flex_1()
                             .min_h_0()
-                            .pt(tk.px(lt.inset[0]))
-                            .pr(tk.px(lt.inset[1]))
-                            .pb(tk.px(lt.inset[2]))
-                            .pl(tk.px(lt.inset[3]))
-                            .gap(tk.px(lt.gap))
-                            .children(sidebar_el)
-                            .child(body),
-                    ),
+                            .children(terminal)
+                            .child(
+                                div()
+                                    .id("main-content")
+                                    .test_support()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .map(|d| match lt.cutout {
+                                        Some(c) => d
+                                            .border_t(tk.px(lt.inset[0]))
+                                            .border_r(tk.px(lt.inset[1]))
+                                            .when(!has_terminal, |d| d.border_b(tk.px(lt.inset[2])))
+                                            .border_l(tk.px(lt.inset[3]))
+                                            .border_color(theme::hsla(c.frame)),
+                                        None => d
+                                            .pt(tk.px(lt.inset[0]))
+                                            .pr(tk.px(lt.inset[1]))
+                                            .pb(tk.px(lt.inset[2]))
+                                            .pl(tk.px(lt.inset[3]))
+                                            .gap(tk.px(lt.gap)),
+                                    })
+                                    // Dedicated top-border drag strip when the tab
+                                    // strip is hidden: never wraps panes, so file
+                                    // drags and marquee selection stay untouched.
+                                    .when(frame_drag, |d| {
+                                        d.child(
+                                            div()
+                                                .id("frame-drag-strip")
+                                                .absolute()
+                                                .top(-tk.px(lt.inset[0]))
+                                                .left_0()
+                                                .right_0()
+                                                .h(tk.px(lt.inset[0]))
+                                                .window_control_area(WindowControlArea::Drag)
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    move |_, window, cx| {
+                                                        let take = !window.default_prevented();
+                                                        f_down.update(cx, |m, _| *m = take);
+                                                    },
+                                                )
+                                                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                                                    f_up.update(cx, |m, _| *m = false);
+                                                })
+                                                .on_mouse_down_out(move |_, _, cx| {
+                                                    f_out.update(cx, |m, _| *m = false);
+                                                })
+                                                .on_mouse_move(
+                                                    move |e: &MouseMoveEvent, window, cx| {
+                                                        if e.pressed_button
+                                                            != Some(MouseButton::Left)
+                                                            || !*frame_move.read(cx)
+                                                        {
+                                                            return;
+                                                        }
+                                                        frame_move.update(cx, |m, _| *m = false);
+                                                        window.start_window_move();
+                                                    },
+                                                ),
+                                        )
+                                    })
+                                    .children(sidebar_el)
+                                    .children(sidebar_gap)
+                                    .child(body),
+                            ),
+                    )
+                    .when(lt.cutout.is_some(), |d| d.children(tabs)),
             )
             .children(picker_footer)
             .children(status)

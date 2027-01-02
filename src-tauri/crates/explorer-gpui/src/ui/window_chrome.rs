@@ -109,7 +109,13 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
             .flex()
             .flex_none()
             .h_full()
-            .items_start()
+            .map(|d| {
+                if lt.cutout.is_some() {
+                    d.items_end().pb(tk.px(2.))
+                } else {
+                    d.items_start()
+                }
+            })
             .ml(tk.px(CONTROLS_GAP))
             .when(tk.bevel.is_some(), |d| d.mr(tk.px(2.)))
             .children(specs.into_iter().map(|spec| {

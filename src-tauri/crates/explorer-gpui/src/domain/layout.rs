@@ -37,6 +37,7 @@ pub const DEFAULT_ID: &str = "default";
 pub const FLOATING_ISLANDS_ID: &str = "floating-islands";
 pub const TERMINAL_ID: &str = "terminal";
 pub const BEVEL_ID: &str = "bevel";
+pub const FRAME_ID: &str = "frame";
 
 /// A saved or `@extends` layout id as it is called now: Terminal replaced
 /// Hairline Ledger (#2362).
@@ -55,14 +56,16 @@ pub enum Base {
     FloatingIslands,
     Terminal,
     Bevel,
+    Frame,
 }
 
 impl Base {
-    pub const ALL: [Base; 4] = [
+    pub const ALL: [Base; 5] = [
         Base::Default,
         Base::FloatingIslands,
         Base::Terminal,
         Base::Bevel,
+        Base::Frame,
     ];
 
     pub fn id(self) -> &'static str {
@@ -71,6 +74,7 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_ID,
             Base::Terminal => TERMINAL_ID,
             Base::Bevel => BEVEL_ID,
+            Base::Frame => FRAME_ID,
         }
     }
 
@@ -90,6 +94,7 @@ impl Base {
             Base::FloatingIslands => FLOATING_ISLANDS_CSS,
             Base::Terminal => TERMINAL_CSS,
             Base::Bevel => BEVEL_CSS,
+            Base::Frame => FRAME_CSS,
         }
     }
 }
@@ -101,6 +106,7 @@ const FLOATING_ISLANDS_CSS: &str =
     include_str!("../../../../../src/lib/layouts/floating-islands.css");
 const TERMINAL_CSS: &str = include_str!("../../../../../src/lib/layouts/terminal.css");
 const BEVEL_CSS: &str = include_str!("../../../../../src/lib/layouts/bevel.css");
+const FRAME_CSS: &str = include_str!("../../../../../src/lib/layouts/frame.css");
 const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
 
 /// The WebView's user-layout limit (`config::list_layouts`).
@@ -126,7 +132,7 @@ pub struct LayoutCatalog {
     /// The built-in sheets in cascade order, each with the one base it loads
     /// for. `None`: a startup sheet, scoped by its base attribute and always
     /// loaded (Default's and Floating Islands').
-    sheets: [(Option<Base>, Vec<Rule>); 5],
+    sheets: [(Option<Base>, Vec<Rule>); 6],
     compact: Vec<Rule>,
 }
 
@@ -222,6 +228,7 @@ impl LayoutCatalog {
                 (None, FLOATING_ISLANDS_CSS),
                 (Some(Base::Terminal), TERMINAL_CSS),
                 (Some(Base::Bevel), BEVEL_CSS),
+                (Some(Base::Frame), FRAME_CSS),
             ]
             .map(|(base, css)| (base, layout_css::parse(css))),
             compact: layout_css::parse(COMPACT_CSS),
@@ -657,6 +664,10 @@ pub struct LayoutTokens {
     /// The panels' frames, where the layout draws them with their titles in
     /// the border (Terminal, `--layout-frame*`).
     pub frame: Option<Frame>,
+    /// Cutout openings and glass tab strip (`--layout-cutout-*`, Frame, #2628).
+    pub cutout: Option<Cutout>,
+    /// Where chrome elements sit (`--layout-place-*`, #2655).
+    pub placement: Placement,
     /// The icons the layout suggests while Icon Theme follows the colour
     /// theme (Terminal: Minimal's outlines, in the text colour).
     pub icons: Option<LayoutIcons>,
@@ -672,6 +683,114 @@ pub struct LayoutTokens {
     /// What shows under the window body: the wallpaper and the theme's
     /// animation (AUD-1).
     pub backdrop: Backdrop,
+}
+
+/// Where a pane's address bar sits (`--layout-place-address-bar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AddressBarPlace {
+    #[default]
+    TopRow,
+    TopLeftNotch,
+}
+
+/// Where a pane's folder title sits when the address bar is hidden
+/// (`--layout-place-pane-title`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaneTitlePlace {
+    #[default]
+    Edge,
+    TopLeftNotch,
+}
+
+/// Where the preview pane's name and type badge sit
+/// (`--layout-place-preview-header`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewHeaderPlace {
+    #[default]
+    Inside,
+    TopLeftNotch,
+}
+
+/// Where the window's status bar sits (`--layout-place-status-bar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarPlace {
+    #[default]
+    BottomRow,
+    FocusedPaneBottomRightNotch,
+}
+
+/// Where window controls sit when only one tab is open
+/// (`--layout-place-single-tab-controls`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SingleTabControlsPlace {
+    #[default]
+    HoldTitleRow,
+    TopRightNotch,
+}
+
+/// How far the glass tab strip runs when window controls are off
+/// (`--layout-tab-strip-extent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabStripExtent {
+    #[default]
+    FullWidth,
+    TightWhenNoControls,
+}
+
+/// Data-driven chrome placement options resolved from `--layout-place-*` (#2655).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Placement {
+    pub address_bar: AddressBarPlace,
+    pub pane_title: PaneTitlePlace,
+    pub preview_header: PreviewHeaderPlace,
+    pub status_bar: StatusBarPlace,
+    pub single_tab_controls: SingleTabControlsPlace,
+    pub tab_strip_extent: TabStripExtent,
+}
+
+/// Cutout openings and glass tab strip parameters (`--layout-cutout-*`, #2628).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cutout {
+    pub frame: Rgba,
+    pub fill_focused: Rgba,
+    pub fill_unfocused: Rgba,
+    pub edge: Rgba,
+    pub edge_width: f32,
+    pub shadow: Rgba,
+    pub shadow_blur: f32,
+    pub shadow_dy: f32,
+    pub window_radius: f32,
+    pub surface_radius: f32,
+    pub opening_radius: f32,
+    pub notch_outer_radius: f32,
+    pub notch_inner_radius: f32,
+    pub notch_height: f32,
+    pub status_notch_height: f32,
+    pub tab_raise: f32,
+    pub tab_radius: f32,
+    pub tab_fillet: f32,
+    pub strip_fill: Rgba,
+}
+
+impl Cutout {
+    pub fn radii(&self) -> crate::domain::cutout_shape::OpeningRadii {
+        crate::domain::cutout_shape::OpeningRadii {
+            opening: self.opening_radius,
+            notch_outer: self.notch_outer_radius,
+            notch_inner: self.notch_inner_radius,
+        }
+    }
+
+    pub fn paint(&self) -> crate::domain::cutout_shape::OpeningPaint {
+        crate::domain::cutout_shape::OpeningPaint {
+            frame: self.frame,
+            edge: self.edge,
+            edge_width: self.edge_width,
+            shadow: self.shadow,
+            shadow_blur: self.shadow_blur,
+            shadow_dy: self.shadow_dy,
+        }
+    }
 }
 
 /// A panel's 1px frame with the panel's title set in its top edge
@@ -836,6 +955,9 @@ pub struct AddressBar {
     /// `box-shadow: inset 0 1px 0 <colour>` (`--address-bar-highlight`);
     /// `None` where a layout sets another shadow or none (Terminal).
     pub highlight: Option<Rgba>,
+    /// Current folder crumb draws as an accent pill in the focused pane and
+    /// bold text in unfocused panes (`--layout-crumb-active-pill: focused`).
+    pub active_crumb_pill: bool,
 }
 
 /// Details column header styling (`[data-region="column-header"]`).
@@ -937,6 +1059,8 @@ pub struct SplitGrip {
     pub girth: f32,
     pub len: f32,
     pub drag_len: f32,
+    /// Draw four centred dots instead of a solid capsule (`--layout-split-grip-style: dots`).
+    pub dots: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1967,6 +2091,9 @@ impl LayoutTokens {
                     }
                     _ => None,
                 },
+                active_crumb_pill: r
+                    .var("layout-crumb-active-pill")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("focused")),
             }
         };
         let column_header = {
@@ -2195,13 +2322,82 @@ impl LayoutTokens {
                     girth,
                     len,
                     drag_len,
+                    dots: r
+                        .var("layout-split-grip-style")
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("dots")),
                 }),
             }
+        };
+        let cutout = r.var_color("layout-cutout-frame").map(|frame_color| Cutout {
+            frame: frame_color,
+            fill_focused: r
+                .var_color("layout-cutout-fill-focused")
+                .unwrap_or(base_color),
+            fill_unfocused: r
+                .var_color("layout-cutout-fill-unfocused")
+                .unwrap_or(base_color),
+            edge: r.var_color("layout-cutout-edge").unwrap_or(CLEAR),
+            edge_width: r.var_px("layout-cutout-edge-width").unwrap_or(1.5),
+            shadow: r.var_color("layout-cutout-shadow").unwrap_or(CLEAR),
+            shadow_blur: r.var_px("layout-cutout-shadow-blur").unwrap_or(14.0),
+            shadow_dy: r.var_px("layout-cutout-shadow-dy").unwrap_or(2.0),
+            window_radius: r.var_px("layout-cutout-window-radius").unwrap_or(22.0),
+            surface_radius: r.var_px("layout-cutout-surface-radius").unwrap_or(16.0),
+            opening_radius: r.var_px("layout-cutout-opening-radius").unwrap_or(16.0),
+            notch_outer_radius: r.var_px("layout-cutout-notch-outer-radius").unwrap_or(12.0),
+            notch_inner_radius: r.var_px("layout-cutout-notch-inner-radius").unwrap_or(15.0),
+            notch_height: r.var_px("layout-cutout-notch-height").unwrap_or(38.0),
+            status_notch_height: r
+                .var_px("layout-cutout-status-notch-height")
+                .unwrap_or(32.0),
+            tab_raise: r.var_px("layout-cutout-tab-raise").unwrap_or(5.0),
+            tab_radius: r.var_px("layout-cutout-tab-radius").unwrap_or(14.0),
+            tab_fillet: r.var_px("layout-cutout-tab-fillet").unwrap_or(16.0),
+            strip_fill: r
+                .var_color("layout-cutout-strip-fill")
+                .unwrap_or(frame_color),
+        });
+        let var_eq = |name: &str, want: &str| {
+            r.var(name)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
+        };
+        let placement = Placement {
+            address_bar: if var_eq("layout-place-address-bar", "notch") {
+                AddressBarPlace::TopLeftNotch
+            } else {
+                AddressBarPlace::TopRow
+            },
+            pane_title: if var_eq("layout-place-pane-title", "notch") {
+                PaneTitlePlace::TopLeftNotch
+            } else {
+                PaneTitlePlace::Edge
+            },
+            preview_header: if var_eq("layout-place-preview-header", "notch") {
+                PreviewHeaderPlace::TopLeftNotch
+            } else {
+                PreviewHeaderPlace::Inside
+            },
+            status_bar: if var_eq("layout-place-status-bar", "notch") {
+                StatusBarPlace::FocusedPaneBottomRightNotch
+            } else {
+                StatusBarPlace::BottomRow
+            },
+            single_tab_controls: if var_eq("layout-place-single-tab-controls", "notch") {
+                SingleTabControlsPlace::TopRightNotch
+            } else {
+                SingleTabControlsPlace::HoldTitleRow
+            },
+            tab_strip_extent: if var_eq("layout-tab-strip-extent", "tight") {
+                TabStripExtent::TightWhenNoControls
+            } else {
+                TabStripExtent::FullWidth
+            },
         };
         let title_raise = r.var_px("layout-title-raise").unwrap_or(0.0);
         let title_raise = title_raise.clamp(0.0, 24.0);
         // A raised title stands on its pane's box.
         let flat_split = frame.is_none()
+            && cutout.is_none()
             && title_raise <= 0.0
             && [&split_pane, &split_active, &split_hover]
                 .iter()
@@ -2210,10 +2406,14 @@ impl LayoutTokens {
             id: def.id.clone(),
             base: def.base,
             gap: r.px(&[MAIN], "gap").unwrap_or(0.0),
-            pane_divider: match (islands, flat_split) {
-                (true, _) => 8.0,
-                (false, true) => 0.0,
-                (false, false) => 6.0,
+            pane_divider: if cutout.is_some() {
+                r.var_px("pane-divider-size").unwrap_or(16.0)
+            } else {
+                match (islands, flat_split) {
+                    (true, _) => 8.0,
+                    (false, true) => 0.0,
+                    (false, false) => 6.0,
+                }
             },
             flat_split,
             inset,
@@ -2252,6 +2452,8 @@ impl LayoutTokens {
                 .unwrap_or(32.0)
                 .clamp(20.0, 64.0),
             frame,
+            cutout,
+            placement,
             icons,
             chrome_mono,
             text_mono,
@@ -2680,6 +2882,7 @@ mod tests {
                 girth: 3.0,
                 len: 24.0,
                 drag_len: 48.0,
+                dots: false,
             })
         );
         // The terminal counter-zooms (#419): its outline and shadows stay
@@ -3433,5 +3636,93 @@ mod tests {
         assert_eq!(dark.highlight, Some(Rgba(255, 255, 255, 10)));
         let terminal = tokens_premium(TERMINAL_ID, "light", true).address_bar;
         assert_eq!(terminal.highlight, None);
+    }
+
+    #[test]
+    fn frame_resolves_cutout_tokens_placement_compact_and_user_extends() {
+        let light = tokens(FRAME_ID, "light", CTX);
+        assert_eq!(light.base, Base::Frame);
+        assert!(!light.flat_split);
+        assert_eq!(light.gap, 14.0);
+        assert_eq!(light.pane_divider, 16.0);
+        assert_eq!(light.inset, [14.0; 4]);
+        assert!(light.address_bar.active_crumb_pill);
+        assert!(light.split_divider.grip.as_ref().is_some_and(|g| g.dots));
+        assert_eq!(light.placement.address_bar, AddressBarPlace::TopLeftNotch);
+        assert_eq!(light.placement.pane_title, PaneTitlePlace::TopLeftNotch);
+        assert_eq!(
+            light.placement.preview_header,
+            PreviewHeaderPlace::TopLeftNotch
+        );
+        assert_eq!(
+            light.placement.status_bar,
+            StatusBarPlace::FocusedPaneBottomRightNotch
+        );
+        assert_eq!(
+            light.placement.single_tab_controls,
+            SingleTabControlsPlace::TopRightNotch
+        );
+        assert_eq!(
+            light.placement.tab_strip_extent,
+            TabStripExtent::TightWhenNoControls
+        );
+        let c = light.cutout.expect("frame sets cutout tokens");
+        assert_eq!(c.frame.3, 255, "frame surface is solid");
+        assert_eq!(c.opening_radius, 16.0);
+        assert_eq!(c.notch_outer_radius, 12.0);
+        assert_eq!(c.notch_inner_radius, 15.0);
+        assert_eq!(c.notch_height, 38.0);
+        assert_eq!(c.status_notch_height, 32.0);
+        assert_eq!(c.edge_width, 1.5);
+        assert!(c.edge.3 > 0);
+        assert!(c.shadow.3 > 0);
+
+        // Dark theme derives dark solid frame and distinct focused/unfocused fills.
+        let dark = tokens(FRAME_ID, "dark", CTX);
+        let dc = dark.cutout.expect("dark cutout");
+        assert_eq!(dc.frame.3, 255);
+        assert!(dc.frame.0 < 80, "dark frame should be dark: {:?}", dc.frame);
+        assert_ne!(dc.fill_focused, dc.fill_unfocused);
+
+        // Compact density tightens notches and radii.
+        let compact_ctx = Context::opaque(true, 1.0, true);
+        let compact = tokens(FRAME_ID, "light", compact_ctx);
+        let cc = compact.cutout.expect("compact cutout");
+        assert_eq!(cc.notch_height, 32.0);
+        assert_eq!(cc.status_notch_height, 26.0);
+        assert_eq!(cc.opening_radius, 12.0);
+
+        // Translucent material makes openings see-through while frame stays solid.
+        let mat_ctx = Context {
+            material: Some(Material::Vibrancy),
+            ..CTX
+        };
+        let mat = tokens(FRAME_ID, "light", mat_ctx);
+        let mc = mat.cutout.expect("material cutout");
+        assert_eq!(mc.frame.3, 255, "frame stays solid under material");
+        assert!(mc.fill_focused.3 < 255, "focused glass is translucent");
+        assert!(
+            mc.fill_unfocused.3 < mc.fill_focused.3,
+            "focused glass is more solid than unfocused"
+        );
+        assert!(mc.strip_fill.3 < 255, "tab strip is translucent glass");
+
+        // User layout with @extends frame inherits Frame's cutout and placement.
+        let user_css = "/*\n * @name Wide Frame\n * @extends frame\n */\n:root { --layout-gap: 20px; }\n";
+        let cat = LayoutCatalog::new(&[("wide-frame.css".into(), user_css.into())]);
+        let themes = crate::domain::theme::ThemeCatalog::new(&[]);
+        let def = themes.resolve("light", false);
+        let lookup = |n: &str| themes.lookup_for(def, n, true);
+        let vars = ThemeVars {
+            id: &def.id,
+            dark: def.dark,
+            premium: true,
+            lookup: &lookup,
+        };
+        let user = LayoutTokens::resolve(&cat, "wide-frame.css", &vars, CTX, NO_BACKDROP);
+        assert_eq!(user.base, Base::Frame);
+        assert_eq!(user.gap, 20.0);
+        assert!(user.cutout.is_some());
+        assert_eq!(user.placement.status_bar, StatusBarPlace::FocusedPaneBottomRightNotch);
     }
 }

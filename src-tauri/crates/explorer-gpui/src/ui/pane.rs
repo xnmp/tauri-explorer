@@ -463,6 +463,15 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by the workspace).
     pub(crate) miller_hoisted: bool,
+    /// Cutout layout inline-panel coordination: when true, `PaneView` wraps its
+    /// own file list in a cutout opening beside inline Miller/SCM openings and
+    /// reads notch bounds measured by the workspace's overlaid notch chrome.
+    pub(crate) cutout_inline: bool,
+    pub(crate) cutout_has_top: bool,
+    pub(crate) cutout_has_bottom: bool,
+    pub(crate) cutout_tl: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) cutout_tr: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) cutout_br: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// The SCM panel's separator (`ScmPanel.svelte`).
     scm_resize: inline_panel::PanelResize,
     /// In-flight declarative `entryLineage` query for the current folder (#1431).
@@ -828,6 +837,12 @@ impl PaneView {
             active: false,
             layout: None,
             miller_hoisted: false,
+            cutout_inline: false,
+            cutout_has_top: false,
+            cutout_has_bottom: false,
+            cutout_tl: std::rc::Rc::default(),
+            cutout_tr: std::rc::Rc::default(),
+            cutout_br: std::rc::Rc::default(),
             scm_resize: inline_panel::PanelResize::new(cx),
             lineage_task: None,
             miller_ring: None,
@@ -6028,6 +6043,12 @@ impl PaneView {
             || (self.state.is_empty() && self.state.edit.is_none() && !self.state.shows_file_view())
     }
 
+    /// True when this pane renders inline Miller columns or an inline SCM panel
+    /// to the left of its file list.
+    pub(crate) fn has_inline_left(&self, cx: &App) -> bool {
+        (!self.miller_hoisted && !self.miller_specs(cx).is_empty()) || self.scm_panel(cx).is_some()
+    }
+
     /// The column header's fill, while one runs along the pane's whole top:
     /// not beside Miller columns or the SCM panel.
     pub(super) fn header_fill(&self, cx: &App) -> Option<crate::domain::theme::Rgba> {
@@ -6670,11 +6691,14 @@ fn name_rgba(
     t: &crate::domain::theme::ThemeTokens,
 ) -> crate::domain::theme::Rgba {
     if selected {
-        let ink = sel_ink.unwrap_or(t.text_primary);
+        if let Some(ink) = sel_ink {
+            return ink;
+        }
+        let ink = t.text_primary;
         return match texts.git {
-            Some(git) if git.dimmed => sel_ink.unwrap_or_else(|| t.selected_muted()),
+            Some(git) if git.dimmed => t.selected_muted(),
             Some(git) => t.selected_git_color(git.tone, ink),
-            None if texts.ghost().quiet_name => sel_ink.unwrap_or_else(|| t.selected_muted()),
+            None if texts.ghost().quiet_name => t.selected_muted(),
             None => ink,
         };
     }
@@ -6736,7 +6760,7 @@ fn git_chip(
     let letter = git.letter?;
     let tone = tk.t.git_color(git.tone);
     let text_tone = if selected {
-        tk.t.selected_git_color(git.tone, sel_ink.unwrap_or(tk.t.text_primary))
+        sel_ink.unwrap_or_else(|| tk.t.selected_git_color(git.tone, tk.t.text_primary))
     } else {
         tone
     };
@@ -7217,6 +7241,84 @@ impl PaneView {
                 .child(panel);
             self.with_panel_handle(wrap, Panel::Scm, ScmResize, &tk, &lt, window, cx)
         });
+        if let Some(lt) = self.layout.clone() {
+            if let Some(cutout) = lt.cutout {
+                if self.cutout_inline && (miller.is_some() || scm.is_some()) {
+                    let inline_left_w = widths.miller.unwrap_or(0.0) + widths.scm.unwrap_or(0.0);
+                    let top_band = self.cutout_has_top.then_some(tk.px(cutout.notch_height));
+                    let wrap_left = |el: AnyElement| {
+                        div()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .when_some(top_band, |d, h| {
+                                d.border_t(h).border_color(crate::ui::theme::hsla(cutout.frame))
+                            })
+                            .child(div().flex().flex_col().flex_1().min_h_0().child(el))
+                            .into_any_element()
+                    };
+                    let tl_w_hint = self.cutout_tl.get().map(|b| {
+                        (f32::from(b.size.width) / tk.scale + 6.0 - inline_left_w).max(0.0)
+                    });
+                    let has_main_top = self.cutout_tr.get().is_some()
+                        || tl_w_hint.is_none_or(|w| w > 0.5) && self.cutout_has_top;
+                    let scm_open = scm.map(|s| {
+                        let open = crate::ui::cutout::opening(
+                            SharedString::from(format!("scm-cutout-{}", self.id)),
+                            cutout,
+                            false,
+                            lt.app.color,
+                            Default::default(),
+                            Default::default(),
+                            s.into_any_element(),
+                            &tk,
+                        );
+                        wrap_left(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .size_full()
+                                .border_r(tk.px(10.))
+                                .border_color(crate::ui::theme::hsla(cutout.frame))
+                                .child(open)
+                                .into_any_element(),
+                        )
+                    });
+                    let main_open = crate::ui::cutout::opening(
+                        SharedString::from(format!("pane-main-cutout-{}", self.id)),
+                        cutout,
+                        self.active,
+                        lt.app.color,
+                        Default::default(),
+                        crate::ui::cutout::NotchHints {
+                            tl_override: Some(self.cutout_tl.clone()),
+                            top_left_offset_x: inline_left_w,
+                            tr_override: Some(self.cutout_tr.clone()),
+                            br_override: Some(self.cutout_br.clone()),
+                            reserve_top: has_main_top,
+                            reserve_bottom: self.cutout_has_bottom,
+                            pad_x: 6.0,
+                        },
+                        main,
+                        &tk,
+                    );
+                    return div()
+                        .size_full()
+                        .flex()
+                        .children(miller.map(wrap_left))
+                        .children(scm_open)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .child(main_open),
+                        );
+                }
+            }
+        }
         div()
             .size_full()
             .flex()

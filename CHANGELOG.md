@@ -2,6 +2,15 @@
 
 All notable changes to Tauri Explorer.
 
+## Unreleased
+
+### Added
+
+- Saved pane layouts have a **Layouts** section in the sidebar: click one to open it in a new
+  tab, right-click it to rename or delete it. **Save Pane Layout…** and **Load Pane Layout…**
+  are in the command palette; they were called Workspaces, and loading one replaced your
+  tabs (#2656).
+
 ## v0.62.1 — 2027-01-03
 
 File icons in your theme's colours, and arrow keys that go through a folder's files whatever

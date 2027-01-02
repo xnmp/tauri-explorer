@@ -1800,19 +1800,20 @@ fn a_split_tab_names_each_pane_and_follows_focus(cx: &mut TestAppContext) {
 /// `pane-tabs.spec.ts` "a multi-pane tab can be renamed and reopened from
 /// the command palette": a double click turns the title into a field,
 /// Enter names the tab and saves the layout as a workspace, and
-/// "Workspaces: Open..." brings the two-pane layout back with its name.
+/// "Load Pane Layout..." brings the two-pane layout back with its name, in a
+/// tab beside the one on screen.
 #[gpui_kit::test]
 fn a_split_tab_renames_and_reopens_as_a_workspace(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200.);
     let palette_lists_workspaces = |cx: &mut TestAppContext| {
         run(cx, &fx, CommandId::CommandPalette);
-        cx.update_window(fx.handle, |_, w, cx| w.input("Workspaces", cx))
+        cx.update_window(fx.handle, |_, w, cx| w.input("Load Pane Layout", cx))
             .unwrap();
         settle(cx, &fx);
         let labels = cx.read_entity(&fx.ws, |ws, cx| {
             ws.picker().expect("the palette").read(cx).item_labels()
         });
-        labels.iter().any(|l| l == "Workspaces: Open...")
+        labels.iter().any(|l| l == "Load Pane Layout...")
     };
     assert!(!palette_lists_workspaces(cx), "no workspace saved yet");
     keys(cx, &fx, "escape");
@@ -1845,7 +1846,8 @@ fn a_split_tab_renames_and_reopens_as_a_workspace(cx: &mut TestAppContext) {
     assert_eq!(picker.read_with(cx, |p, _| p.labels()), ["My Workspace"]);
     keys(cx, &fx, "enter");
     assert_eq!(pane_count(cx, &fx), 2, "the two-pane layout is back");
-    assert_eq!(tab_texts(cx, &fx, 0), ["My Workspace"], "with its name");
+    assert_eq!(tab_ids(cx, &fx).len(), 2, "the tab on screen stays");
+    assert_eq!(tab_texts(cx, &fx, 1), ["My Workspace"], "with its name");
     let paths: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
         ws.workspace()
             .active_tab()
@@ -1944,11 +1946,11 @@ fn the_workspaces_close_button_takes_a_buttons_normal_line_height(cx: &mut TestA
     );
 }
 
-/// `WorkspaceDialog.svelte`: "Workspaces: Manage..." lists the saved
-/// layouts; "+ Save Current Layout" saves this window's tabs under a typed
+/// `WorkspaceDialog.svelte`: "Manage Pane Layouts..." lists the saved
+/// layouts; "+ Save Current Layout" saves the active tab under a typed
 /// name (the same name updates it), the pencil renames a row, the cross
 /// deletes it, Escape steps back from a rename to the list and then closes,
-/// and clicking a row brings its layout back.
+/// and clicking a row opens it. "Save Pane Layout..." is the name field alone.
 #[gpui_kit::test]
 fn the_workspaces_dialog_saves_renames_deletes_and_restores(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200.);
@@ -1958,11 +1960,18 @@ fn the_workspaces_dialog_saves_renames_deletes_and_restores(cx: &mut TestAppCont
     assert!(open(cx), "Manage... opens the dialog");
     assert!(texts_under(cx, &fx, "workspaces-dialog")
         .iter()
-        .any(|t| t == "No saved workspaces yet"));
+        .any(|t| t == "No saved layouts yet"));
     keys(cx, &fx, "escape");
     assert!(!open(cx));
     run(cx, &fx, CommandId::SaveWorkspace);
-    assert!(open(cx), "Save Current Layout opens the dialog");
+    keys(cx, &fx, "escape");
+    assert!(!open(cx), "Escape leaves the name field and the dialog");
+    run(cx, &fx, CommandId::SaveWorkspace);
+    cx.update_window(fx.handle, |_, w, cx| w.input("Docs", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert!(!open(cx), "saved, and done");
+    run(cx, &fx, CommandId::ManageWorkspaces);
     let save_as = |cx: &mut TestAppContext, name: &str| {
         click(cx, &fx, "workspace-save-new");
         assert!(
@@ -2032,7 +2041,59 @@ fn the_workspaces_dialog_saves_renames_deletes_and_restores(cx: &mut TestAppCont
     click(cx, &fx, ("workspace-info", 0usize));
     assert!(!open(cx));
     assert_eq!(pane_count(cx, &fx), 2, "the saved layout is back");
-    assert_eq!(tab_texts(cx, &fx, 0), ["Pictures", "Documents"]);
+    assert_eq!(tab_texts(cx, &fx, 1), ["Pictures and Documents"]);
+}
+
+/// Right-clicks the sidebar's row `row` and picks its menu's item `ix`.
+fn pick_in_sidebar(cx: &mut TestAppContext, fx: &Fixture, row: &'static str, ix: usize) {
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(row, cx))
+        .unwrap();
+    settle(cx, fx);
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(ix, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// #2656: saved layouts are listed in the sidebar once there is one, each
+/// opened by a click and renamed or deleted from its menu; a narrow sidebar
+/// has them in a card.
+#[gpui_kit::test]
+fn saved_layouts_are_in_the_sidebar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    let section = |cx: &mut TestAppContext| find(cx, &fx, "side-section-Layouts").is_some();
+    split_pictures_documents(cx, &fx);
+    assert!(!section(cx), "none saved, no section");
+    run(cx, &fx, CommandId::SaveWorkspace);
+    cx.update_window(fx.handle, |_, w, cx| w.input("Docs", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert_eq!(texts_under(cx, &fx, "side-Layouts-0"), ["Docs"]);
+
+    run(cx, &fx, CommandId::ToggleDualPane);
+    click(cx, &fx, "side-Layouts-0");
+    assert_eq!(tab_ids(cx, &fx).len(), 2);
+    assert_eq!(pane_count(cx, &fx), 2);
+    assert_eq!(tab_texts(cx, &fx, 1), ["Docs"]);
+
+    pick_in_sidebar(cx, &fx, "side-Layouts-0", 1);
+    keys(cx, &fx, "ctrl-a");
+    cx.update_window(fx.handle, |_, w, cx| w.input("Reading", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert_eq!(texts_under(cx, &fx, "side-Layouts-0"), ["Reading"]);
+
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.set_sidebar_mode(explorer_gpui::domain::sidebar_mode::SidebarMode::Icons)
+        })
+    });
+    settle(cx, &fx);
+    click(cx, &fx, "side-Layouts-0");
+    settle(cx, &fx);
+    assert_eq!(texts_under(cx, &fx, "side-Card-0"), ["Reading"]);
+    pick_in_sidebar(cx, &fx, "side-Card-0", 2);
+    assert!(!section(cx), "the last one gone");
+    assert!(find(cx, &fx, "sidebar-card").is_none());
 }
 
 /// `pane-tabs.spec.ts` "single-pane tabs cannot be renamed by double-click";

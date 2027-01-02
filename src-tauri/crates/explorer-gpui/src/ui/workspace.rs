@@ -345,7 +345,7 @@ pub struct WorkspaceView {
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The bookmark folder being named (#2426).
-    pub(crate) sidebar_rename: Option<sidebar::FolderRename>,
+    pub(crate) sidebar_rename: Option<sidebar::Rename>,
     /// The narrow sidebar's open card.
     pub(crate) sidebar_card: sidebar::Cards,
     /// The sidebar's resize handle: its drag, hover delay and focus.
@@ -1908,9 +1908,8 @@ impl WorkspaceView {
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
             OpenWorkspace => self.open_workspace_picker(window, cx),
-            // `workspace.open` and `workspace.saveQuick` both open the
-            // dialog on its list.
-            ManageWorkspaces | SaveWorkspace => self.open_workspaces(window, cx),
+            ManageWorkspaces => self.open_workspaces(false, window, cx),
+            SaveWorkspace => self.open_workspaces(true, window, cx),
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -2242,8 +2241,8 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// "Workspaces: Open..." (`workspace.openNamed`): a second menu listing
-    /// the saved workspaces; picking one restores its layout.
+    /// "Load Pane Layout..." (`workspace.openNamed`): a second menu listing
+    /// the saved layouts; picking one opens it.
     fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = AppState::get(cx)
             .store
@@ -2253,47 +2252,39 @@ impl WorkspaceView {
             .collect();
         self.open_option_picker(
             OptionPurpose::Workspace,
-            "Open workspace",
+            "Load pane layout",
             options,
             window,
             cx,
         );
     }
 
-    /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
-    /// tabs become the workspace's.
-    pub(crate) fn restore_workspace(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(saved) = AppState::get(cx)
-            .store
-            .workspaces
-            .iter()
-            .find(|w| w.id == id)
-            .map(|w| w.state.clone())
-        else {
+    /// Opens the saved layout `id` beside the active tab (#2656), or in the
+    /// place of a home screen. Its tab, if it is a split, has its name.
+    pub(crate) fn open_layout(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let layouts = &AppState::get(cx).store.workspaces;
+        let Some(layout) = layouts.iter().find(|w| w.id == id).cloned() else {
             return;
         };
-        self.replace_tabs(saved, window, cx);
-    }
-
-    /// Replaces every tab with `saved`'s (the old panes are released; a
-    /// closed pane of a replaced tab can no longer come back).
-    fn replace_tabs(&mut self, saved: SavedWindow, window: &mut Window, cx: &mut Context<Self>) {
-        if saved.tabs.is_empty() {
-            return;
-        }
+        self.finish_closing(window, cx);
         self.close_filter(cx);
         self.end_address_edit(window, cx);
-        let old = self.model.all_panes();
-        self.apply_saved_window(saved, window, cx);
-        self.remove_pane_entities(&old, cx);
-        // Tab ids restart with the new tabs: old records would name them.
-        self.closed_panes.clear();
-        self.tabs.clear_reveal();
+        let home = self.home_alone(cx).then(|| self.model.active_tab().id);
+        let first = self.model.active_index() + 1;
+        let single = layout.state.tabs.len() == 1;
+        for (i, tab) in layout.state.tabs.into_iter().enumerate() {
+            let (root, active, own) = self.materialize_saved_tab(tab, &[], true, window, cx);
+            let split = crate::domain::titlebar::can_rename_tab(root.panes().len());
+            let name = if single && split {
+                Some(layout.name.clone())
+            } else {
+                own
+            };
+            self.model.insert_tab_at(first + i, root, active);
+            self.model.set_tab_name(first + i, name);
+        }
+        self.model.activate_tab(first + layout.state.active_tab);
+        self.close_home_tab(home, window, cx);
         self.focus_active(window, cx);
         self.persist_session(cx);
         cx.notify();
@@ -2352,7 +2343,7 @@ impl WorkspaceView {
                 });
                 AppState::set_folder_tile_size(cx, &folder, size);
             }
-            OptionPurpose::Workspace => self.restore_workspace(id, window, cx),
+            OptionPurpose::Workspace => self.open_layout(id, window, cx),
         }
     }
 
@@ -2514,9 +2505,10 @@ impl WorkspaceView {
         view
     }
 
-    fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The saved layouts, or only the form that saves one.
+    fn open_workspaces(&mut self, saving: bool, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        let new = |w: &mut Window, cx: &mut Context<_>| WorkspacesView::new(me, w, cx);
+        let new = |w: &mut Window, cx: &mut Context<_>| WorkspacesView::new(me, saving, w, cx);
         self.open_dialog(Overlay::Workspaces, new, window, cx);
     }
 
@@ -5067,6 +5059,15 @@ impl Render for WorkspaceView {
                             let name = name.clone();
                             cx.defer_in(window, move |this, window, cx| {
                                 this.delete_bookmark_folder(&name, window, cx)
+                            });
+                        }
+                        crate::ui::sidebar::SidebarAction::OpenLayout(id) => {
+                            this.open_layout(id, window, cx)
+                        }
+                        crate::ui::sidebar::SidebarAction::RenameLayout(id) => {
+                            let id = id.clone();
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.rename_layout(&id, window, cx)
                             });
                         }
                         _ => crate::ui::sidebar::handle(a, cx),

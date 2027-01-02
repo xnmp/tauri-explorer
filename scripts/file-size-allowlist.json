@@ -45,7 +45,7 @@
   "src-tauri/crates/explorer-gpui/src/ui/report.rs": 1562,
   "src-tauri/crates/explorer-gpui/src/ui/scm.rs": 2293,
   "src-tauri/crates/explorer-gpui/src/ui/settings.rs": 2218,
-  "src-tauri/crates/explorer-gpui/src/ui/sidebar.rs": 1333,
+  "src-tauri/crates/explorer-gpui/src/ui/sidebar.rs": 1133,
   "src-tauri/crates/explorer-gpui/src/ui/terminal.rs": 1423,
   "src-tauri/crates/explorer-gpui/src/ui/workspace.rs": 6142,
   "src-tauri/crates/explorer-gpui/src/ui/workspace/tabs.rs": 2747,

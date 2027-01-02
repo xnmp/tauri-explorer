@@ -1379,7 +1379,11 @@ fn a_narrow_sidebar_lists_folders_in_a_card(cx: &mut TestAppContext) {
         click_id(cx, &fx, "side-Card-1");
 
         click_id(cx, &fx, "side-Recent-0");
-        assert_eq!(card(cx, &fx), Some(Card::Recent), "one at a time");
+        assert_eq!(
+            card(cx, &fx),
+            Some(Card::Section("Recent")),
+            "one at a time"
+        );
         click_id(cx, &fx, "side-Recent-0");
         assert_eq!(card(cx, &fx), None, "its icon");
         click_id(cx, &fx, work);
@@ -1408,7 +1412,7 @@ fn a_drop_past_the_sidebar_card_closes_it(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::SidebarIcons);
     let into = grab(at(cx, &fx, &entry(&fx, "delta")));
     for (icon, of, opens) in [
-        ("side-Recent-0", Card::Recent, "recent"),
+        ("side-Recent-0", Card::Section("Recent"), "recent"),
         ("side-Bookmarks-2", Card::Folder("Work".into()), "alpha"),
     ] {
         click_id(cx, &fx, icon);

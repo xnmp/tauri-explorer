@@ -1,18 +1,16 @@
 //! Sidebar (`Sidebar.svelte`): Bookmarks (system folders + user bookmarks +
-//! Recycle Bin), Removable Drives and Recent folders.
+//! Recycle Bin), Removable Drives, Recent folders and saved pane layouts.
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
-
 use crate::domain::dialog::webkit_normal_line;
 use crate::domain::file_icons::pixel::Picture;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::sidebar_mode::SidebarMode;
-use crate::domain::{paths, place_icons, wire};
+use crate::domain::{place_icons, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::icons::{artwork_image, glyph};
@@ -27,10 +25,13 @@ mod drop;
 mod folders;
 mod rail;
 mod resize;
-pub use folders::FolderRename;
+mod sections;
+pub use folders::Rename;
 use folders::SidebarMenu;
 pub use rail::{Card, Cards};
 pub use resize::{SidebarDrag, SidebarResize};
+use sections::{bookmark_row, folder_rows};
+pub use sections::{sections, Row, RowDrag, Section};
 
 /// Sidebar row actions.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -55,57 +56,12 @@ pub enum SidebarAction {
     RenameBookmarkFolder(String),
     DeleteBookmarkFolder(String),
     FoldBookmarkFolder(String),
+    /// A saved pane layout (#2656), by its id.
+    OpenLayout(String),
+    RenameLayout(String),
+    DeleteLayout(String),
     /// The sidebar's style (#2446).
     SetMode(SidebarMode),
-}
-
-/// One rendered row, built from the store and the filesystem.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub label: String,
-    pub path: String,
-    /// A glyph from [`crate::ui::icons::glyph_svg`].
-    pub glyph: &'static str,
-    pub removable: Option<SidebarAction>,
-    /// Dim text after the label (a drive's letter).
-    pub detail: Option<String>,
-    /// Clicking mounts this volume first (it has no path yet).
-    pub mount: Option<String>,
-    /// The WebView draws the row as a `<button>` (drives, Recycle Bin), so
-    /// its text has no tracking; bookmark and Recent rows are `<div>`s
-    /// with the body's (`PS-2`).
-    pub button: bool,
-    /// What the row is to a drag (AUD-2).
-    pub drag: RowDrag,
-    /// A bookmark folder (#2426), and whether it is open.
-    pub fold: Option<bool>,
-    /// How many bookmark folders the row is in.
-    pub depth: usize,
-}
-
-/// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
-/// user bookmarks are `.bookmark-drop-target`s, a user bookmark also
-/// reorders, and a Recent folder drags to be pinned. Every row with a
-/// folder drags to a pane (#2401): system folders, mounted drives and the
-/// Recycle Bin (`Place`) only there, as does a drive the drop has to mount
-/// first (`Unmounted`, by its device id, #2679).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowDrag {
-    None,
-    Place,
-    Unmounted,
-    System,
-    Bookmark,
-    Recent,
-    /// A bookmark folder: it takes bookmarks and other such folders. The
-    /// drag's `path` is its name.
-    Folder,
-}
-
-impl RowDrag {
-    fn is_target(self) -> bool {
-        matches!(self, RowDrag::System | RowDrag::Bookmark)
-    }
 }
 
 /// A sidebar row being dragged: a user bookmark moves among the bookmarks,
@@ -118,183 +74,6 @@ pub struct BookmarkDrag {
     pub row: RowDrag,
     /// The window it was dragged in.
     pub source: WeakEntity<WorkspaceView>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Section {
-    pub title: &'static str,
-    pub rows: Vec<Row>,
-}
-
-/// The sidebar's drive rows, from the platform's drive list
-/// (`files::drives`, L:546): "Removable Drives" holds removable and
-/// unknown volumes, "Cloud & Remote" every cloud mount on every platform
-/// (`sidebarCloudDrives`: the Windows Google Drive letter, #1894, and the
-/// Linux/macOS GVfs or rclone mount, #2056), each with its provider's mark.
-fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
-    drives
-        .iter()
-        .filter(|d| {
-            if cloud {
-                d.kind == DriveKind::Cloud
-            } else {
-                matches!(d.kind, DriveKind::Removable | DriveKind::Unknown)
-            }
-        })
-        .filter(|d| d.path.is_some() || d.device_id.is_some())
-        .map(|d| Row {
-            label: d.name.clone(),
-            path: d.path.clone().unwrap_or_default(),
-            glyph: match (cloud, &d.provider) {
-                (false, _) => "drive",
-                (true, Some(CloudProvider::GoogleDrive)) => "google-drive",
-                (true, Some(CloudProvider::Wsl)) => "tux",
-                (true, None) => "cloud",
-            },
-            removable: None,
-            detail: d.path.as_ref().and(d.detail.clone()),
-            mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
-            button: true,
-            drag: match d.path {
-                Some(_) => RowDrag::Place,
-                None => RowDrag::Unmounted,
-            },
-            fold: None,
-            depth: 0,
-        })
-        .collect()
-}
-
-fn bookmark_row(path: &str, depth: usize) -> Row {
-    let label = wire::display(paths::basename(path));
-    Row {
-        glyph: crate::domain::special_folders::bookmark_icon(&label),
-        label,
-        path: path.into(),
-        removable: Some(SidebarAction::RemoveBookmark(path.into())),
-        detail: None,
-        mount: None,
-        button: false,
-        drag: RowDrag::Bookmark,
-        fold: None,
-        depth,
-    }
-}
-
-/// The bookmark folders in `parent`, or the outermost ones, each followed by
-/// its own rows while it is open: its bookmarks, then its folders (#2445).
-fn folder_rows(store: &crate::model::store::Store, parent: Option<&str>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut waiting: Vec<_> = store.folders_in(parent).map(|f| (f, 0)).collect();
-    waiting.reverse();
-    while let Some((folder, depth)) = waiting.pop() {
-        rows.push(Row {
-            label: folder.name.clone(),
-            path: String::new(),
-            glyph: "bookmark-group",
-            removable: None,
-            detail: None,
-            mount: None,
-            button: false,
-            drag: RowDrag::Folder,
-            fold: Some(!folder.collapsed),
-            depth,
-        });
-        if !folder.collapsed {
-            rows.extend(folder.bookmarks.iter().map(|p| bookmark_row(p, depth + 1)));
-            let at = waiting.len();
-            waiting.extend(store.folders_in(Some(&folder.name)).map(|f| (f, depth + 1)));
-            waiting[at..].reverse();
-        }
-    }
-    rows
-}
-
-/// The sidebar's sections, as the WebView lists them: Bookmarks (the
-/// system folders, user bookmarks, then Recycle Bin; there is no Home row),
-/// Removable Drives and Recent, each only when it has rows.
-pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
-    let home = &state.home;
-    let store = &state.store;
-    let mut bookmarks: Vec<Row> = store
-        .system_folders(home)
-        .into_iter()
-        .map(|(label, path)| Row {
-            label: label.into(),
-            glyph: match label {
-                "Downloads" => "download",
-                "Documents" => "document",
-                "Pictures" => "picture",
-                "Videos" => "video",
-                "Music" => "music",
-                _ => "bookmark-folder",
-            },
-            path,
-            removable: Some(SidebarAction::HideSystemFolder(label.into())),
-            detail: None,
-            mount: None,
-            button: false,
-            drag: RowDrag::System,
-            fold: None,
-            depth: 0,
-        })
-        .collect();
-    bookmarks.extend(store.bookmarks.iter().map(|p| bookmark_row(p, 0)));
-    bookmarks.extend(folder_rows(store, None));
-    if state.settings.show_recycle_bin {
-        // The in-app Recycle Bin location, listed through the platform
-        // (L:863), never the raw `Trash/files` folder.
-        bookmarks.push(Row {
-            label: "Recycle Bin".into(),
-            path: crate::model::trash::LOCATION.into(),
-            glyph: "recycle-bin",
-            removable: None,
-            detail: None,
-            mount: None,
-            button: true,
-            drag: RowDrag::Place,
-            fold: None,
-            depth: 0,
-        });
-    }
-    let mut out = vec![Section {
-        title: "Bookmarks",
-        rows: bookmarks,
-    }];
-    for (title, cloud) in [("Removable Drives", false), ("Cloud & Remote", true)] {
-        let rows = drive_rows(&state.drives, cloud);
-        if !rows.is_empty() {
-            out.push(Section { title, rows });
-        }
-    }
-    let recent: Vec<Row> = store
-        .recent_folders(
-            home,
-            Some(crate::model::trash::LOCATION),
-            now_ms,
-            state.settings.recent_items_count,
-        )
-        .into_iter()
-        .map(|p| Row {
-            label: wire::display(paths::basename(&p)),
-            removable: Some(SidebarAction::DismissRecent(p.clone())),
-            path: p,
-            glyph: "recent-folder",
-            detail: None,
-            mount: None,
-            button: false,
-            drag: RowDrag::Recent,
-            fold: None,
-            depth: 0,
-        })
-        .collect();
-    if !recent.is_empty() {
-        out.push(Section {
-            title: "Recent",
-            rows: recent,
-        });
-    }
-    out
 }
 
 pub fn handle(action: &SidebarAction, cx: &mut App) {
@@ -329,6 +108,9 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
                 f.collapsed = !f.collapsed;
             }
         }),
+        SidebarAction::DeleteLayout(id) => AppState::update_store(cx, |s| {
+            crate::domain::window_session::remove_workspace(&mut s.workspaces, id)
+        }),
         SidebarAction::SetMode(mode) => {
             AppState::update_settings(cx, |s| s.set_sidebar_mode(*mode))
         }
@@ -336,7 +118,9 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
         SidebarAction::MountDrive(_)
         | SidebarAction::EmptyTrash
         | SidebarAction::NewBookmarkFolder(_)
-        | SidebarAction::RenameBookmarkFolder(_) => {}
+        | SidebarAction::RenameBookmarkFolder(_)
+        | SidebarAction::OpenLayout(_)
+        | SidebarAction::RenameLayout(_) => {}
     }
 }
 
@@ -389,6 +173,9 @@ pub fn row_menu(action: SidebarAction) -> Vec<MenuEntry<MenuCommand>> {
         SidebarAction::RenameBookmarkFolder(_) => "Rename",
         SidebarAction::DeleteBookmarkFolder(_) => "Delete Folder",
         SidebarAction::FoldBookmarkFolder(_) => "Open or Close",
+        SidebarAction::OpenLayout(_) => "Open in New Tab",
+        SidebarAction::RenameLayout(_) => "Rename",
+        SidebarAction::DeleteLayout(_) => "Delete Layout",
         SidebarAction::SetMode(mode) => mode.label(),
     };
     vec![MenuEntry::Item(MenuItem::new(
@@ -427,12 +214,14 @@ pub fn render(
     let state = AppState::get(cx);
     let width = ws.sidebar_resize.width(mode, state.settings.sidebar_width);
     let full_width = state.settings.sidebar_width;
-    let sections = sections(state, AppState::now_ms());
+    let mut sections = sections(state, AppState::now_ms());
+    // A file picker has one pane.
+    sections.retain(|s| s.title != "Layouts" || ws.picking().is_none());
     let card = ws.sidebar_card(cx);
     let carded = card.as_ref().map(|card| match card {
-        Card::Recent => sections
+        Card::Section(title) => sections
             .iter()
-            .find(|s| s.title == "Recent")
+            .find(|s| s.title == *title)
             .map_or_else(Vec::new, |s| s.rows.clone()),
         Card::Folder(name) => {
             let folder = state
@@ -770,7 +559,7 @@ pub fn render(
         };
         let mut rows: Vec<AnyElement> = rows.into_iter().enumerate().map(row).collect();
         let title = match &card {
-            Card::Recent => "Recent".to_string(),
+            Card::Section(title) => title.to_string(),
             Card::Folder(name) => name.clone(),
             Card::Naming(_) => "Bookmark Folder".into(),
         };
@@ -862,11 +651,16 @@ pub(super) struct RowLook {
     menu: SidebarMenu,
 }
 
-/// What pressing `row` does: mounts its drive, folds its bookmark folder or
-/// goes to its folder.
+/// What pressing `row` does: mounts its drive, folds its bookmark folder,
+/// opens its layout or goes to its folder.
 pub(super) fn press_row(row: &Row) -> keyed::Press {
     let (path, mount) = (row.path.clone(), row.mount.clone());
     let folder = row.fold.map(|_| row.label.clone());
+    if let Some(id) = row.layout.clone() {
+        return std::rc::Rc::new(move |window, cx| {
+            window.dispatch_action(Box::new(SidebarAction::OpenLayout(id.clone())), cx)
+        });
+    }
     std::rc::Rc::new(move |window, cx| match (&mount, &folder) {
         (Some(device), _) => {
             window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
@@ -958,6 +752,7 @@ fn render_row(
     }
     let radius = style.item_radius;
     let folder = row.fold.map(|open| (row.label.clone(), open));
+    let layout = row.layout.clone();
     let carries = match row.drag {
         RowDrag::Folder => row.label.clone(),
         _ => row.mount.clone().unwrap_or_else(|| row.path.clone()),
@@ -1109,6 +904,23 @@ fn render_row(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
                     folders::folder_menu(&name, own)
+                }),
+            )
+            .into_any_element();
+    }
+    if let Some(id) = layout {
+        return row_el
+            .on_mouse_down(
+                MouseButton::Right,
+                on_menu_press(menu_host, MenuStyle::Context, move || {
+                    [
+                        SidebarAction::OpenLayout(id.clone()),
+                        SidebarAction::RenameLayout(id.clone()),
+                        SidebarAction::DeleteLayout(id.clone()),
+                    ]
+                    .into_iter()
+                    .flat_map(row_menu)
+                    .collect()
                 }),
             )
             .into_any_element();
@@ -1322,9 +1134,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::{bookmarks_menu, recent_menu, row_menu};
-    use super::{sections, AppState, Drive, DriveKind, SidebarAction};
+    use super::{sections, AppState, SidebarAction};
     use crate::domain::menu::MenuEntry;
     use crate::ui::menus::{Dispatch, MenuCommand};
+    use explorer_platform::files::drives::{Drive, DriveKind};
 
     /// What a menu lists: labels, with each item's check and disabled state.
     fn listed(entries: Vec<MenuEntry<MenuCommand>>) -> Vec<(String, Option<bool>, bool)> {

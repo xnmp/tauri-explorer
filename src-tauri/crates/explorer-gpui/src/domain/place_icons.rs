@@ -19,7 +19,7 @@ pub fn color(glyph: &str, t: &ThemeTokens) -> Rgba {
     let text = t.text_secondary.over(t.background);
     let own = match glyph {
         "recent" => return text,
-        "download" | "google-drive" | "cloud" | "tux" => t.accent,
+        "download" | "google-drive" | "cloud" | "tux" | "layout" => t.accent,
         "document" | "bookmark-code" => category(IconCategory::Code, t.folder),
         "picture" => category(IconCategory::Image, t.success),
         "video" | "music" => category(IconCategory::Media, t.critical),
@@ -47,6 +47,7 @@ pub fn styled(glyph: &'static str, pack: IconPack) -> &'static str {
         "recent" => "recent-solid",
         "bookmark-group" => "bookmark-group-solid",
         "bookmark-code" => "bookmark-code-solid",
+        "layout" => "layout-solid",
         other => other,
     }
 }
@@ -56,7 +57,7 @@ mod tests {
     use super::*;
     use crate::domain::theme::ThemeCatalog;
 
-    const GLYPHS: [&str; 13] = [
+    const GLYPHS: [&str; 14] = [
         "download",
         "document",
         "picture",
@@ -70,6 +71,7 @@ mod tests {
         "bookmark-group",
         "bookmark-code",
         "recent",
+        "layout",
     ];
 
     fn theme(id: &str) -> ThemeTokens {

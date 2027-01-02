@@ -28,11 +28,13 @@ pub struct PreviewPaint {
     pub ink: String,
 }
 
-const OUTLINE: f32 = 1.5;
-/// The outlined folder: its tab and body, and the flap over its photos.
-const OUTLINED_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
-const OUTLINED_FLAP: &str =
-    "M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z";
+/// The outlined folder (`icons/minimal/folder.svg`), and the front of its
+/// pocket: the flap the photos stand in, its lighter lip, and the outline
+/// around them up to the shoulder, drawn over the photos' edges.
+const OUTLINED_BACK: &str = "M8 7.5H16C17.3 7.5 18.5 8.2 19.3 9.3L21 11.7C21.8 12.8 23 13.5 24.3 13.5H40A4 4 0 0 1 44 17.5V37.5A4 4 0 0 1 40 41.5H8A4 4 0 0 1 4 37.5V11.5A4 4 0 0 1 8 7.5Z";
+const OUTLINED_FLAP: &str = "M4 32.5H44V37.5A4 4 0 0 1 40 41.5H8A4 4 0 0 1 4 37.5Z";
+const OUTLINED_LIP: &str = "M4 32.5H44";
+const OUTLINED_POCKET: &str = "M4 17.5V37.5A4 4 0 0 0 8 41.5H40A4 4 0 0 0 44 37.5V17.5";
 /// The filled folder's flap, ending where its front panel does.
 const FLAP: &str = "M2 35.5H46V38.2C46 40.85 43.85 43 41.2 43H6.8C4.15 43 2 40.85 2 38.2Z";
 
@@ -48,7 +50,7 @@ fn layer(body: String) -> String {
 pub fn back_layer_svg(p: &PreviewPaint) -> String {
     layer(if p.outline {
         format!(
-            r#"<path d="{OUTLINED_BACK}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            r#"<path d="{OUTLINED_BACK}" fill="{0}" fill-opacity="0.12" stroke="{0}" stroke-width="4"/>"#,
             p.folder
         )
     } else {
@@ -62,7 +64,7 @@ pub fn back_layer_svg(p: &PreviewPaint) -> String {
 pub fn front_layer_svg(p: &PreviewPaint) -> String {
     let mut body = if p.outline {
         format!(
-            r#"<path d="{OUTLINED_FLAP}" fill="{}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            r#"<path d="{OUTLINED_FLAP}" fill="{0}"/><path d="{OUTLINED_FLAP}" fill="{1}" fill-opacity="0.12"/><path d="{OUTLINED_LIP}" stroke="{1}" stroke-width="2"/><path d="{OUTLINED_POCKET}" stroke="{1}" stroke-width="4"/>"#,
             p.surface, p.folder
         )
     } else {
@@ -570,7 +572,7 @@ mod tests {
     /// turned, inside the flap's band and clear of the photos above it.
     #[test]
     fn the_thumbnail_glyph_lies_on_the_front_flap() {
-        for (outlined, flap) in [(false, 35.5..=43.0), (true, 37.5..=45.0)] {
+        for (outlined, flap) in [(false, 35.5..=43.0), (true, 33.5..=39.5)] {
             let nodes = RepositoryGlyph::thumbnail(outlined).nodes();
             for (x, y, r) in nodes {
                 assert!(

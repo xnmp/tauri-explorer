@@ -8213,7 +8213,7 @@ fn ringed_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<(String, &'stati
             "address-bar"
         } else if within("details-grid") {
             "file-list"
-        } else if within("preview-dock") {
+        } else if within("preview-dock") || within("preview-resize") {
             "preview"
         } else if within("status-bar") {
             "status"

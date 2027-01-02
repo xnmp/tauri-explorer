@@ -69,18 +69,6 @@ pub fn set_window_material(
         .insert(window_id, material);
 }
 
-/// The corners `window` is drawn with: the layout's own where it has them,
-/// square when tiled, maximized or server-decorated.
-pub fn window_corners(t: &LayoutTokens, window: &Window, cx: &App) -> Corners<Pixels> {
-    let radii = gpui_kit::component::window_corner_radii(window, cx);
-    match t.cutout {
-        Some(c) if radii.top_left > px(0.) && !window.is_maximized() => {
-            Corners::all(px(c.window_radius * Tokens::get(cx).scale))
-        }
-        _ => radii,
-    }
-}
-
 /// The native material `window` was built with (captured at creation so
 /// toggling `translucency` only takes effect on new windows).
 pub fn window_material(

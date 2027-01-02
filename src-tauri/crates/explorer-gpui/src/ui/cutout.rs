@@ -24,10 +24,22 @@ use crate::domain::cutout_shape::{
     plan_slices, rasterize_grip_bulge, rasterize_region, rasterize_tab_strip, GripBulge, Notch,
     Notches, OpeningPaint, ResolvedOpening, SlicePlan, SliceRect, TabStripPaint, TabStripShape,
 };
-use crate::domain::layout::{over_any, Cutout};
+use crate::domain::layout::{over_any, Cutout, LayoutTokens};
 use crate::domain::theme::Rgba;
 use crate::ui::raster_cache::RasterCache;
 use crate::ui::theme::{hsla, Tokens};
+
+/// The corners `window` is drawn with: the layout's own where it has them,
+/// square when tiled, maximized or server-decorated.
+pub fn window_corners(t: &LayoutTokens, window: &Window, cx: &App) -> Corners<Pixels> {
+    let radii = gpui_kit::component::window_corner_radii(window, cx);
+    match t.cutout {
+        Some(c) if radii.top_left > px(0.) && !window.is_maximized() => {
+            Corners::all(px(c.window_radius * Tokens::get(cx).scale))
+        }
+        _ => radii,
+    }
+}
 
 /// Room between a top notch's contents and its curved side.
 pub const NOTCH_PAD: f32 = 10.0;

@@ -1852,36 +1852,6 @@ fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
     );
 }
 
-/// #2671: the strip that resizes the preview hangs out over its edge, so it
-/// is easier to hit and covers no more of the preview than it did.
-#[gpui_kit::test]
-fn the_resize_strip_can_be_grabbed_outside_the_dock(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
-        docked(cx, &fx, dock, 100);
-        let strip = bounds(cx, &fx, "preview-resize");
-        let edge = bounds(cx, &fx, "preview-dock");
-        let (outside, inside) = match dock {
-            Dock::Right => (edge.left() - strip.left(), strip.right() - edge.left()),
-            Dock::Bottom => (edge.top() - strip.top(), strip.bottom() - edge.top()),
-            Dock::Top => (strip.bottom() - edge.bottom(), edge.bottom() - strip.top()),
-        };
-        assert!(outside >= px(4.) && inside <= px(5.), "{outside} {inside}");
-        let before = dock_len(cx, &fx, dock);
-        let at = match dock {
-            Dock::Right => point(edge.left() - px(3.), edge.center().y),
-            Dock::Bottom => point(edge.center().x, edge.top() - px(3.)),
-            Dock::Top => point(edge.center().x, edge.bottom() + px(3.)),
-        };
-        input(cx, &fx, mouse_down(at));
-        pointer_to(cx, &fx, dock.grow(at, 40.));
-        assert_eq!(dock_len(cx, &fx, dock), before + 40.);
-        let end = dock.grow(at, 40.);
-        input(cx, &fx, mouse_up(end));
-        settle(cx, &fx);
-    }
-}
-
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -4813,6 +4783,36 @@ fn docked(cx: &mut TestAppContext, fx: &Fixture, dock: Dock, zoom: u32) {
     }
     select(cx, fx, "no");
     assert_eq!(selected_name(cx, fx), ["notes.txt"]);
+}
+
+/// #2671: the strip that resizes the preview hangs out over its edge, so it
+/// is easier to hit and covers no more of the preview than it did.
+#[gpui_kit::test]
+fn the_resize_strip_can_be_grabbed_outside_the_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        docked(cx, &fx, dock, 100);
+        let strip = bounds(cx, &fx, "preview-resize");
+        let edge = bounds(cx, &fx, "preview-dock");
+        let (outside, inside) = match dock {
+            Dock::Right => (edge.left() - strip.left(), strip.right() - edge.left()),
+            Dock::Bottom => (edge.top() - strip.top(), strip.bottom() - edge.top()),
+            Dock::Top => (strip.bottom() - edge.bottom(), edge.bottom() - strip.top()),
+        };
+        assert!(outside >= px(4.) && inside <= px(5.), "{outside} {inside}");
+        let before = dock_len(cx, &fx, dock);
+        let at = match dock {
+            Dock::Right => point(edge.left() - px(3.), edge.center().y),
+            Dock::Bottom => point(edge.center().x, edge.top() - px(3.)),
+            Dock::Top => point(edge.center().x, edge.bottom() + px(3.)),
+        };
+        input(cx, &fx, mouse_down(at));
+        pointer_to(cx, &fx, dock.grow(at, 40.));
+        assert_eq!(dock_len(cx, &fx, dock), before + 40.);
+        let end = dock.grow(at, 40.);
+        input(cx, &fx, mouse_up(end));
+        settle(cx, &fx);
+    }
 }
 
 /// Presses the separator and moves the pointer so the dock grows by `by`

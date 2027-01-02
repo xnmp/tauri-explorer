@@ -1852,6 +1852,27 @@ fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
     );
 }
 
+/// #2670: a file without an extension shows its text, and a binary one says
+/// there is nothing to show.
+#[gpui_kit::test]
+fn files_without_an_extension_show_their_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    fs::write(fx.root.join("zplain"), "first line\n").unwrap();
+    fs::write(fx.root.join("zzbinary"), b"\x7fELF\0\0\0").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zp");
+    assert!(matches!(
+        content(cx, &fx),
+        PreviewContent::Text { text, .. } if text.contains("first line")
+    ));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    select(cx, &fx, "zzb");
+    assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
+}
+
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);

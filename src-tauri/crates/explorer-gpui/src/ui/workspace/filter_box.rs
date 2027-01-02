@@ -3,6 +3,7 @@
 //! (#2677).
 
 use super::*;
+use crate::ui::key_chips::key_chips;
 
 /// How far the floating box stands from the pane's top and right edges.
 const POPOUT_GAP: f32 = 8.;
@@ -55,7 +56,7 @@ impl WorkspaceView {
         let hover = tk.c(|t| t.hover);
         let chip = ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter());
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let status = self.ai_filter_line(focused, cx);
+        let note = self.filter_note(focused, cx);
         let has_text = !input.read(cx).value().is_empty();
         let chrome =
             field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
@@ -89,8 +90,10 @@ impl WorkspaceView {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" {
-                    this.close_filter(cx);
-                    this.focus_active(w, cx);
+                    this.escape_filter(cx);
+                    if this.filter.is_none() {
+                        this.focus_active(w, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -154,57 +157,45 @@ impl WorkspaceView {
             // `.filter-ai-status`: floats 6px below the box, right
             // aligned, so showing it never shifts the toolbar or list;
             // an opaque card (#1789), critical text on `.ai-error`.
-            .children(status.map(|line| {
-                let color = if matches!(chip, Some(ai_filter::Chip::Error)) {
-                    tk.c(|t| t.critical)
-                } else {
-                    tk.c(|t| t.text_secondary)
-                };
-                let body = match line {
-                    ai_filter::AiLine::Status(text) => {
-                        div().child(text.clone().test_text(text)).into_any_element()
+            .children(note.map(|note| {
+                let card = div()
+                    .id("filter-ai-status")
+                    .test_support()
+                    .mt(tk.px(6.))
+                    .px(tk.px(10.))
+                    .py(tk.px(6.))
+                    .border_1()
+                    .border_color(tk.c(|t| t.divider))
+                    .rounded(tk.radius(8.))
+                    .bg(tk.c(|t| t.card.over(t.background)))
+                    .shadow_md()
+                    .text_size(tk.text_px(12.))
+                    .line_height(relative(1.35))
+                    .text_color(match chip {
+                        Some(ai_filter::Chip::Error) => tk.c(|t| t.critical),
+                        _ => tk.c(|t| t.text_secondary),
+                    });
+                let at = div().absolute().top_full().right_0();
+                match note {
+                    ai_filter::FilterNote::Status(text) => at.child(deferred(
+                        card.max_w(tk.px(320.)).child(text.clone().test_text(text)),
+                    )),
+                    // As wide as the box, the keys under each other.
+                    ai_filter::FilterNote::Keys(keys) => {
+                        at.left_0()
+                            .child(deferred(card.flex().flex_col().gap(tk.px(6.)).children(
+                                keys.into_iter().map(|(label, keys)| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(tk.px(4.))
+                                        .whitespace_nowrap()
+                                        .child(div().flex_1().child(label.test_text(label)))
+                                        .children(key_chips(keys, tk))
+                                }),
+                            )))
                     }
-                    // `.filter-ai-status kbd`: 11px, hairline-bordered.
-                    ai_filter::AiLine::Hint => {
-                        let key = crate::domain::ai_filter::HINT_KEY;
-                        let rest = crate::domain::ai_filter::HINT
-                            .strip_prefix(key)
-                            .unwrap_or_default();
-                        div()
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .px(tk.px(4.))
-                                    .border_1()
-                                    .border_color(tk.c(|t| t.divider))
-                                    .rounded(tk.radius(3.))
-                                    .text_size(tk.text_px(11.))
-                                    .text_color(tk.c(|t| t.text_primary))
-                                    .child(key.test_text(key)),
-                            )
-                            .child(rest.test_text(rest))
-                            .into_any_element()
-                    }
-                };
-                div().absolute().top_full().right_0().child(deferred(
-                    div()
-                        .id("filter-ai-status")
-                        .test_support()
-                        .mt(tk.px(6.))
-                        .max_w(tk.px(320.))
-                        .px(tk.px(8.))
-                        .py(tk.px(4.))
-                        .border_1()
-                        .border_color(tk.c(|t| t.divider))
-                        .rounded(tk.radius(4.))
-                        .bg(tk.c(|t| t.card.over(t.background)))
-                        .shadow_md()
-                        .text_size(tk.text_px(12.))
-                        .line_height(relative(1.35))
-                        .text_color(color)
-                        .child(body),
-                ))
+                }
             }))
             .test_support();
         // `filterIn` (AUD-7).

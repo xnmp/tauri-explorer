@@ -13,6 +13,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
 - Miller Folder Peek is a setting of its own, apart from Folder Peek, and a palette
   command turns it on and off. Right-click a folder in the tree and choose
   **What's This?** to learn what it is (#2645, #2667).
+- `Ctrl+Enter` in the filter (`Ctrl+F`) shows only the matches, from this folder and the ones
+  inside it, in one list. Details shows where each one is. `Esc` goes back (#2684).
 - JSON, YAML, XML and TOML previews have a caret beside each section that closes it
   (#2676).
 

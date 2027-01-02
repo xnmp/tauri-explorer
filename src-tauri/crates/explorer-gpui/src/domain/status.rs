@@ -11,6 +11,16 @@ pub struct KindCounts {
 }
 
 impl KindCounts {
+    /// Counts one more entry; a folder's size is not counted.
+    pub fn add(&mut self, is_dir: bool, size: u64) {
+        if is_dir {
+            self.folders += 1;
+        } else {
+            self.files += 1;
+            self.file_bytes = self.file_bytes.saturating_add(size);
+        }
+    }
+
     pub fn total(&self) -> usize {
         self.folders + self.files
     }

@@ -18,10 +18,8 @@ pub const UNAVAILABLE: &str = "AI filter needs a language model. Set one up in S
 pub const EMPTY_QUERY: &str =
     "Type what you are looking for, then press Alt+Enter for an AI filter.";
 pub const MALFORMED: &str = "The language model did not return a list of matching items.";
-/// The box's hint while it is focused and a model is available.
-/// The hint's `<kbd>`, the start of [`HINT`].
-pub const HINT_KEY: &str = "Alt+Enter";
-pub const HINT: &str = "Alt+Enter AI filter";
+/// The box's hint while it is focused and a model is available, and its key.
+pub const HINT: (&str, &str) = ("AI filter", "Alt+Enter");
 
 pub const INSTRUCTIONS: &str = "You filter a file manager's folder listing for a user.\n\
 Each listing line is: kind (d = folder, f = file), name, extension, size in bytes (- for folders), modified local time.\n\

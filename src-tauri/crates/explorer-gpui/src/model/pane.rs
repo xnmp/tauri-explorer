@@ -5,6 +5,7 @@
 
 mod moved;
 mod navigate;
+mod results;
 
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
@@ -292,6 +293,8 @@ pub struct PaneState {
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
+    /// Ctrl+Enter in the filter asked for its matches alone (#2684).
+    results_only: bool,
     /// The AI filter (#1506): while it owns the listing it replaces the
     /// substring filter, showing everything while it loads and only its
     /// matches once applied.
@@ -395,6 +398,7 @@ impl PaneState {
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
+            results_only: false,
             ai: Default::default(),
             view: ViewMode::Details,
             pane_view: None,
@@ -574,6 +578,7 @@ impl PaneState {
         self.edit = None;
         self.filter.clear();
         self.filter_open = false;
+        self.results_only = false;
         self.ai = Default::default();
         self.type_ahead.clear();
         // Expansions outlive navigation (paths are absolute); their listings
@@ -637,6 +642,7 @@ impl PaneState {
     /// Every open peek is read again (F5, a mutation).
     pub fn mark_peeks_stale(&mut self) {
         self.peek.mark_open_stale(&mut self.folders);
+        self.peek.mark_filter_scan_stale();
     }
 
     /// The view the listing takes now, for the thread that reads it to
@@ -1348,6 +1354,7 @@ impl PaneState {
     /// deeper scan go, and the full listing returns.
     pub fn close_filter(&mut self) {
         self.filter_open = false;
+        self.results_only = false;
         self.peek.drop_filter_scan();
         let ai = self.ai.owns_listing();
         self.ai = Default::default();
@@ -1508,31 +1515,39 @@ impl PaneState {
             }
         }
         // The Images view's rows have no place for an open panel.
-        let active = self.capability != PeekCapability::None
-            && !self.images
-            && (grouped.is_some()
-                || !self.peek.expanded.is_empty()
-                || !self.peek.spring.open.is_empty()
-                || filtered);
+        let results = self.shows_results();
+        let active = results
+            || self.capability != PeekCapability::None
+                && !self.images
+                && (grouped.is_some()
+                    || !self.peek.expanded.is_empty()
+                    || !self.peek.spring.open.is_empty()
+                    || filtered);
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 let manual = &self.manual_hidden;
                 let hidden = |folder: &str, name: &str| {
                     !self.show_manually_hidden && manual.is_hidden(folder, name)
                 };
-                Some(peek::build_tree(
-                    listing,
-                    self.shown.as_deref().or(self.meta_order.as_deref()),
-                    &self.peek,
-                    &self.folders,
-                    self.capability,
-                    self.sort(),
-                    self.show_hidden,
-                    &self.effective_filter(),
-                    self.peek_now,
-                    &hidden,
-                    grouped.as_ref(),
-                ))
+                let (sort, filter) = (self.sort(), self.effective_filter());
+                Some(if results {
+                    let (peek, dotfiles) = (&self.peek, self.show_hidden);
+                    peek::build_results(listing, peek, sort, dotfiles, &filter, &hidden)
+                } else {
+                    peek::build_tree(
+                        listing,
+                        self.shown.as_deref().or(self.meta_order.as_deref()),
+                        &self.peek,
+                        &self.folders,
+                        self.capability,
+                        sort,
+                        self.show_hidden,
+                        &filter,
+                        self.peek_now,
+                        &hidden,
+                        grouped.as_ref(),
+                    )
+                })
             }
             _ => None,
         };
@@ -1697,11 +1712,7 @@ impl PaneState {
         true
     }
 
-    pub fn apply_filter_scan(
-        &mut self,
-        ticket: u64,
-        listings: HashMap<String, Vec<folder_peek::ScanEntry>>,
-    ) -> bool {
+    pub fn apply_filter_scan(&mut self, ticket: u64, listings: peek::Walk) -> bool {
         if !self.peek.apply_filter_scan(ticket, listings) {
             return false;
         }
@@ -2029,6 +2040,9 @@ impl PaneState {
     }
 
     pub fn listing_counts(&self) -> KindCounts {
+        if self.shows_results() {
+            return self.result_counts();
+        }
         self.listing.as_ref().map_or_else(KindCounts::default, |l| {
             let t = l.totals();
             KindCounts {
@@ -2063,12 +2077,7 @@ impl PaneState {
                 counts.files += 1;
                 counts.file_bytes += file.version.map_or(0, |v| v.size);
             } else if let Some(row) = self.position_of(path).and_then(|p| self.row(p)) {
-                if row.is_dir() {
-                    counts.folders += 1;
-                } else {
-                    counts.files += 1;
-                    counts.file_bytes = counts.file_bytes.saturating_add(row.size());
-                }
+                counts.add(row.is_dir(), row.size());
             }
         }
         counts

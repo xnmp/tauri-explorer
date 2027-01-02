@@ -79,6 +79,7 @@ mod open;
 mod peek;
 mod photos;
 mod plugin_sort;
+mod results;
 mod spring;
 mod thumbnail;
 mod tile_anchor;
@@ -4105,7 +4106,8 @@ impl PaneView {
         // Badges are loaded per folder: the listed folder's own, and each
         // open peek folder's (`useEntryGitStatus` keys a peek row by its
         // parent), whichever repository holds it.
-        let own = self.state.tree().is_none_or(|t| t.depth(pos) == 0);
+        let folder = self.state.result_folder(pos);
+        let own = folder.is_none() && self.state.tree().is_none_or(|t| t.depth(pos) == 0);
         let git = if own {
             self.git_presentation(&row.name_wire(), cx)
         } else {
@@ -4148,6 +4150,7 @@ impl PaneView {
                 .map_or_else(|| "Unknown".to_string(), |f| wire::display(&f))
         });
         Some(RowTexts {
+            folder,
             path: row.path_wire(),
             diff_at: self.state.diff_point(pos),
             date: modified
@@ -4494,13 +4497,14 @@ impl PaneView {
             );
             return cell.into_any_element();
         }
+        let folder = texts.folder.as_ref().filter(|_| !list);
         // The name takes the cell's spare width, so the Git chip sits at
         // the cell's right end (Details with its 8px margin, #1852), unless
         // a peek button follows the name: Details' `.name-text { flex: 1 }`
         // but `.name-cell:has(.peek-open) .name-text`, List's
         // `.list-item > [data-drag-name] { flex: 1 }` but
         // `.list-entry:has(.peek-open) > [data-drag-name]` (PIX-2(k)).
-        let name_grows = trailing.is_none();
+        let name_grows = trailing.is_none() && folder.is_none();
         let name = div()
             .min_w_0()
             .when(name_grows, |d| d.flex_1())
@@ -4523,6 +4527,7 @@ impl PaneView {
                     .into_any_element(),
                 None => name.into_any_element(),
             })
+            .children(folder.map(|folder| results::folder_label(folder, sel_ink, tk)))
             .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
                     .flex_none()
@@ -4558,7 +4563,7 @@ impl PaneView {
         }
         self.state
             .place(pos)
-            .filter(|p| p.depth > 0)
+            .filter(|p| p.depth > 0 || p.parent != self.state.path())
             .map(|p| p.parent)
     }
 
@@ -6547,6 +6552,8 @@ pub fn link_badge(texts: &RowTexts, tk: &Tokens) -> impl IntoElement {
 const DROP_TINT: f32 = 18.0;
 
 pub struct RowTexts {
+    /// Where a filter result is, from the pane's folder (#2684).
+    pub folder: Option<String>,
     pub path: String,
     /// The file's name, whatever is drawn in its place.
     pub name: String,

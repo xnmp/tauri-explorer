@@ -2938,8 +2938,12 @@ fn the_filter_is_a_pill_beside_the_address_bar_and_its_clear_closes_it(cx: &mut 
             let bar = Rect::of(find_bounds(cx, &fx, "nav-bar"));
             let surface = with_window(cx, &fx, |w, _| {
                 layout::collect(w, "nav-bar", &["nav-bar"], bar, Axis::Y, |id| {
-                    matches!(id, "breadcrumbs" | "filter-bar" | "nav-controls")
-                        .then_some(Role::Item)
+                    // The card of keys floats below the box: a box of its own.
+                    matches!(
+                        id,
+                        "breadcrumbs" | "filter-bar" | "nav-controls" | "filter-ai-status"
+                    )
+                    .then_some(Role::Item)
                 })
             });
             layout::assert_clean(&surface, &context);

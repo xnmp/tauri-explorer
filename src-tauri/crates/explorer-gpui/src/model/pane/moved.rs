@@ -42,6 +42,7 @@ impl PaneState {
             pane.ai = self.ai.clone();
             pane.filter = self.filter.clone();
             pane.filter_open = self.filter_open;
+            pane.results_only = self.results_only;
         }
         if pane.listing.is_some() {
             pane.reproject_all();

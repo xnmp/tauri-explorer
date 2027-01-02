@@ -2,7 +2,10 @@
 
 All notable changes to Tauri Explorer.
 
-## Unreleased
+## v0.62.1 — 2027-01-03
+
+File icons in your theme's colours, and arrow keys that go through a folder's files whatever
+the preview shows.
 
 ### Changed
 

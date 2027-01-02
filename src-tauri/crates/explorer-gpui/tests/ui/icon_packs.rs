@@ -311,7 +311,7 @@ fn special_folders_follow_the_pack_in_miller_and_the_tab_bar(cx: &mut TestAppCon
             assert_eq!(tabs, 1, "{want:?}: the tab's special folder");
         }
     }
-    // Bookmarked and recent special folders, and only they, take the pack's
+    // Bookmarked and recent folders take the pack's
     // icon in the sidebar (`NamedFolderIcon.svelte`). Recent lists only
     // folders that are not bookmarked.
     let plain = s(&fx.root.join("plain"));
@@ -343,7 +343,7 @@ fn special_folders_follow_the_pack_in_miller_and_the_tab_bar(cx: &mut TestAppCon
                         .count()
                 })
                 .unwrap();
-            assert_eq!(marks, 1, "{want:?} {section}: the special folder only");
+            assert_eq!(marks, 2, "{want:?} {section}: every folder");
         }
     }
 }

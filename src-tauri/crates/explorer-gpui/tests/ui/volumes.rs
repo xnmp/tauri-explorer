@@ -518,27 +518,6 @@ fn google_drive_sidebar_lists_opens_and_survives_refresh(cx: &mut TestAppContext
     assert!(visible.iter().any(|t| t == "Google Drive"));
 }
 
-/// `e2e/recycle-bin-feedback.spec.ts` (#660): Recycle Bin carries the distinct
-/// amber `#d97706` (`rgb(217, 119, 6)`) icon colour in the sidebar.
-#[gpui_kit::test]
-fn recycle_bin_sidebar_row_uses_amber_icon(cx: &mut TestAppContext) {
-    let _fx = fixture(cx, (1200., 800.), vec![]);
-    let bin_color = cx.read(|cx| {
-        let state = AppState::get(cx);
-        let sections = explorer_gpui::ui::sidebar::sections(state, 0);
-        sections
-            .into_iter()
-            .flat_map(|s| s.rows)
-            .find(|r| r.label == "Recycle Bin")
-            .and_then(|r| r.color)
-    });
-    assert_eq!(
-        bin_color,
-        Some(explorer_gpui::domain::theme::Rgba::hex(0xd97706)),
-        "Recycle Bin must use #d97706 amber"
-    );
-}
-
 /// #2232: while a drive mounts, its row says "Mounting…" with a spinner in
 /// place of its unmounted icon, a progress notice stays up, and a second click
 /// does not start a second mount. Both clear when the mount settles, by

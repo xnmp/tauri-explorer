@@ -7236,3 +7236,41 @@ fn fullscreen_transitions_from_the_large_card_keep_escape_and_toggle_working(
         );
     }
 }
+
+/// #2676: a section of a JSON file closes on its caret, leaving its first
+/// line and its bracket, and opens again on the next click. Two quick clicks
+/// do not open the large card. Another file starts with every section open.
+#[gpui_kit::test]
+fn a_json_section_closes_and_opens_on_its_caret(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let json = "{\n  \"a\": {\n    \"b\": 1,\n    \"c\": 2\n  },\n  \"d\": 3\n}";
+    fs::write(fx.root.join("zz-one.json"), json).unwrap();
+    fs::write(fx.root.join("zz-two.json"), json).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-o");
+    let lines = |cx: &mut TestAppContext| -> Vec<usize> {
+        with_window(cx, &fx, |w, _| {
+            (0..7usize)
+                .filter(|i| !w.find_all(("preview-line", *i)).is_empty())
+                .collect()
+        })
+    };
+    let click = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| w.click(("preview-section", 1usize), cx));
+        settle(cx, &fx);
+    };
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
+    click(cx);
+    assert_eq!(lines(cx), [0, 1, 4, 5, 6]);
+    let pane = bounds(cx, &fx, "preview-pane");
+    click(cx);
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(bounds(cx, &fx, "preview-pane"), pane);
+
+    click(cx);
+    select(cx, &fx, "zz-t");
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
+}

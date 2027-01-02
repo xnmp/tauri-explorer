@@ -100,9 +100,11 @@ pub enum PreviewContent {
     /// Source code in a language the WebView highlights
     /// (`preview-content.ts`: `kind: "code"`), monospace in the
     /// highlighter's palette. `tokens` is one entry per line of `text`,
-    /// `None` when syntect has no grammar for `language`.
+    /// `None` when syntect has no grammar for `language`. `sections` are the
+    /// line ranges the reader can close.
     Code {
         text: String,
+        sections: Vec<std::ops::RangeInclusive<usize>>,
         language: &'static str,
         tokens: Option<Vec<crate::domain::syntax::LineTokens>>,
         truncated: Option<Truncated>,
@@ -453,6 +455,7 @@ fn text_content(kind: PreviewKind, name: &str, text: String, cut: bool) -> Previ
     {
         PreviewContent::Code {
             tokens: crate::domain::syntax::highlight(&shown, Some(language)),
+            sections: crate::domain::text_sections::sections(&shown, language),
             text: shown,
             language,
             truncated,

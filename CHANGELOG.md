@@ -43,6 +43,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   pane there was last closed (#2704).
 - The Minimal icon theme draws folders with a bolder, rounded outline and a faint fill
   (#2707).
+- Linux: **Open with…** shows each application's icon and what it is, and lists one with two
+  entries once (#2709).
 - Windows: the pointer turns into a hand over what can be dragged (#2672).
 
 ### Fixed

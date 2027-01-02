@@ -9,6 +9,10 @@ use std::path::PathBuf;
 pub struct OpenWithApplication {
     id: String,
     name: String,
+    #[serde(skip)]
+    description: Option<String>,
+    #[serde(skip)]
+    icon: Option<PathBuf>,
 }
 
 impl OpenWithApplication {
@@ -20,6 +24,16 @@ impl OpenWithApplication {
     /// The application's display name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// What it says it is ("Edit text files in a terminal").
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// Its icon's file, a PNG or an SVG.
+    pub fn icon(&self) -> Option<&std::path::Path> {
+        self.icon.as_deref()
     }
 }
 
@@ -55,23 +69,72 @@ fn applications_for(path: &Path) -> Result<Vec<gio::AppInfo>, AppError> {
     let content_type = info
         .content_type()
         .ok_or_else(|| AppError::Other("Could not identify this file type".into()))?;
-    let mut seen = HashSet::new();
-    let mut applications: Vec<_> = gio::AppInfo::default_for_type(&content_type, false)
+    let mut candidates: Vec<_> = gio::AppInfo::default_for_type(&content_type, false)
         .into_iter()
         .chain(gio::AppInfo::all_for_type(&content_type))
         .filter(|application| {
             application.should_show()
                 && (application.supports_files() || application.supports_uris())
+                && application.id().is_some()
         })
-        .filter(|application| {
-            application
-                .id()
-                .is_some_and(|id| seen.insert(id.to_string()))
-        })
+        .collect();
+    // One program can have two entries, its own and a hand-made one: list it
+    // once, from the entry that describes it (#2709).
+    candidates.sort_by_key(|application| application.description().is_none());
+    let mut seen = HashSet::new();
+    let mut applications: Vec<_> = candidates
+        .into_iter()
+        .filter(|application| seen.insert((application.display_name(), command(application))))
         .collect();
     applications
         .sort_by_key(|application| (application.display_name().to_lowercase(), application.id()));
     Ok(applications)
+}
+
+/// What `application` runs: its program, found as a shell would, and its
+/// arguments without the `%F` that stands for the files.
+#[cfg(target_os = "linux")]
+fn command(application: &gio::AppInfo) -> Vec<PathBuf> {
+    use gio::prelude::*;
+    let line = application.commandline().unwrap_or_default();
+    let mut words = (line.to_str().unwrap_or_default().split_whitespace())
+        .filter(|word| !word.starts_with('%'))
+        .map(PathBuf::from);
+    let program = words.next().map(|program| {
+        let found = gio::glib::find_program_in_path(&program).unwrap_or(program);
+        found.canonicalize().unwrap_or(found)
+    });
+    program.into_iter().chain(words).collect()
+}
+
+/// The file of an application's icon: the one its entry names, or the
+/// hicolor theme's, where applications install theirs.
+#[cfg(target_os = "linux")]
+fn icon_file(application: &gio::AppInfo) -> Option<PathBuf> {
+    use gio::{glib, prelude::*};
+    // Largest enough first: it is drawn small, at up to three pixels a point.
+    const SIZES: [&str; 8] = [
+        "scalable", "96x96", "128x128", "64x64", "256x256", "48x48", "512x512", "32x32",
+    ];
+    let icon = application.icon()?;
+    if let Some(file) = icon.downcast_ref::<gio::FileIcon>() {
+        return file.file().path();
+    }
+    let names = icon.downcast_ref::<gio::ThemedIcon>()?.names();
+    let mut roots = vec![glib::user_data_dir()];
+    roots.extend(glib::system_data_dirs());
+    let folders: Vec<_> = (roots.iter())
+        .flat_map(|root| {
+            (SIZES.iter())
+                .map(move |size| root.join("icons/hicolor").join(size).join("apps"))
+                .chain([root.join("pixmaps")])
+        })
+        .collect();
+    names.iter().find_map(|name| {
+        (folders.iter())
+            .flat_map(|folder| ["svg", "png"].map(|ext| folder.join(format!("{name}.{ext}"))))
+            .find(|file| file.is_file())
+    })
 }
 
 fn list(path: &str) -> Result<Vec<OpenWithApplication>, AppError> {
@@ -85,6 +148,10 @@ fn list(path: &str) -> Result<Vec<OpenWithApplication>, AppError> {
                 Some(OpenWithApplication {
                     id: application.id()?.to_string(),
                     name: application.display_name().to_string(),
+                    description: (application.description())
+                        .map(|text| text.trim().to_string())
+                        .filter(|text| !text.is_empty() && *text != application.display_name()),
+                    icon: icon_file(&application),
                 })
             })
             .collect())

@@ -674,7 +674,12 @@ fn the_whole_gap_between_two_panels_resizes_them(cx: &mut TestAppContext) {
             ("pane-frame-1", "pane-frame-2", true),
             ("pane-frame-2", "preview-dock", true),
             ("pane-frame-1", "terminal-island", false),
+            ("preview-dock", "pane-column", false),
         ] {
+            if first == "preview-dock" {
+                run(cx, &fx, CommandId::ToggleTerminal);
+                run(cx, &fx, CommandId::PreviewPanePositionTop);
+            }
             let what = format!("{layout} at {zoom}%, {first} and {second}");
             let gap = |cx: &mut TestAppContext| {
                 let (a, b) = (get(cx, &fx, first), get(cx, &fx, second));
@@ -704,7 +709,8 @@ fn the_whole_gap_between_two_panels_resizes_them(cx: &mut TestAppContext) {
                 (painted.iter())
                     .filter(|q| {
                         let middle = common::paint::f32_bounds_scaled(q.bounds, device).center();
-                        let paint = paint_at(q, device, middle);
+                        let shown = common::paint::top_paint(&painted, device, middle);
+                        let paint = paint_at(q, device, middle).filter(|p| Some(*p) == shown);
                         hot.iter().any(|c| is(paint.as_ref(), *c))
                     })
                     .map(along)
@@ -739,6 +745,23 @@ fn the_whole_gap_between_two_panels_resizes_them(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// Where panels touch, the terminal's strip lies over the files, and a press
+/// on it is the strip's alone: the files' would clear the selection (#2694).
+#[gpui_kit::test]
+fn the_terminals_strip_keeps_a_press_from_the_files_under_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| s.show_status_bar = false);
+    run(cx, &fx, CommandId::ToggleTerminal);
+    run(cx, &fx, CommandId::SelectAll);
+    let all = selected(cx, &fx);
+    assert!(all.len() > 1, "{all:?}");
+    let height = |cx: &mut TestAppContext| get(cx, &fx, "terminal-island").size.height;
+    let at = get(cx, &fx, "terminal-island").origin + point(px(500.), px(-2.));
+    let before = height(cx);
+    drag(cx, &fx, at, at - point(px(0.), px(40.)));
+    assert_eq!(height(cx), before + px(40.));
+    assert_eq!(selected(cx, &fx), all, "the files never saw the press");
 }
 
 /// AUD-7b (`ExplorerPane.svelte:481-506`): a split pane taking the focus

@@ -177,9 +177,10 @@ impl WorkspaceView {
                     });
                 let at = div().absolute().top_full().right_0();
                 match note {
-                    ai_filter::FilterNote::Status(text) => at.child(deferred(
-                        card.max_w(tk.px(320.)).child(text.clone().test_text(text)),
-                    )),
+                    ai_filter::FilterNote::Status(text) => at.child(
+                        deferred(card.max_w(tk.px(320.)).child(text.clone().test_text(text)))
+                            .with_priority(1),
+                    ),
                     // As wide as the box, the keys under each other.
                     ai_filter::FilterNote::Keys(keys) => {
                         at.left_0()

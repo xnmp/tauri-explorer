@@ -16,7 +16,11 @@ edge. The WebView had `max(--resize-hit, --pane-divider-size)` and nobody ported
 - A layout that sets panels apart sets `--resize-outward` to its gap and a grip, never
   a line.
 - A handle drawn inside a clipping panel cannot be grabbed outside it. Lay the strip
-  over the panel from its dock (`resize_strip`, preview and terminal).
+  over the panel from its dock (`resize_strip`, preview and terminal), `deferred`, or
+  a neighbour drawn later covers the grip and takes the press too. Popovers that may
+  cross a panel's edge then need `with_priority(1)`.
+- Start a drag from the dock's whole size. The preview's inner frame leaves out Frame's
+  title row, so a top or bottom preview jumped by 38px.
 - A wider strip shows any jump to the pointer, so a drag must keep the grab offset.
 - Test both ends of the gap, at 100% and at another zoom
   (`chrome::the_whole_gap_between_two_panels_resizes_them`).

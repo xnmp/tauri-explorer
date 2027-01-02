@@ -146,7 +146,10 @@ impl WorkspaceView {
             return None;
         }
         let panel = self.terminal()?;
-        let strip = panel.update(cx, |p, cx| p.resize_strip(window, cx).into_any_element());
+        // Above the panes beside it, for both paint and the press, as the
+        // sidebar's handle is.
+        let strip =
+            deferred(panel.update(cx, |p, cx| p.resize_strip(window, cx).into_any_element()));
         let [top, right, bottom, left] = lt.terminal_margin;
         let frame = div()
             .id("terminal-island")

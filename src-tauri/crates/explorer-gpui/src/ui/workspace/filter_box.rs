@@ -14,15 +14,15 @@ impl WorkspaceView {
     pub(super) fn filter_popout(
         &self,
         tk: &Tokens,
-        lt: &LayoutTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let filter = self.filter_box(tk, window, cx)?;
         let pane = self.active_pane().read(cx);
-        let notch = (lt.cutout)
-            .filter(|_| pane.has_inline_left(cx) && pane.cutout.notched())
-            .map_or(0., |c| c.notch_height);
+        let notch = match pane.cutout.apart && pane.has_inline_left(cx) && pane.cutout.notched() {
+            true => pane.cutout.top_height,
+            false => 0.,
+        };
         Some(
             div()
                 .absolute()

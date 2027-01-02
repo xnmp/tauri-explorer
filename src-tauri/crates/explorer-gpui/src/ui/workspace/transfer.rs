@@ -250,7 +250,7 @@ impl WorkspaceView {
             Leaving::Pane(pane) => self.model.close_pane(pane),
         };
         if let Closed::Panes(ids) = closed {
-            self.remove_pane_entities(&ids);
+            self.remove_pane_entities(&ids, cx);
         }
         self.prune_closed_panes();
         self.focus_active(window, cx);

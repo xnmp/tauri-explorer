@@ -3,7 +3,8 @@
 //! Draws any opening (file pane, Miller column, preview, terminal, source
 //! control) from [`Cutout`] tokens and [`domain::cutout_shape`]:
 //! 1. A glass tint quad filling the opening's resolved vertical span.
-//! 2. The opening's content, inset vertically to clear any top/bottom notches.
+//! 2. The opening's content, inset to clear the top notches. It runs on down
+//!    beside a bottom one, which only a pane has and its lists keep clear of.
 //! 3. A non-interactive cutout overlay painting the solid frame mask, crisp rim
 //!    edge line, and soft recessed inner shadow using 9-slice cached rasters
 //!    (corners are keyed without the opening's width/height so resizes are
@@ -74,13 +75,17 @@ pub struct OpeningNotches {
 pub struct NotchHints {
     /// The notches the parent drew over this opening.
     pub measured: Option<NotchBounds>,
+    /// Where to note this opening's own notches, for a pane that keeps clear
+    /// of them itself.
+    pub noted: Option<NotchBounds>,
+    /// The content clears the top notches too: a pane with panels beside its
+    /// files.
+    pub clears_top: bool,
     /// Horizontal CSS-pixel width of sibling panels to the left of this opening
     /// under the shared top-left notch.
     pub top_left_offset_x: f32,
     /// Whether this opening has a top notch (reserves top content padding).
     pub reserve_top: bool,
-    /// Whether this opening has a bottom notch (reserves bottom content padding).
-    pub reserve_bottom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,7 +247,9 @@ fn attach_notches(
                 .flex()
                 .justify_end()
                 .child(
+                    // Files lie under it.
                     div()
+                        .block_mouse_except_scroll()
                         .min_w_0()
                         .h_full()
                         .flex()
@@ -307,9 +314,8 @@ pub fn opening(
 ) -> Stateful<Div> {
     let zoom = tk.scale;
     let has_top = notches.top_left.is_some() || notches.top_right.is_some() || hints.reserve_top;
-    let has_bottom = notches.bottom_right.is_some() || hints.reserve_bottom;
-
-    let measured = NotchBounds::default();
+    let redraws = hints.noted.is_some();
+    let measured = hints.noted.unwrap_or_default();
 
     let glass_fill = {
         let raw = if focused {
@@ -416,14 +422,9 @@ pub fn opening(
     .absolute()
     .inset_0();
 
-    // 3. Content container padded vertically to clear top/bottom notches.
-    let top_pad = if has_top {
+    // 3. Content container padded to clear the top notches.
+    let top_pad = if has_top && !hints.clears_top {
         tk.px(cutout.notch_height)
-    } else {
-        px(0.0)
-    };
-    let bot_pad = if has_bottom {
-        tk.px(cutout.status_notch_height)
     } else {
         px(0.0)
     };
@@ -446,12 +447,11 @@ pub fn opening(
                 .flex()
                 .flex_col()
                 .pt(top_pad)
-                .pb(bot_pad)
                 .child(content),
         )
         .child(overlay_layer);
 
-    attach_notches(el, cutout, notches, measured, false, tk)
+    attach_notches(el, cutout, notches, measured, redraws, tk)
 }
 
 fn paint_opening_overlay(

@@ -134,7 +134,7 @@ impl PaneView {
         Some(
             div()
                 .absolute()
-                .bottom(tk.px(INSET))
+                .bottom(tk.px(INSET + self.notch_room()))
                 .left(tk.px(INSET))
                 .right(tk.px(INSET))
                 .h(tk.px(HEIGHT))

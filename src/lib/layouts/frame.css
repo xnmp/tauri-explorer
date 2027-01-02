@@ -80,7 +80,8 @@
   --layout-cutout-notch-outer-radius: 12px;
   --layout-cutout-notch-inner-radius: 15px;
   --layout-cutout-notch-height: 38px;
-  --layout-cutout-status-notch-height: 32px;
+  --layout-cutout-title-notch-height: 24px;
+  --layout-cutout-status-notch-height: 28px;
   --layout-cutout-tab-raise: 5px;
   --layout-cutout-tab-radius: 14px;
   --layout-cutout-tab-fillet: 16px;
@@ -112,6 +113,7 @@
   --layout-cutout-notch-outer-radius: 10px;
   --layout-cutout-notch-inner-radius: 12px;
   --layout-cutout-notch-height: 32px;
+  --layout-cutout-title-notch-height: 22px;
   --layout-cutout-status-notch-height: 26px;
   --layout-cutout-tab-raise: 4px;
   --layout-cutout-tab-radius: 11px;
@@ -236,11 +238,11 @@
 
 /* Status bar inside the focused pane's bottom-right notch. */
 :root [data-region="status-bar"] {
-  height: 32px;
+  height: 28px;
   padding: 0 14px;
   background: transparent;
   box-shadow: none;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 :root[data-density="compact"] [data-region="status-bar"] {
@@ -258,25 +260,13 @@
   font-weight: 500;
 }
 
-/* Rows inset slightly inside the opening with solid accent selection pills. */
+/* Rows inset slightly inside the opening. */
 :root {
-  --layout-row-inset: 10px;
+  --layout-row-inset: 6px;
 }
 
 :root [data-region="row"] {
   border-radius: 8px;
-}
-
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"],
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:hover {
-  background: var(--accent);
-  border-color: transparent;
-  color: var(--text-on-accent);
-}
-
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:focus-visible {
-  outline-color: color-mix(in srgb, var(--text-on-accent) 45%, transparent);
-  outline-offset: -3px;
 }
 
 /* The gaps in the frame are the resize handles, as in Floating Islands: a

@@ -341,15 +341,14 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.bottom + GRID_TOP + self.clipboard_room))
+                    .h(tk.px(layout.bottom + GRID_TOP + self.end_room))
                     .child(self.scroller_probe())
                     .children(create)
                     .children(headings)
                     .children(entries)
                     .children(more),
             );
-        let content =
-            crate::ui::scrollbar::with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk);
+        let content = self.with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk);
         // GPUI clips to a rectangle, so a photo at the edge would cross the
         // pane's round corners: it stops where they have curved clear of it
         // (#2674).

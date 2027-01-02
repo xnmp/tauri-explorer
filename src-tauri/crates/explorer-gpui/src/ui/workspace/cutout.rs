@@ -7,8 +7,8 @@ use crate::domain::cutout_shape::{tab_in_view, TabStripPaint, TabStripShape};
 use crate::domain::layout::{Cutout, PaneTitlePlace, TabStripExtent};
 use crate::domain::tab_strip::TAB_BLEED;
 use crate::domain::titlebar::TRAFFIC_LIGHT_INSET;
-use crate::ui::cutout::{opening, overlay_notches, tab_strip_layer, OpeningNotches};
-use crate::ui::window_chrome;
+use crate::ui::cutout::{opening, overlay_notches, tab_strip_layer, NotchHints, OpeningNotches};
+use crate::ui::{motion, window_chrome};
 
 /// What stands in the corners of a pane's opening.
 #[derive(Default)]
@@ -38,10 +38,39 @@ pub(super) fn top_right_pane(node: &Node) -> PaneId {
     }
 }
 
+/// A notch's address: as wide as its crumbs, or for typing as the path it
+/// opens with, where there is room. Its width glides from one to the other,
+/// and the notch, cut to fit it, with it (#2692).
+pub(super) fn address_box(
+    address: AnyElement,
+    typing: bool,
+    path: &str,
+    measure: &NavMeasure,
+    tk: &Tokens,
+) -> AnyElement {
+    if typing {
+        let text = path.chars().count() as f32 * 7.5 + 40.0;
+        measure.typed.set(text.clamp(280., 560.));
+    }
+    let (crumbs, typed) = (px(measure.crumbs.get()), tk.px(measure.typed.get()));
+    let grow = SpringAnimation::new(motion::GROW)
+        .to(typing)
+        .with_epsilon(0.002);
+    div()
+        .flex()
+        .min_w_0()
+        .child(address)
+        .with_spring("address-box", grow, move |el, grown| match grown.0 {
+            t if t <= 0. && !typing => el,
+            t => el.w(crumbs + (typed - crumbs) * t),
+        })
+        .into_any_element()
+}
+
 impl WorkspaceView {
-    /// `files` in an opening with its notches. Where panels stand beside the
-    /// files each has its own opening (`PaneView::cutout_row`), and the
-    /// notches lie over them all.
+    /// `files` in an opening with its notches. Where panels stand beside a
+    /// lone pane's files each has its own opening (`PaneView::cutout_row`),
+    /// and the notches lie over them all.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pane_opening(
         &self,
@@ -62,15 +91,25 @@ impl WorkspaceView {
             top_left_room: self.nav_measures.get(&id).map(|m| m.nav.clone()),
         };
         let pane = self.panes[&id].read(cx);
-        if !self.pane_at_home(id, cx) && pane.has_inline_left(cx) {
-            return overlay_notches(
-                name,
-                cutout,
-                files,
-                notches,
-                pane.cutout.notches.clone(),
-                tk,
-            );
+        let home = self.pane_at_home(id, cx);
+        let files = match home && pane.cutout.has_bottom {
+            true => (div().size_full())
+                .pb(tk.px(cutout.status_notch_height))
+                .child(files)
+                .into_any_element(),
+            false => files,
+        };
+        let cutout = Cutout {
+            notch_height: pane.cutout.top_height,
+            ..cutout
+        };
+        let noted = pane.cutout.notches.clone();
+        let panels = !home && pane.has_inline_left(cx);
+        if panels && pane.cutout.apart {
+            return overlay_notches(name, cutout, files, notches, noted, tk);
+        }
+        if !panels {
+            noted.before_files.set(0.0);
         }
         let focused = id == self.model.active_pane();
         let under = lt.app.color;
@@ -80,7 +119,11 @@ impl WorkspaceView {
             focused,
             under,
             notches,
-            Default::default(),
+            NotchHints {
+                noted: Some(noted),
+                clears_top: panels,
+                ..Default::default()
+            },
             files,
             tk,
         )
@@ -99,7 +142,9 @@ impl WorkspaceView {
     ) -> Option<AnyElement> {
         let shown = lt.placement.pane_title == PaneTitlePlace::TopLeftNotch
             && self.titles_itself(id, lt, cx);
-        shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
+        shown.then(|| {
+            pane_title::notch(self.title_name(id, this, active, cx), tk).into_any_element()
+        })
     }
 
     /// Whether the strip ends after its last button, leaving the desktop

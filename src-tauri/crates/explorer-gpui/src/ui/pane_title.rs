@@ -83,6 +83,21 @@ pub fn row(mut name: Name, tk: &Tokens) -> Stateful<Div> {
         .when_some(grip, |d, grip| grip.title(d))
 }
 
+/// The title in a notch cut into its pane's corner.
+pub fn notch(mut name: Name, tk: &Tokens) -> Stateful<Div> {
+    let grip = name.grip.take();
+    div()
+        .id(SharedString::from(format!("pane-title-row-{}", name.pane)))
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .pl(tk.px(12.))
+        .pr(tk.px(8.))
+        .child(name.draw(12., 13., tk))
+        .when_some(grip, |d, grip| grip.title(d))
+}
+
 /// A title raised on its pane's edge.
 pub struct PaneTitle {
     place: Place,

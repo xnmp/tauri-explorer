@@ -751,9 +751,9 @@ fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppConte
     let drawn = with_window(cx, &fx, |w, _| {
         gpui_kit::base::test_support::texts(w)
             .into_iter()
-            .filter(|t| {
-                t.visible() && (code.contains(&t.bounds().center()) || t.text().contains("xxxx"))
-            })
+            // Not the table's cells, which scroll under the preview.
+            .filter(|t| t.visible() && t.bounds().left() >= pane.left())
+            .filter(|t| code.contains(&t.bounds().center()) || t.text().contains("xxxx"))
             .map(|t| (t.text().to_string(), t.bounds()))
             .collect::<Vec<_>>()
     });

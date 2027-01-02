@@ -77,6 +77,7 @@ mod large_preview;
 mod miller_island;
 mod notices;
 mod pane_drop;
+pub(crate) mod pane_memory;
 mod preview_dock;
 mod status_bar;
 mod tabs;
@@ -104,6 +105,8 @@ const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 struct NavMeasure {
     /// The breadcrumb strip (truncation input).
     crumbs: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The field for typing a path, when last open in a notch.
+    typed: std::rc::Rc<std::cell::Cell<f32>>,
     /// The whole bar: its buttons hide in a narrow one
     /// (`paths::nav_controls_fit`, a container query per bar).
     nav: std::rc::Rc<std::cell::Cell<f32>>,
@@ -118,6 +121,7 @@ impl Default for NavMeasure {
     fn default() -> Self {
         Self {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            typed: Default::default(),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             history_anchors: Default::default(),
             crumb_boxes: Default::default(),
@@ -641,6 +645,7 @@ impl WorkspaceView {
             view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
+            pane_memory::recall(&mut state, &start, cx);
             if let Some(mode) = view_mode {
                 state.view = mode;
             }
@@ -1545,8 +1550,9 @@ impl WorkspaceView {
         (self.model.other_pane(id)).filter(|other| !self.pane_at_home(*other, cx))
     }
 
-    fn remove_pane_entities(&mut self, ids: &[PaneId]) {
+    fn remove_pane_entities(&mut self, ids: &[PaneId], cx: &mut App) {
         for id in ids {
+            self.remember_panels(*id, cx);
             self.panes.remove(id);
             self._pane_subs.remove(id);
             self.nav_measures.remove(id);
@@ -1614,7 +1620,7 @@ impl WorkspaceView {
                 return;
             }
             if let Closed::Panes(ids) = self.model.close_tab(index) {
-                self.remove_pane_entities(&ids);
+                self.remove_pane_entities(&ids, cx);
             }
             closed_any = true;
         }
@@ -1703,7 +1709,7 @@ impl WorkspaceView {
             push_closed_pane(&mut self.closed_panes, record);
         }
         if let Closed::Panes(ids) = self.model.close_pane(pane) {
-            self.remove_pane_entities(&ids);
+            self.remove_pane_entities(&ids, cx);
         }
         self.focus_active(window, cx);
         self.persist_session(cx);
@@ -1728,6 +1734,7 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
                 self.insert_pane(id, state, true, window, cx);
+                let was_active = self.model.active_pane();
                 if self.model.reinsert_pane(
                     record.tab_id,
                     &record.sibling_leaves,
@@ -1735,10 +1742,13 @@ impl WorkspaceView {
                     record.side,
                     record.ratio,
                 ) {
-                    self.focus_active(window, cx);
-                    self.persist_session(cx);
+                    let root = &self.model.active_tab().root;
+                    let beside = root
+                        .sibling_context(id)
+                        .map_or(vec![], |(leaves, ..)| leaves);
+                    self.show_split(&beside, was_active, window, cx);
                 } else {
-                    self.remove_pane_entities(&[id]);
+                    self.remove_pane_entities(&[id], cx);
                 }
             }
             return;
@@ -1787,8 +1797,8 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab follows Settings rather than inheriting per-pane Miller or
-        // address bar overrides from the active pane (#2648).
+        // The active pane's Miller columns and address bar are not inherited
+        // (#2648): a new tab has the folder's own ([`pane_memory`]).
         let source = self.panes.get(&self.model.active_pane()).cloned();
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
@@ -1799,6 +1809,7 @@ impl WorkspaceView {
             Some(Some(seeded)) => seeded,
             _ => self.initial_pane_state(path, cx),
         };
+        pane_memory::recall(&mut state, path, cx);
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -1838,11 +1849,13 @@ impl WorkspaceView {
     fn open_beside(
         &mut self,
         beside: &[PaneId],
-        state: PaneState,
+        mut state: PaneState,
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = state.path().to_string();
+        pane_memory::recall(&mut state, &folder, cx);
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
         self.place_beside(beside, id, side, window, cx);
@@ -1939,7 +1952,7 @@ impl WorkspaceView {
                 if removed.is_empty() {
                     self.split(Some(Side::Right), window, cx);
                 } else {
-                    self.remove_pane_entities(&removed);
+                    self.remove_pane_entities(&removed, cx);
                     self.focus_active(window, cx);
                     self.persist_session(cx);
                 }
@@ -2290,7 +2303,7 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         let old = self.model.all_panes();
         self.apply_saved_window(saved, window, cx);
-        self.remove_pane_entities(&old);
+        self.remove_pane_entities(&old, cx);
         // Tab ids restart with the new tabs: old records would name them.
         self.closed_panes.clear();
         self.tabs.clear_reveal();
@@ -3971,15 +3984,7 @@ impl WorkspaceView {
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
             field::pill("address-bar-edit", pill_box, chrome, tk)
-                .map(|d| {
-                    if notch_nav {
-                        // As wide as the path it opens with, where there is room.
-                        let wide = path.chars().count() as f32 * 7.5 + 40.0;
-                        d.w(tk.px(wide.clamp(280., 560.))).flex_shrink(1.)
-                    } else {
-                        d.flex_1()
-                    }
-                })
+                .flex_1()
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
@@ -4279,21 +4284,19 @@ impl WorkspaceView {
                         tk,
                     ))
                 })
-                .when(!notch_nav, |d| {
-                    d.child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let width = f32::from(bounds.size.width);
-                                if measured.replace(width) != width {
-                                    crate::ui::redraw_after_frame(window);
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let width = f32::from(bounds.size.width);
+                            if measured.replace(width) != width {
+                                crate::ui::redraw_after_frame(window);
+                            }
+                        },
+                        |_, _, _, _| {},
                     )
-                })
+                    .absolute()
+                    .size_full(),
+                )
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
@@ -4420,6 +4423,10 @@ impl WorkspaceView {
                     }
                 }))
                 .into_any_element()
+        };
+        let center = match notch_nav {
+            true => cutout::address_box(center, address.is_some(), &path, &measure, tk),
+            false => center,
         };
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
@@ -4644,6 +4651,37 @@ impl Render for WorkspaceView {
             (None, single_tab_controls)
         };
         let tr_pane = top_right_pane(&tab.root);
+        // Floating Islands hoists a lone pane's Miller columns into their
+        // own left island (`millerHoistedToIsland`, #434, #2634); a split
+        // keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
+        for id in &pane_ids {
+            let active = *id == active_id;
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
+                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
+                    && self.titles_itself(*id, &lt, cx));
+            let has_bottom = status_in_notch
+                && settings.show_status_bar
+                && active
+                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
+            // The window's buttons need the full height beside a title.
+            let controls = pane_controls.is_some() && (!split || *id == tr_pane);
+            let top_height = lt.cutout.map_or(0.0, |c| {
+                match self.titles_itself(*id, &lt, cx) && !controls {
+                    true => c.title_notch_height,
+                    false => c.notch_height,
+                }
+            });
+            self.panes[id].update(cx, |p, _| {
+                p.active = active;
+                p.miller_hoisted = hoist && active;
+                p.cutout.has_top = has_top;
+                p.cutout.has_bottom = has_bottom;
+                p.cutout.top_height = top_height;
+                p.cutout.apart = lt.cutout.is_some() && !split;
+            });
+        }
         let owner_view = cx.entity().downgrade();
         let dialog_pane = self.dialog_pane(cx);
         let mut heads: HashMap<PaneId, PaneHead> = if split {
@@ -4692,7 +4730,7 @@ impl Render for WorkspaceView {
             HashMap::from([(active_id, head)])
         };
         if !nav_shown {
-            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, &lt, window, cx);
+            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, window, cx);
         }
         let this = cx.weak_entity();
         let owner = SplitOwner {
@@ -4743,27 +4781,6 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // Floating Islands hoists a lone pane's Miller columns into their
-        // own left island (`millerHoistedToIsland`, #434, #2634); a split
-        // keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !split && !self.at_home(cx);
-        for id in &pane_ids {
-            let active = *id == active_id;
-            let graph_shown = self.panes[id].read(cx).graph().is_some();
-            let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
-                || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
-                    && self.titles_itself(*id, &lt, cx));
-            let has_bottom = status_in_notch
-                && settings.show_status_bar
-                && active
-                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
-            self.panes[id].update(cx, |p, _| {
-                p.active = active;
-                p.miller_hoisted = hoist && active;
-                p.cutout.has_top = has_top;
-                p.cutout.has_bottom = has_bottom;
-            });
-        }
         let status = if status_in_notch {
             if settings.show_status_bar {
                 None

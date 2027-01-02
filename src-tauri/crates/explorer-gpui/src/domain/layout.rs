@@ -773,6 +773,8 @@ pub struct Cutout {
     pub notch_outer_radius: f32,
     pub notch_inner_radius: f32,
     pub notch_height: f32,
+    /// `notch_height` for a folder's title alone.
+    pub title_notch_height: f32,
     pub status_notch_height: f32,
     pub tab_raise: f32,
     pub tab_radius: f32,
@@ -2101,6 +2103,7 @@ impl LayoutTokens {
                 notch_outer_radius: r.var_px("layout-cutout-notch-outer-radius").unwrap_or(12.0),
                 notch_inner_radius: r.var_px("layout-cutout-notch-inner-radius").unwrap_or(15.0),
                 notch_height: r.var_px("layout-cutout-notch-height").unwrap_or(38.0),
+                title_notch_height: r.var_px("layout-cutout-title-notch-height").unwrap_or(24.0),
                 status_notch_height: r
                     .var_px("layout-cutout-status-notch-height")
                     .unwrap_or(32.0),
@@ -3429,6 +3432,12 @@ mod tests {
         };
         assert_eq!(at(5.5, &light), (14.0, 0, light.resize.grip.clone()));
         assert_eq!(at(0.0, &light).2, at(0.0, &islands).2);
+        // So are the selected items, in every view (#2697).
+        let selected = |of: &LayoutTokens| {
+            let style = of.row_style.clone();
+            (style.radius, style.details_selected, style.other_selected)
+        };
+        assert_eq!(selected(&light), selected(&islands));
         assert_eq!(light.placement.address_bar, AddressBarPlace::TopLeftNotch);
         assert_eq!(light.placement.pane_title, PaneTitlePlace::TopLeftNotch);
         assert_eq!(
@@ -3452,8 +3461,8 @@ mod tests {
         assert_eq!(c.opening_radius, 16.0);
         assert_eq!(c.notch_outer_radius, 12.0);
         assert_eq!(c.notch_inner_radius, 15.0);
-        assert_eq!(c.notch_height, 38.0);
-        assert_eq!(c.status_notch_height, 32.0);
+        assert_eq!((c.notch_height, c.title_notch_height), (38.0, 24.0));
+        assert_eq!(c.status_notch_height, 28.0);
         assert_eq!(c.edge_width, 1.5);
         assert!(c.edge.3 > 0);
         assert!(c.shadow.3 > 0);
@@ -3469,7 +3478,7 @@ mod tests {
         let compact_ctx = Context::opaque(true, 1.0, true);
         let compact = tokens(FRAME_ID, "light", compact_ctx);
         let cc = compact.cutout.expect("compact cutout");
-        assert_eq!(cc.notch_height, 32.0);
+        assert_eq!((cc.notch_height, cc.title_notch_height), (32.0, 22.0));
         assert_eq!(cc.status_notch_height, 26.0);
         assert_eq!(cc.opening_radius, 12.0);
 

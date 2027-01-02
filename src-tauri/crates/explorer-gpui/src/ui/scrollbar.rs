@@ -284,11 +284,23 @@ pub fn with_vertical<H: ScrollbarHandle + Clone>(
     handle: &H,
     tk: &Tokens,
 ) -> AnyElement {
+    with_vertical_above(px(0.), content, id, handle, tk)
+}
+
+/// [`with_vertical`], the bar ending `bottom` above the box's own.
+pub fn with_vertical_above<H: ScrollbarHandle + Clone>(
+    bottom: Pixels,
+    content: impl IntoElement,
+    id: impl Into<ElementId>,
+    handle: &H,
+    tk: &Tokens,
+) -> AnyElement {
+    let bar = div().absolute().inset_0().bottom(bottom);
     div()
         .relative()
         .size_full()
         .child(content)
-        .child(vertical(id, handle, tk))
+        .child(bar.child(vertical(id, handle, tk)))
         .into_any_element()
 }
 

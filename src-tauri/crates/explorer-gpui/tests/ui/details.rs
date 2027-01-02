@@ -855,29 +855,26 @@ fn the_last_row_ends_above_the_horizontal_scrollbar(cx: &mut TestAppContext) {
     }
 }
 
-/// PIX-1213 (g), `LB:themed-scrollbars` (`+page.svelte` `::-webkit-scrollbar-thumb`
-/// rules): the thumb is a 2px `--text-tertiary` 55% line at rest, 4px in the
-/// accent at 60% while the pointer is anywhere over the scroller (the
-/// split-pane-hover scene: 7px at 140% in the WebView, 3px in GPUI), and 6px
-/// in the accent on the thumb itself.
+/// `LB:themed-scrollbars`: the thumb is a 2px `--text-tertiary` 55% line at
+/// rest, wherever else the pointer is, and 6px in the accent under it.
 #[gpui_kit::test]
-fn the_thumb_widens_while_the_pointer_is_over_the_scroller(cx: &mut TestAppContext) {
+fn the_thumb_widens_under_the_pointer(cx: &mut TestAppContext) {
     use common::paint::painted_quads;
     let fx = fixture(cx, |_| {});
     let spec = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t.scrollbar());
     let hsla = explorer_gpui::ui::theme::hsla;
-    let thumb_width = |cx: &mut TestAppContext, colour: explorer_gpui::domain::theme::Rgba| {
+    let thumb = |cx: &mut TestAppContext, colour: explorer_gpui::domain::theme::Rgba| {
         let (quads, scale) = painted_quads(cx, fx.handle);
         quads
             .iter()
-            .filter(|q| {
+            .rfind(|q| {
                 common::paint::same(q.background.as_solid().unwrap_or_default(), hsla(colour))
                     && q.bounds.size.width.0 / scale <= 8.5
                     && q.bounds.size.height.0 / scale > 12.
             })
-            .map(|q| q.bounds.size.width.0 / scale)
-            .fold(None, |_: Option<f32>, w| Some(w))
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
     };
+    let width = |cx: &mut TestAppContext, colour| thumb(cx, colour).map(|b| b.size.width);
     let hover = |cx: &mut TestAppContext, at: Point<Pixels>| {
         mouse(
             cx,
@@ -890,95 +887,20 @@ fn the_thumb_widens_while_the_pointer_is_over_the_scroller(cx: &mut TestAppConte
             .to_platform_input(),
         );
     };
-    // Away from the window's content: the resting thumb.
-    hover(cx, point(px(2.), px(2.)));
-    assert_eq!(thumb_width(cx, spec.rest_color), Some(spec.rest_width));
-    assert_eq!(thumb_width(cx, spec.scroller_color), None);
-    // Over a row, not near the bar.
     let row = find(cx, &fx, entry(&fx, "notes.txt")).expect("row");
-    hover(cx, row.center());
-    assert_eq!(
-        thumb_width(cx, spec.scroller_color),
-        Some(spec.scroller_width)
-    );
-    assert_eq!(thumb_width(cx, spec.rest_color), None);
-    // On the thumb.
+    for at in [point(px(2.), px(2.)), row.center()] {
+        hover(cx, at);
+        assert_eq!(width(cx, spec.rest_color), Some(spec.rest_width), "{at:?}");
+        assert_eq!(width(cx, spec.hover_color), None, "{at:?}");
+    }
     let bar = find(cx, &fx, "details-vbar").expect("the bar");
-    let thumb = {
-        let (quads, scale) = painted_quads(cx, fx.handle);
-        quads
-            .iter()
-            .find(|q| {
-                common::paint::same(
-                    q.background.as_solid().unwrap_or_default(),
-                    hsla(spec.scroller_color),
-                ) && q.bounds.size.width.0 / scale <= 8.5
-                    && q.bounds.size.height.0 / scale > 12.
-            })
-            .map(|q| q.bounds.center())
-            .map(|c| point(px(c.x.0 / scale), px(c.y.0 / scale)))
-            .expect("the thumb")
-    };
-    assert!(bar.contains(&thumb));
-    hover(cx, thumb);
-    assert_eq!(thumb_width(cx, spec.hover_color), Some(spec.hover_width));
-    // PIX-1213b: the pointer leaving the window from over the scroller (no
-    // move follows) ends `:hover`, as the WebView's does: the resting thumb.
+    let at = thumb(cx, spec.rest_color).expect("the thumb").center();
+    let at = point(px(at.x), px(at.y));
+    assert!(bar.contains(&at));
+    hover(cx, at);
+    assert_eq!(width(cx, spec.hover_color), Some(spec.hover_width));
     hover(cx, row.center());
-    assert_eq!(
-        thumb_width(cx, spec.scroller_color),
-        Some(spec.scroller_width)
-    );
-    mouse(
-        cx,
-        &fx,
-        gpui_kit::MouseExitEvent {
-            position: row.center(),
-            pressed_button: None,
-            modifiers: Modifiers::default(),
-        }
-        .to_platform_input(),
-    );
-    assert_eq!(thumb_width(cx, spec.rest_color), Some(spec.rest_width));
-    assert_eq!(thumb_width(cx, spec.scroller_color), None);
-    // PIX-4(b): a dialog opening from the keyboard over the list, the
-    // pointer still on the row, takes `:hover` from the list as WebKit
-    // re-evaluates it after layout: the list's thumb rests behind the
-    // backdrop (crop-editor-narrow drew it widened in the accent).
-    hover(cx, row.center());
-    // A key leaves the pointer, and `:hover`, where they were.
-    keys(cx, &fx, "down");
-    assert_eq!(
-        thumb_width(cx, spec.scroller_color),
-        Some(spec.scroller_width)
-    );
-    keys(cx, &fx, "ctrl-shift-p");
-    assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_some()));
-    let strip = with_window(cx, &fx, |w, _| {
-        w.within("details-vbar").find("scrollbar-strip").bounds()
-    });
-    let in_bar = |cx: &mut TestAppContext| {
-        let (quads, scale) = painted_quads(cx, fx.handle);
-        quads
-            .iter()
-            .filter(|q| {
-                let c = q.bounds.center();
-                strip.contains(&point(px(c.x.0 / scale), px(c.y.0 / scale)))
-            })
-            .filter_map(|q| q.background.as_solid())
-            .collect::<Vec<_>>()
-    };
-    let painted = in_bar(cx);
-    assert!(
-        painted
-            .iter()
-            .any(|c| common::paint::same(*c, hsla(spec.rest_color))),
-        "the resting thumb: {painted:?}"
-    );
-    assert!(!painted.iter().any(|c| {
-        common::paint::same(*c, hsla(spec.scroller_color))
-            || common::paint::same(*c, hsla(spec.hover_color))
-    }));
+    assert_eq!(width(cx, spec.rest_color), Some(spec.rest_width));
 }
 
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,

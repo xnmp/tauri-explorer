@@ -90,7 +90,6 @@ impl PreviewView {
                 cx,
             ))
             .font_features(crate::ui::theme::no_ligatures())
-            .word_break(gpui_kit::WordBreak::BreakAll)
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)

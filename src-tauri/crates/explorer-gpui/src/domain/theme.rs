@@ -413,11 +413,6 @@ pub struct ScrollbarSpec {
     pub gutter: f32,
     pub rest_width: f32,
     pub rest_color: Rgba,
-    /// `:hover::-webkit-scrollbar-thumb` (the pointer anywhere over the
-    /// scroller, `+page.svelte`): a 2px border (a 4px thumb) in the accent
-    /// at 60%.
-    pub scroller_width: f32,
-    pub scroller_color: Rgba,
     pub hover_width: f32,
     pub hover_color: Rgba,
 }
@@ -428,8 +423,6 @@ impl ThemeTokens {
             gutter: 8.0,
             rest_width: 8.0 - 2.0 * 3.0,
             rest_color: self.text_tertiary.mix_transparent(55.0),
-            scroller_width: 8.0 - 2.0 * 2.0,
-            scroller_color: self.accent.mix_transparent(60.0),
             hover_width: 8.0 - 2.0 * 1.0,
             hover_color: self.accent,
         }

@@ -180,11 +180,9 @@ fn bar_overlay(
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);
     let wide = tk.px(spec.hover_width);
-    let mid = tk.px(spec.scroller_width);
     let inset = |w: Pixels| (gutter - w) / 2.;
     let thumb = |c: Rgba| hsla(tk.bevel.map_or(c, |b| b.face));
     let (rest_bg, hover_bg) = (thumb(spec.rest_color), thumb(spec.hover_color));
-    let scroller_bg = thumb(spec.scroller_color);
     // The strip the bar owns while it shows. Content must stay out of it;
     // the layout-invariant tests find it as `scrollbar-strip`.
     let strip = showing.then(|| {
@@ -236,10 +234,6 @@ fn bar_overlay(
             ]
         }
     });
-    let edges = tk
-        .bevel
-        .map(|b| bevel::edge(bevel::Edge::Raised, &b, tk))
-        .unwrap_or_default();
     let radius = if tk.bevel.is_some() { px(0.) } else { gutter };
     div()
         .id(id)
@@ -251,21 +245,12 @@ fn bar_overlay(
             bar.mode(ScrollbarMode::Always)
                 .viewport_from_layout()
                 .styles(move |s| {
-                    s.thumb_edges(edges)
-                        .track(|t| t.bg(transparent_black()).width(gutter))
+                    s.track(|t| t.bg(transparent_black()).width(gutter))
                         .track_hover(|t| t.bg(transparent_black()))
                         .track_active(|t| {
                             t.bg(transparent_black()).border_color(transparent_black())
                         })
                         .thumb(|t| t.bg(rest_bg).width(rest).inset(inset(rest)).radius(radius))
-                        // The pointer anywhere over the scroller (not on the
-                        // thumb): `:hover::-webkit-scrollbar-thumb`.
-                        .thumb_scroller_hover(|t| {
-                            t.bg(scroller_bg)
-                                .width(mid)
-                                .inset(inset(mid))
-                                .radius(radius)
-                        })
                         .thumb_hover(|t| {
                             t.bg(hover_bg).width(wide).inset(inset(wide)).radius(radius)
                         })

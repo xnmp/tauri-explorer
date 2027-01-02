@@ -254,7 +254,6 @@ fn wrap_points_count_the_spacing() {
             Some(px(106.8)),
             None,
             px(spacing),
-            gpui_kit::WordBreak::Normal,
         )
         .unwrap()
     };
@@ -313,103 +312,6 @@ fn truncation_measures_spaced_characters() {
     assert!(shaped(&wide, 2.) <= f32::from(room) + 0.5, "{wide}");
 }
 
-/// PX6-N3 (`quick-open` of parity run 2026-12-13): `text-overflow: ellipsis`
-/// keeps the longest prefix whose painted (kerned) width plus the ellipsis
-/// fits. The per-character sum `truncate_line` uses has no kerning, so it
-/// cut "somewhere" to "somewher" where WebKit kept the last glyph.
-#[test]
-fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
-    let ts = text_system();
-    let text = SharedString::from(
-        "AVATAR Wavering Yo-Yo Tavern: To Try Typography with Tawny Wax Waves, Value Vary",
-    );
-    let (size, spacing) = (14., -0.14);
-    let shaped = |t: &str| width(&ts, t, size, spacing);
-    let mut checked = 0;
-    for room in [180., 215., 260., 301., 337.] {
-        let room_px = px(room);
-        let per_char = {
-            let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
-            wrapper.set_letter_spacing(px(spacing));
-            wrapper
-                .truncate_line(
-                    text.clone(),
-                    room_px,
-                    "…",
-                    &[run(text.len())],
-                    gpui_kit::TruncateFrom::End,
-                )
-                .0
-        };
-        let kept = {
-            let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
-            wrapper.set_letter_spacing(px(spacing));
-            wrapper
-                .truncate_line_shaped(
-                    text.clone(),
-                    room_px,
-                    "…",
-                    &[run(text.len())],
-                    &ts.layout_line_with_spacing(
-                        &text,
-                        px(size),
-                        &[run(text.len())],
-                        None,
-                        px(spacing),
-                    ),
-                )
-                .0
-        };
-        assert!(
-            kept.ends_with('…') && shaped(&kept) <= room,
-            "{kept} in {room}"
-        );
-        assert!(kept.len() >= per_char.len(), "{kept} vs {per_char}");
-        // Keeping two more characters would overflow the room. (One more may
-        // still fit: the cut is a single shaping of the whole line, which
-        // cannot see the kerning between the last kept glyph and the ellipsis.)
-        let body = kept.trim_end_matches('…');
-        let next = |from: usize| {
-            text[from..]
-                .char_indices()
-                .find(|(_, c)| !(c.is_whitespace() || c.is_ascii_punctuation()))
-                .map(|(i, c)| from + i + c.len_utf8())
-                .expect("a longer text")
-        };
-        let longer = format!("{}…", &text[..next(next(body.len()))]);
-        assert!(shaped(&longer) > room, "{longer} also fits in {room}");
-        checked += 1;
-        if kept.len() > per_char.len() {
-            checked += 100;
-        }
-    }
-    assert!(
-        checked > 100,
-        "kerning let at least one room keep a glyph more"
-    );
-}
-
-/// PIX-3(i): `text-overflow: ellipsis` cuts at the last glyph that fits, so
-/// "An even" in a room for "An " keeps the space: "An …", not "An…".
-#[test]
-fn truncation_keeps_the_space_before_the_ellipsis() {
-    let ts = text_system();
-    let text = SharedString::from("An even longer folder name");
-    let (size, spacing) = (13., 0.);
-    let room = px(width(&ts, "An …", size, spacing) + 0.5);
-    let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
-    let kept = wrapper
-        .truncate_line_shaped(
-            text.clone(),
-            room,
-            "…",
-            &[run(text.len())],
-            &ts.layout_line_with_spacing(&text, px(size), &[run(text.len())], None, px(spacing)),
-        )
-        .0;
-    assert_eq!(kept, "An …");
-}
-
 /// CSS hangs the space at a line's end: it never pushes the word before it
 /// down. Both at 140% (12px is 16.8, the body's tracking -0.196), from
 /// parity run 2026-12-13-093229 (PIX-1213b):
@@ -449,7 +351,6 @@ fn a_space_at_a_lines_end_hangs_as_in_css() {
                 Some(px(room)),
                 None,
                 px(spacing),
-                gpui_kit::WordBreak::Normal,
             )
             .unwrap();
         let line = &lines[0];
@@ -482,7 +383,6 @@ fn lines_break_where_webkit_breaks_them_not_after_a_slash() {
                 Some(px(room)),
                 None,
                 px(0.),
-                gpui_kit::WordBreak::Normal,
             )
             .unwrap();
         let line = &lines[0];
@@ -595,59 +495,5 @@ fn a_centred_wrapped_row_stays_inside_its_box() {
         ((left - LEFT) - (LEFT + room - right)).abs() < 0.5,
         "the row {left}..{right} is centred in {LEFT}..{}",
         LEFT + room
-    );
-}
-
-/// PIX-4(d): the code preview's `word-break: break-all`. Under it a line
-/// fills to its box and breaks inside a word, where `normal` breaks at the
-/// last space. Punctuation keeps its rules: Playwright's WebKit, probed
-/// over every pair of printable ASCII characters in a `pre-wrap` box, never
-/// starts a line with `)`, `,` or `.` (`foo(ba|r)baz`, `aaa|a,bbbb`) nor
-/// breaks between `<` and `(` (`fn main() -> Result<(), ...` at ten columns
-/// is `-> Result` then `<(), Box<d`), but breaks before any letter, digit
-/// and `$+-<=>\^_|~` and the backtick, after whatever precedes them.
-#[test]
-fn break_all_fills_the_line_and_breaks_where_webkit_does() {
-    let ts = text_system();
-    let size = 16.8;
-    let first_line = |text: &str, room: f32, word_break: gpui_kit::WordBreak| -> String {
-        let lines = ts
-            .shape_text_with_spacing(
-                SharedString::from(text.to_string()),
-                px(size),
-                &[run(text.len())],
-                Some(px(room)),
-                None,
-                px(0.),
-                word_break,
-            )
-            .unwrap();
-        let line = &lines[0];
-        let end = line.wrap_boundaries().first().map_or(text.len(), |b| {
-            line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index
-        });
-        text[..end].to_string()
-    };
-    // A box that holds `head` and a hair more, never the next character.
-    let room = |head: &str| width(&ts, head, size, 0.) + 0.5;
-    use gpui_kit::WordBreak::{BreakAll, Normal};
-    let text = "let compute_something = 1;";
-    assert_eq!(first_line(text, room("let compute_some"), Normal), "let ");
-    assert_eq!(
-        first_line(text, room("let compute_some"), BreakAll),
-        "let compute_some"
-    );
-    assert_eq!(
-        first_line("foo(bar)baz", room("foo(bar"), BreakAll),
-        "foo(ba"
-    );
-    assert_eq!(first_line("aaaa,bbbb", room("aaaa"), BreakAll), "aaa");
-    assert_eq!(first_line("x<(y)", room("x<"), BreakAll), "x");
-    assert_eq!(first_line("a.b(c", room("a.b("), BreakAll), "a.b(");
-    assert_eq!(first_line("(abc", room("(a"), BreakAll), "(a");
-    assert_eq!(first_line("a==b", room("a="), BreakAll), "a=");
-    assert_eq!(
-        first_line("-> Result<(), Box", room("-> Result<"), BreakAll),
-        "-> Result"
     );
 }

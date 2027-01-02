@@ -34,6 +34,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
   and drops the ones before it (#2628).
 - In Frame, the address tab grows smoothly into the field for typing a path, and back
   (#2692).
+- In Frame, the focused pane of a split is outlined in the accent colour, as in Floating
+  Islands (#2708).
 - `Ctrl+Shift+T` opens a closed pane with the animation a new one has (#2701).
 - Details starts nearer the pane's left edge, and the line beside an open folder's contents
   is unbroken and sits under its caret (#2702).

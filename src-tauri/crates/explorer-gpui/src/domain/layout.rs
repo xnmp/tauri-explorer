@@ -763,6 +763,8 @@ pub struct Cutout {
     pub fill_focused: Rgba,
     pub fill_unfocused: Rgba,
     pub edge: Rgba,
+    /// The focused pane's in a split (`--layout-cutout-edge-focused`).
+    pub edge_focused: Rgba,
     pub edge_width: f32,
     pub shadow: Rgba,
     pub shadow_blur: f32,
@@ -789,6 +791,16 @@ impl Cutout {
             notch_outer: self.notch_outer_radius,
             notch_inner: self.notch_inner_radius,
         }
+    }
+
+    /// A split pane's opening, outlined while it has the focus (#2708).
+    pub fn split_pane(self, focused: bool) -> Self {
+        let edge = if focused {
+            self.edge_focused
+        } else {
+            self.edge
+        };
+        Cutout { edge, ..self }
     }
 
     pub fn paint(&self) -> crate::domain::cutout_shape::OpeningPaint {
@@ -2093,6 +2105,9 @@ impl LayoutTokens {
                     .var_color("layout-cutout-fill-unfocused")
                     .unwrap_or(base_color),
                 edge: r.var_color("layout-cutout-edge").unwrap_or(CLEAR),
+                edge_focused: (r.var_color("layout-cutout-edge-focused"))
+                    .or_else(|| r.var_color("layout-cutout-edge"))
+                    .unwrap_or(CLEAR),
                 edge_width: r.var_px("layout-cutout-edge-width").unwrap_or(1.5),
                 shadow: r.var_color("layout-cutout-shadow").unwrap_or(CLEAR),
                 shadow_blur: r.var_px("layout-cutout-shadow-blur").unwrap_or(14.0),
@@ -3466,6 +3481,10 @@ mod tests {
         assert_eq!(c.edge_width, 1.5);
         assert!(c.edge.3 > 0);
         assert!(c.shadow.3 > 0);
+        // The focused pane of a split has Floating Islands' accent outline.
+        let accent = islands.split_active.border.expect("an edge").color;
+        assert_eq!(c.split_pane(true).paint().edge, accent);
+        assert_eq!(c.split_pane(false).paint(), c.paint());
 
         // Dark theme derives dark solid frame and distinct focused/unfocused fills.
         let dark = tokens(FRAME_ID, "dark", CTX);

@@ -70,6 +70,7 @@ mod ai_filter;
 mod caret_picker;
 mod cutout;
 mod file_picker;
+mod filter_box;
 mod history_menu;
 mod home;
 mod large_preview;
@@ -229,6 +230,8 @@ struct PaneHead {
     status: Option<AnyElement>,
     /// The dialog over this pane alone.
     dialog: Option<AnyElement>,
+    /// The filter box, when no address bar holds it.
+    filter: Option<AnyElement>,
 }
 
 /// Whose split dividers a tree draws: the window (to commit a ratio), the
@@ -3265,6 +3268,12 @@ impl WorkspaceView {
                 let mut head = heads.remove(id).unwrap_or_default();
                 let pane =
                     (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
+                let pane = match head.filter.take() {
+                    Some(filter) => {
+                        (div().relative().size_full().child(pane).child(filter)).into_any_element()
+                    }
+                    None => pane,
+                };
                 if let Some(cutout) = lt.cutout.filter(|_| split) {
                     let in_notch = lt.placement.address_bar
                         == crate::domain::layout::AddressBarPlace::TopLeftNotch;
@@ -3936,176 +3945,10 @@ impl WorkspaceView {
         let up_tip = nav_tooltip(cx, CommandId::GoUp);
         let refresh_tip = nav_tooltip(cx, CommandId::Refresh);
         let shown = AppState::get(cx).settings.nav_bar_buttons;
-        let filter = self.filter.as_ref().filter(|_| active);
         let address = self.address.as_ref().filter(|_| active);
         // `FilterBar.svelte`: a 220px pill after the address bar, which
         // stays (`NavigationBar.svelte` renders both).
-        let chip =
-            filter.and_then(|_| ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()));
-        // The chip's pill is the wider one (`.filter-bar.ai`).
-        let filter_width = if chip.is_some() {
-            280.
-        } else {
-            field::FILTER_WIDTH
-        };
-        let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
-            let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            let status = self.ai_filter_line(focused, cx);
-            let has_text = !input.read(cx).value().is_empty();
-            let chrome =
-                field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
-            // `.filter-bar.ai-error`, focused or not.
-            let chrome = match chip {
-                Some(ai_filter::Chip::Error) => field::PillChrome {
-                    stroke: tk.t.critical,
-                    ..chrome
-                },
-                _ => chrome,
-            };
-            // `flex-shrink: 0` in the CSS, which paints past a pane
-            // narrower than the pill; here it gives way instead, once the
-            // breadcrumbs are gone.
-            let filter_pill = field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
-                .flex_shrink(1.)
-                .w(tk.px(filter_width))
-                .gap(tk.px(field::FILTER_GAP))
-                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                    let m = &e.keystroke.modifiers;
-                    if crate::domain::ai_filter::is_ai_filter_key(
-                        &e.keystroke.key,
-                        m.alt,
-                        m.control,
-                        m.shift,
-                        m.platform,
-                    ) {
-                        this.run_ai_filter(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                    if e.keystroke.key == "escape" {
-                        this.close_filter(cx);
-                        this.focus_active(w, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                // `.filter-bar.ai`: 280px with a 4px leading inset, the AI
-                // chip in place of the search icon.
-                .map(|d| match chip {
-                    Some(chip) => {
-                        let pane = self.active_pane().read(cx);
-                        let query = pane.state.ai_filter().target().map(|t| t.query.as_str());
-                        let title = format!("AI filter: {}", query.unwrap_or_default());
-                        d.pl(tk.px(4.)).child(chip.render(title, tk))
-                    }
-                    None => d.child(
-                        Icon::new(IconName::Search)
-                            .with_size(tk.px(14.))
-                            .text_color(tk.c(|t| t.text_tertiary)),
-                    ),
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field::pill_input(input, tk, cx)),
-                )
-                // `.filter-clear`, shown once there is text: closes the bar.
-                .when(has_text, |d| {
-                    let clear = div()
-                        .id("filter-clear")
-                        .test_support()
-                        .flex_none()
-                        .size(tk.px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .relative()
-                        .group("filter-clear")
-                        .rounded(tk.radius(8.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        // The WebView's own 12px cross in
-                        // `--text-tertiary`, `--text-primary` hovered.
-                        .children(crate::ui::icons::hover_swap(
-                            "filter-clear",
-                            crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
-                            crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
-                            f32::from(tk.px(12.)),
-                        ));
-                    // A `<button>`, after the input in the page's order.
-                    let stop = keyed::Stop {
-                        id: "filter-clear".into(),
-                        radius: tk.px(8.),
-                        keys: keyed::Keys::Button,
-                        click: true,
-                    };
-                    let close = keyed::press(cx, |this, w, cx| {
-                        this.close_filter(cx);
-                        this.focus_active(w, cx);
-                    });
-                    d.child(keyed::control(clear, stop, close, tk, window, cx))
-                })
-                // `.filter-ai-status`: floats 6px below the box, right
-                // aligned, so showing it never shifts the toolbar or list;
-                // an opaque card (#1789), critical text on `.ai-error`.
-                .children(status.map(|line| {
-                    let color = if matches!(chip, Some(ai_filter::Chip::Error)) {
-                        tk.c(|t| t.critical)
-                    } else {
-                        tk.c(|t| t.text_secondary)
-                    };
-                    let body = match line {
-                        ai_filter::AiLine::Status(text) => {
-                            div().child(text.clone().test_text(text)).into_any_element()
-                        }
-                        // `.filter-ai-status kbd`: 11px, hairline-bordered.
-                        ai_filter::AiLine::Hint => {
-                            let key = crate::domain::ai_filter::HINT_KEY;
-                            let rest = crate::domain::ai_filter::HINT
-                                .strip_prefix(key)
-                                .unwrap_or_default();
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .px(tk.px(4.))
-                                        .border_1()
-                                        .border_color(tk.c(|t| t.divider))
-                                        .rounded(tk.radius(3.))
-                                        .text_size(tk.text_px(11.))
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child(key.test_text(key)),
-                                )
-                                .child(rest.test_text(rest))
-                                .into_any_element()
-                        }
-                    };
-                    div().absolute().top_full().right_0().child(deferred(
-                        div()
-                            .id("filter-ai-status")
-                            .test_support()
-                            .mt(tk.px(6.))
-                            .max_w(tk.px(320.))
-                            .px(tk.px(8.))
-                            .py(tk.px(4.))
-                            .border_1()
-                            .border_color(tk.c(|t| t.divider))
-                            .rounded(tk.radius(4.))
-                            .bg(tk.c(|t| t.card.over(t.background)))
-                            .shadow_md()
-                            .text_size(tk.text_px(12.))
-                            .line_height(relative(1.35))
-                            .text_color(color)
-                            .child(body),
-                    ))
-                }))
-                .test_support();
-            // `filterIn` (AUD-7).
-            crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
-                .into_any_element()
-        });
+        let filter_pill = (active.then(|| self.filter_box(tk, window, cx))).flatten();
         let notch_nav =
             lt.placement.address_bar == crate::domain::layout::AddressBarPlace::TopLeftNotch;
         let center: AnyElement = if let Some((input, _)) = address {
@@ -4214,7 +4057,7 @@ impl WorkspaceView {
                     0.0
                 };
                 let filter = match filter_pill.is_some() {
-                    true => filter_width + 6.0,
+                    true => self.filter_width(cx) + 6.0,
                     false => 0.0,
                 };
                 (width - buttons - filter - 70.0) * tk.scale
@@ -4759,6 +4602,7 @@ impl Render for WorkspaceView {
                 navs.insert(*id, bar);
             }
         }
+        let nav_shown = navs.contains_key(&active_id);
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
         let mut tabs = match self.render_picker_header(&tk, window, cx) {
@@ -4827,6 +4671,7 @@ impl Render for WorkspaceView {
                             .as_ref()
                             .filter(|_| dialog_pane == Some(*id))
                             .map(|o| pane_dialog(*id, o.view.clone(), cx)),
+                        filter: None,
                     };
                     (*id, head)
                 })
@@ -4839,6 +4684,9 @@ impl Render for WorkspaceView {
             };
             HashMap::from([(active_id, head)])
         };
+        if !nav_shown {
+            heads.entry(active_id).or_default().filter = self.filter_popout(&tk, &lt, window, cx);
+        }
         let this = cx.weak_entity();
         let owner = SplitOwner {
             this: this.clone(),

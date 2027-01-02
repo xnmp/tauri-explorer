@@ -2240,7 +2240,7 @@ fn terminal_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
         if path.last().is_some_and(|l| l.contains("resize-focus-ring")) {
             return path
                 .iter()
-                .any(|p| p.contains("terminal-panel"))
+                .any(|p| p.contains("terminal-resize"))
                 .then(|| "separator".to_string());
         }
         path.get(path.len().wrapping_sub(2))

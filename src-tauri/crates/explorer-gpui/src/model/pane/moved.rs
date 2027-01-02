@@ -26,6 +26,8 @@ impl PaneState {
     /// is not taken along.
     pub fn moved(&self) -> Self {
         let mut pane = Self::split_from(self);
+        pane.miller = self.miller;
+        pane.address_bar = self.address_bar;
         pane.history = self.history.clone();
         pane.miller_tree = self.miller_tree;
         pane.miller_open = self.miller_open.clone();
@@ -40,6 +42,7 @@ impl PaneState {
             pane.ai = self.ai.clone();
             pane.filter = self.filter.clone();
             pane.filter_open = self.filter_open;
+            pane.results_only = self.results_only;
         }
         if pane.listing.is_some() {
             pane.reproject_all();

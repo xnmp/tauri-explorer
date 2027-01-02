@@ -23,6 +23,9 @@ use crate::domain::spring_load::SpringState;
 use crate::domain::tile_panels::BandSide;
 use crate::model::folders::{self, FolderListings, FolderLoad};
 
+mod results;
+pub use results::build_results;
+
 /// The filter's walk the view must run and report back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekLoad {
@@ -35,8 +38,21 @@ pub struct PeekLoad {
 struct FilterScan {
     root: String,
     ticket: u64,
-    listings: Option<Arc<HashMap<String, Vec<ScanEntry>>>>,
+    listings: Option<Arc<Walk>>,
+    /// The folders may have changed since: walk them again, showing these
+    /// listings until that lands.
+    stale: bool,
 }
+
+/// A folder's listing as the filter's walk read it.
+#[derive(Debug, Clone)]
+pub struct Scanned {
+    entries: Vec<ScanEntry>,
+    arena: Arc<DirArena>,
+}
+
+/// The listings of one walk, by folder.
+pub type Walk = HashMap<String, Scanned>;
 
 #[derive(Debug, Clone, Default)]
 pub struct PeekSession {
@@ -172,14 +188,17 @@ impl PeekSession {
 
     /// The walk the filter needs beneath `root`, unless one ran or runs.
     pub fn filter_scan_request(&mut self, root: &str) -> Option<PeekLoad> {
-        if self.filter_scan.as_ref().is_some_and(|s| s.root == root) {
+        let known = self.filter_scan.take().filter(|s| s.root == root);
+        if known.as_ref().is_some_and(|s| !s.stale) {
+            self.filter_scan = known;
             return None;
         }
         self.next_ticket += 1;
         self.filter_scan = Some(FilterScan {
             root: root.to_string(),
             ticket: self.next_ticket,
-            listings: None,
+            listings: known.and_then(|s| s.listings),
+            stale: false,
         });
         Some(PeekLoad {
             ticket: self.next_ticket,
@@ -187,11 +206,7 @@ impl PeekSession {
         })
     }
 
-    pub fn apply_filter_scan(
-        &mut self,
-        ticket: u64,
-        listings: HashMap<String, Vec<ScanEntry>>,
-    ) -> bool {
+    pub fn apply_filter_scan(&mut self, ticket: u64, listings: Walk) -> bool {
         match &mut self.filter_scan {
             Some(scan) if scan.ticket == ticket => {
                 scan.listings = Some(Arc::new(listings));
@@ -201,12 +216,19 @@ impl PeekSession {
         }
     }
 
+    /// The walked folders may have changed (F5, a mutation).
+    pub fn mark_filter_scan_stale(&mut self) {
+        if let Some(scan) = &mut self.filter_scan {
+            scan.stale = true;
+        }
+    }
+
     /// Forget the walk (the filter closed, or the folder changed).
     pub fn drop_filter_scan(&mut self) {
         self.filter_scan = None;
     }
 
-    fn filter_listings(&self, root: &str) -> Option<Arc<HashMap<String, Vec<ScanEntry>>>> {
+    fn filter_listings(&self, root: &str) -> Option<Arc<Walk>> {
         self.filter_scan
             .as_ref()
             .filter(|s| s.root == root)
@@ -232,6 +254,21 @@ pub struct Tree {
 }
 
 impl Tree {
+    fn new(rows: PeekRows<Slot>, arenas: Vec<Arc<DirArena>>) -> Self {
+        let by_path = (rows.rows.iter())
+            .filter_map(|r| match r {
+                PeekRow::Entry { path, entry, .. } => Some((path.clone(), *entry)),
+                PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
+            })
+            .collect();
+        Tree {
+            rows,
+            diff_points: vec![OnceCell::new(); arenas.len()],
+            arenas,
+            by_path,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.rows.entry_count()
     }
@@ -277,13 +314,27 @@ impl Tree {
 /// hidden and so left out (`domain::manual_hidden`).
 pub type ManuallyHidden<'a> = &'a dyn Fn(&str, &str) -> bool;
 
-/// Visible arena indices of `arena` (the listing of `folder`): hidden rule
-/// and manually hidden names, then the name filter (or a kept folder on the
-/// path to a deeper match), then the sort.
+/// [`visible`], sorted.
 fn project(
     arena: &DirArena,
     folder: &str,
     sort: SortSpec,
+    show_hidden: bool,
+    filter: &str,
+    keeps: &HashSet<String>,
+    hidden: ManuallyHidden<'_>,
+) -> Vec<u32> {
+    let mut order = visible(arena, folder, show_hidden, filter, keeps, hidden);
+    arena.sort_indices(sort, &mut order);
+    order
+}
+
+/// Visible arena indices of `arena` (the listing of `folder`): hidden rule
+/// and manually hidden names, then the name filter (or a kept folder on the
+/// path to a deeper match).
+fn visible(
+    arena: &DirArena,
+    folder: &str,
     show_hidden: bool,
     filter: &str,
     keeps: &HashSet<String>,
@@ -306,7 +357,6 @@ fn project(
                 || (!keeps.is_empty() && keeps.contains(&arena.row_unchecked(i).path_wire()))
         });
     }
-    arena.sort_indices(sort, &mut order);
     order
 }
 
@@ -365,9 +415,8 @@ pub fn build_tree(
                 .collect();
             let shown: HashMap<&str, Vec<ScanEntry>> = listings
                 .iter()
-                .map(|(folder, entries)| {
-                    let kept = entries
-                        .iter()
+                .map(|(folder, scanned)| {
+                    let kept = (scanned.entries.iter())
                         .filter(|e| !hidden(folder, &name_of(&e.path)))
                         .cloned()
                         .collect();
@@ -425,28 +474,15 @@ pub fn build_tree(
             })
         },
     );
-    let by_path = rows
-        .rows
-        .iter()
-        .filter_map(|r| match r {
-            PeekRow::Entry { path, entry, .. } => Some((path.clone(), *entry)),
-            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
-        })
-        .collect();
-    Tree {
-        rows,
-        diff_points: vec![OnceCell::new(); arenas.len()],
-        arenas,
-        by_path,
-    }
+    Tree::new(rows, arenas)
 }
 
 /// The bounded breadth-first walk beneath `root` the filter searches
 /// (`peek-filter-scan.ts`): folders up to [`FILTER_MAX_DEPTH`] levels down,
 /// at most [`FILTER_MAX_DIRECTORIES`] listings holding
 /// [`FILTER_MAX_ENTRIES`] entries. Blocking; run it off the UI thread.
-pub fn filter_walk(vfs: &dyn Vfs, root: &str) -> HashMap<String, Vec<ScanEntry>> {
-    let mut out: HashMap<String, Vec<ScanEntry>> = HashMap::new();
+pub fn filter_walk(vfs: &dyn Vfs, root: &str) -> Walk {
+    let mut out = Walk::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(root.to_string(), 0)]);
     let mut entries = 0usize;
     let options = ScanOptions::default();
@@ -456,7 +492,8 @@ pub fn filter_walk(vfs: &dyn Vfs, root: &str) -> HashMap<String, Vec<ScanEntry>>
         }
         let Ok((arena, _)) = vfs.scan_dir(&dir, &options) else {
             if level > 0 {
-                out.insert(dir, Vec::new());
+                let (entries, arena) = (Vec::new(), Arc::new(DirArena::empty(dir.clone())));
+                out.insert(dir, Scanned { entries, arena });
             }
             continue;
         };
@@ -478,7 +515,8 @@ pub fn filter_walk(vfs: &dyn Vfs, root: &str) -> HashMap<String, Vec<ScanEntry>>
         }
         // The pane's own listing is not a peek level.
         if level > 0 {
-            out.insert(dir, listing);
+            let (entries, arena) = (listing, Arc::new(arena));
+            out.insert(dir, Scanned { entries, arena });
         }
     }
     out

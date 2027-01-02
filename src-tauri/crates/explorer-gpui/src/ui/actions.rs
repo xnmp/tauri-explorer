@@ -158,8 +158,11 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
 fn scope(id: CommandId, keys: &str) -> String {
     let context = context(id);
     let mut scope = context.to_string();
-    // Ctrl+Enter submits a field (the commit message amends).
-    if keybindings::types_in_fields(keys, cfg!(target_os = "macos"))
+    // The window's F5 acts from a field too, but the rename box; a file's F2
+    // stays the list's. Ctrl+Enter submits a field (the commit message amends).
+    if context == WORKSPACE && keybindings::starts_with_function_key(keys) {
+        scope.push_str(&format!(" && !{RENAME_FIELD}"));
+    } else if keybindings::types_in_fields(keys, cfg!(target_os = "macos"))
         || id == CommandId::OpenLargePreview
     {
         scope.push_str(" && !Input");

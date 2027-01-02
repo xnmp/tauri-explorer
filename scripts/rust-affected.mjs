@@ -57,6 +57,7 @@ const SELECTION_INPUTS = new Set([
 const isWorkspaceWide = (f) =>
   f === MANIFEST ||
   f === `${CRATE_ROOT}/Cargo.lock` ||
+  f === `${CRATE_ROOT}/crates/explorer-gpui/Cargo.lock` ||
   /(^|\/)rust-toolchain(\.toml)?$/.test(f) ||
   /(^|\/)\.cargo\/config(\.toml)?$/.test(f);
 

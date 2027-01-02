@@ -244,6 +244,10 @@ pub fn transition<E: IntoElement + 'static>(
     transition_from(el, id, on, on, animate)
 }
 
+/// A panel changing size under the pointer: critically damped, with no
+/// overshoot, 84% of the way at 80ms and settled in a fifth of a second.
+pub const GROW: SpringConfig = SpringConfig::new(40. * 40., 2. * 40., 1.);
+
 /// [`transition`]'s spring between numbers.
 pub fn fast_spring(to: f32) -> SpringAnimation<f32> {
     SpringAnimation::new(TRANSITION_FAST)

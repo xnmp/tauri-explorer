@@ -12,7 +12,7 @@ const CATPPUCCIN_OPEN_FOLDER: &str = r#"<path fill="none" stroke="var(--vscode-c
 fn open_folder(pack: IconPack, fill: &str) -> String {
     if pack == IconPack::Minimal {
         return format!(
-            r#"<g stroke="{fill}" stroke-width="1.25" stroke-linejoin="round"><path d="M3 13V5.5C3 4.67 3.67 4 4.5 4H7L9 6H12.5C13.33 6 14 6.67 14 7.5V8.25"/><path d="M3 13.1L4.75 9.2C5 8.6 5.5 8.25 6.1 8.25H15.4C16.1 8.25 16.6 8.95 16.3 9.6L14.45 13.6C14.2 14.15 13.7 14.5 13.1 14.5H4.1C3.35 14.5 2.75 13.8 3 13.1Z"/></g>"#
+            r#"<g transform="scale(1.125)" stroke="{fill}" stroke-width="1.5" stroke-linejoin="round"><path d="M1.75 12V4A1.25 1.25 0 0 1 3 2.75H5.3C5.75 2.75 6.15 2.95 6.4 3.3L6.95 4.1C7.2 4.5 7.6 4.75 8.1 4.75H11.25A1.25 1.25 0 0 1 12.5 6V6.75"/><path fill="{fill}" fill-opacity="0.12" d="M1.85 12L3.4 7.65C3.6 7.1 4.1 6.75 4.7 6.75H13.4C14.2 6.75 14.75 7.5 14.5 8.25L13.2 12.4C13 12.9 12.6 13.25 12.05 13.25H2.75C2.1 13.25 1.65 12.6 1.85 12Z"/></g>"#
         );
     }
     let color = Rgba::parse(fill).unwrap_or(Rgba::hex(0));

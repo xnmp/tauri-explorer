@@ -2,8 +2,9 @@
 //! `state/folder-tile-size.ts`): a folder's Tiles icon size, set by the
 //! context menu's Icon Size and the palette's "Tile View: Set Size", over
 //! the global `thumbnailSize` setting, and the view chosen by hand in a
-//! folder of photos, over the Images view it opens in (#2493). Persisted as `folder-views.json`
-//! in the config folder, the WebView's file and format
+//! folder of photos, over the Images view it opens in (#2493), and the address
+//! bar and Miller columns of the last pane closed there (#2704). Persisted as
+//! `folder-views.json` in the config folder, the WebView's file and format
 //! (`{ "<folder>": { "thumbnailSize": "large" } }`, keyed by the folder's
 //! path as listed), so both shells share it. Fields this shell does not
 //! know are kept as they are.
@@ -21,6 +22,12 @@ pub struct FolderViews(serde_json::Map<String, serde_json::Value>);
 
 const TILE_SIZE: &str = "thumbnailSize";
 const VIEW: &str = "viewMode";
+const ADDRESS_BAR: &str = "showAddressBar";
+const MILLER: &str = "millerLayers";
+
+/// Whether a pane shows its address bar, and how many Miller columns; `None`
+/// where it follows Settings.
+pub type Panels = (Option<bool>, Option<u8>);
 
 /// Whether a folder opens in the Images view: at least 4 of its files are
 /// images, and at least 9 in 10. Its folders and hidden files (`Thumbs.db`)
@@ -77,6 +84,26 @@ impl FolderViews {
 
     pub fn set_tile_size(&mut self, folder: &str, size: ThumbnailSize) {
         self.set(folder, TILE_SIZE, size.as_str().into());
+    }
+
+    pub fn panels(&self, folder: &str) -> Panels {
+        let field = |name| self.0.get(folder).and_then(|o| o.get(name));
+        (
+            field(ADDRESS_BAR).and_then(|v| v.as_bool()),
+            field(MILLER).and_then(|v| v.as_u64()?.try_into().ok()),
+        )
+    }
+
+    pub fn set_panels(&mut self, folder: &str, (address_bar, miller): Panels) {
+        self.set(folder, ADDRESS_BAR, address_bar.into());
+        self.set(folder, MILLER, miller.into());
+        // `null` is no choice: nothing of it stays in the file.
+        if let Some(serde_json::Value::Object(o)) = self.0.get_mut(folder) {
+            o.retain(|_, v| !v.is_null());
+            if o.is_empty() {
+                self.0.remove(folder);
+            }
+        }
     }
 
     /// Sets one field of `folder`, keeping its others
@@ -197,6 +224,24 @@ mod tests {
         for odd in [r#"{"/a":{"viewMode":"grid"}}"#, r#"{"/a":{"viewMode":3}}"#] {
             assert_eq!(FolderViews::parse(odd).view("/a"), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn panels_are_kept_beside_the_rest_and_leave_nothing_behind() {
+        let mut views = FolderViews::default();
+        views.set_tile_size("/a", Large);
+        views.set_panels("/a", (Some(false), None));
+        views.set_panels("/b", (None, Some(2)));
+        let mut views = FolderViews::parse(&views.to_json());
+        assert_eq!(views.panels("/a"), (Some(false), None));
+        assert_eq!(views.panels("/b"), (None, Some(2)));
+        assert_eq!(views.panels("/c"), (None, None));
+        views.set_panels("/a", (None, None));
+        views.set_panels("/b", (None, None));
+        let only_size = r#"{"/a":{"thumbnailSize":"large"}}"#;
+        assert_eq!(views, FolderViews::parse(only_size));
+        let odd = r#"{"/a":{"showAddressBar":"no","millerLayers":-1}}"#;
+        assert_eq!(FolderViews::parse(odd).panels("/a"), (None, None));
     }
 
     #[test]

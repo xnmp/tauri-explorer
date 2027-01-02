@@ -77,7 +77,7 @@ jobs:
             chmod 700 "$fixture_root/runtime"
             status=0
             XDG_CONFIG_HOME="$fixture_root/config" XDG_DATA_HOME="$fixture_root/data" XDG_CACHE_HOME="$fixture_root/cache" XDG_STATE_HOME="$fixture_root/state" XDG_RUNTIME_DIR="$fixture_root/runtime" \
-              env -u WAYLAND_DISPLAY -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u ANTHROPIC_API_KEY GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --locked --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib "$1" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "qualification-results/shared-ai/$2.log" || status=$?
+              env -u WAYLAND_DISPLAY -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u ANTHROPIC_API_KEY GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --locked --manifest-path src-tauri/crates/explorer-gpui/Cargo.toml -p explorer-platform --lib "$1" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "qualification-results/shared-ai/$2.log" || status=$?
             rm -rf "$fixture_root"
             # --exact with a renamed test runs nothing and exits 0; require that the fixture ran.
             if [ "$status" -eq 0 ] && ! grep -q "test result: ok. 1 passed" "qualification-results/shared-ai/$2.log"; then

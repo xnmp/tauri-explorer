@@ -85,6 +85,13 @@ pub(super) fn design_size(at: Bounds<Pixels>, tk: &Tokens) -> (f32, f32) {
     (design(at.size.width), design(at.size.height))
 }
 
+/// How far above its bottom a box with corners of `radius` is `inset` wide of
+/// its sides.
+fn corner_rise(radius: f32, inset: f32) -> f32 {
+    let from_centre = (radius - inset).max(0.0);
+    radius - (radius * radius - from_centre * from_centre).sqrt()
+}
+
 impl PaneView {
     // ── Headers ───────────────────────────────────────────────────────────
 
@@ -178,11 +185,12 @@ impl PaneView {
         }
         let (folders, photos) = (self.state.photo_folders(), self.state.photos());
         let build = |gutter: f32| {
+            let width = key.viewport.0 - 2.0 * GRID_X - gutter;
             let frame = Frame {
                 left: GRID_X,
                 top: key.top,
-                width: key.viewport.0 - 2.0 * GRID_X - gutter,
-                row_height: key.row_height,
+                width,
+                row_height: photo_rows::row_height(key.row_height, width),
                 all_folders: key.all_folders,
                 days: self.state.groups_photos_by_day(),
             };
@@ -333,14 +341,24 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.bottom + GRID_TOP + self.clipboard_room))
+                    .h(tk.px(layout.bottom + GRID_TOP + self.end_room))
                     .child(self.scroller_probe())
                     .children(create)
                     .children(headings)
                     .children(entries)
                     .children(more),
             );
-        crate::ui::scrollbar::with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk)
+        let content = self.with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk);
+        // GPUI clips to a rectangle, so a photo at the edge would cross the
+        // pane's round corners: it stops where they have curved clear of it
+        // (#2674).
+        let radius = self.layout.as_ref().map_or(0.0, |lt| lt.split_pane.radius);
+        let clear = tk.px(corner_rise(radius, GRID_X)).ceil();
+        div()
+            .size_full()
+            .py(clear)
+            .child(content)
+            .into_any_element()
     }
 
     /// One photo in its `rect`, with an entry's gestures. Selected, it is

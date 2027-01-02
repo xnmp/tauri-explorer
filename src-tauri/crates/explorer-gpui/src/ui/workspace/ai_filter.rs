@@ -92,12 +92,19 @@ impl Chip {
     }
 }
 
-/// The line under the filter box.
-pub(super) enum AiLine {
+/// What shows under the filter box.
+pub(super) enum FilterNote {
     Status(String),
-    /// `<kbd>Alt+Enter</kbd> AI filter`.
-    Hint,
+    /// What keys do: a label and its shortcut each.
+    Keys(Vec<(&'static str, &'static str)>),
 }
+
+/// Shows the filter's results alone (#2684).
+const RESULTS_KEY: &str = if cfg!(target_os = "macos") {
+    "Cmd+Enter"
+} else {
+    "Ctrl+Enter"
+};
 
 /// One window's AI identity: its caller name and lifetime.
 pub(crate) struct WindowAi {
@@ -181,17 +188,24 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// The box's line under the input (`FilterBar.svelte`): the AI status
-    /// while the box is focused or the filter is not settled (an applied
-    /// one hides when focus leaves), else the Alt+Enter hint for a focused
-    /// idle box with a model available.
-    pub(super) fn ai_filter_line(&self, focused: bool, cx: &App) -> Option<AiLine> {
-        let state = self.active_pane().read(cx).state.ai_filter().clone();
-        match state.status() {
-            Some(text) => (focused || !matches!(state, ai_filter::State::Applied { .. }))
-                .then_some(AiLine::Status(text)),
-            None => (focused && self.ai_available).then_some(AiLine::Hint),
+    /// What shows under the input (`FilterBar.svelte`): the AI status while
+    /// the box is focused or the filter is not settled (an applied one hides
+    /// when focus leaves), else what the keys do in a focused box.
+    pub(super) fn filter_note(&self, focused: bool, cx: &App) -> Option<FilterNote> {
+        let pane = &self.active_pane().read(cx).state;
+        let ai = pane.ai_filter();
+        if let Some(text) = ai.status() {
+            return (focused || !matches!(ai, ai_filter::State::Applied { .. }))
+                .then_some(FilterNote::Status(text));
         }
+        let results = match pane.shows_results() {
+            true => Some(("Back to folder", "Esc")),
+            false => (pane.can_show_results()).then_some(("Only results", RESULTS_KEY)),
+        };
+        let keys: Vec<_> = (results.into_iter())
+            .chain(self.ai_available.then_some(ai_filter::HINT))
+            .collect();
+        (focused && !keys.is_empty()).then_some(FilterNote::Keys(keys))
     }
 
     /// Ends the active pane's AI filter, cancelling a request in flight.
@@ -206,6 +220,17 @@ impl WorkspaceView {
         });
         if let Some(id) = pending {
             AppState::get(cx).ai.cancel(&self.ai.caller(), &id);
+        }
+    }
+
+    /// F5 read the folder again: a settled AI filter asks about it anew.
+    pub(super) fn rerun_ai_filter(&mut self, cx: &mut Context<Self>) {
+        let settled = |s: &ai_filter::State| {
+            use ai_filter::State::{Applied, Error};
+            matches!(s, Applied { .. } | Error { .. })
+        };
+        if settled(self.active_pane().read(cx).state.ai_filter()) {
+            self.run_ai_filter(cx);
         }
     }
 

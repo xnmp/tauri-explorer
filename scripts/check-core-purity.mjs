@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MANIFEST = path.join(REPO_ROOT, "src-tauri/Cargo.toml");
+const MANIFEST = path.join(REPO_ROOT, "src-tauri/crates/explorer-gpui/Cargo.toml");
 
 const FORBIDDEN = new Set([
   "tauri",

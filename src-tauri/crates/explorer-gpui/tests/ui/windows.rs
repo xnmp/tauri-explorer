@@ -4404,8 +4404,96 @@ fn the_address_bar_toggles_in_one_pane_only(cx: &mut TestAppContext) {
     let win = launch(cx);
     assert_eq!(bars(cx, win), [true, false], "a restart keeps it");
 
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    let ws = cx.read(|cx| ui::workspace_of(win, cx)).unwrap();
+    navigate(cx, win, &ws, &other);
+    assert_eq!(bars(cx, win), [true, false], "nor does another folder");
     run(cx, win, CommandId::SplitDown);
-    assert_eq!(bars(cx, win), [true, false], "a split starts with it");
+    assert_eq!(
+        bars(cx, win),
+        [true, true],
+        "a split follows Settings rather than inheriting the active pane's override (#2648)"
+    );
     run(cx, win, CommandId::ToggleAddressBar);
-    assert_eq!(bars(cx, win), [true, true], "and the toggle brings it back");
+    assert_eq!(bars(cx, win), [true, false], "and the toggle hides it");
+}
+
+/// #2704: a folder opens in a new pane with the address bar and the Miller
+/// columns of the last pane closed there, from the home screen, a split and
+/// a new tab alike.
+#[gpui_kit::test]
+fn a_new_pane_shows_a_folder_as_the_last_one_closed_there_did(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| {
+        st.settings.new_tab_home = true;
+        st.settings.set_miller_layers(0);
+    });
+    let (h, ws) = (fx.handle, &fx.ws);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    let shown = |cx: &mut TestAppContext| {
+        let pane = ws.read_with(cx, |ws, _| ws.active_pane());
+        let layers = pane.read_with(cx, |p, cx| p.miller_layers(cx));
+        let bars = cx.update_window(h, |_, w, _| w.find_all("nav-bar").len());
+        (bars.unwrap(), layers)
+    };
+    let new_pane = |cx: &mut TestAppContext, folder: &Path| {
+        run(cx, h, CommandId::SplitRight);
+        navigate(cx, h, ws, folder);
+    };
+    new_pane(cx, &alpha);
+    assert_eq!(shown(cx), (2, 0), "both panes follow Settings");
+    run(cx, h, CommandId::ToggleAddressBar);
+    run(cx, h, CommandId::MillerLayers2);
+    run(cx, h, CommandId::ClosePane);
+
+    new_pane(cx, &beta);
+    assert_eq!(shown(cx), (2, 0), "another folder follows Settings");
+    run(cx, h, CommandId::ClosePane);
+    new_pane(cx, &alpha);
+    assert_eq!(shown(cx), (1, 2), "as it was last");
+    navigate(cx, h, ws, &beta);
+    assert_eq!(shown(cx), (1, 2), "the pane keeps them as it moves on");
+    run(cx, h, CommandId::ClosePane);
+
+    // Without the home screen.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.new_tab_home = false));
+    navigate(cx, h, ws, &alpha);
+    assert_eq!(shown(cx), (1, 0), "an open pane is left as it is");
+    run(cx, h, CommandId::SplitRight);
+    assert_eq!(shown(cx), (1, 2));
+    run(cx, h, CommandId::ToggleAddressBar);
+    run(cx, h, CommandId::MillerLayers0);
+    run(cx, h, CommandId::ClosePane);
+    run(cx, h, CommandId::NewTab);
+    assert_eq!(shown(cx), (1, 0), "back to Settings, and remembered so");
+}
+
+/// #2648: a new tab or split pane does not inherit a per-pane Miller columns
+/// override from the active pane; it follows Settings instead.
+#[gpui_kit::test]
+fn new_tab_and_split_do_not_inherit_per_pane_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| {
+        st.settings.new_tab_home = false;
+        st.settings.set_miller_layers(0);
+    });
+    run(cx, fx.handle, CommandId::ToggleMillerColumns);
+    assert!(panels(cx, fx.handle)[2], "active pane turned Miller on");
+
+    run(cx, fx.handle, CommandId::NewTab);
+    assert!(
+        !panels(cx, fx.handle)[2],
+        "new tab follows Settings (Miller off) instead of inheriting"
+    );
+
+    // Back to tab 0 where Miller is on, then split: the new pane has no Miller.
+    run(cx, fx.handle, CommandId::CloseTab);
+    assert!(panels(cx, fx.handle)[2]);
+    run(cx, fx.handle, CommandId::SplitRight);
+    let split_miller = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_layers(cx));
+    assert_eq!(
+        split_miller, 0,
+        "split pane follows Settings (Miller off) instead of inheriting"
+    );
 }

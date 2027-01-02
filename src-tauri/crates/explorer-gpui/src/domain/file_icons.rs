@@ -420,10 +420,11 @@ impl RepositoryGlyph {
         }
     }
 
-    /// Minimal's outline folder: its own 1.5-unit weight when large.
+    /// Minimal's outline folder: lighter than the folder's own weight, so
+    /// the silhouette reads first.
     pub fn outline(large: bool) -> Self {
         if large {
-            emblem(24.0, 29.4, 1.0, 1.5, 2.3, true)
+            emblem(24.0, 27.5, 1.0, 2.5, 2.3, true)
         } else {
             emblem(9.0, 10.5, 0.36, 1.0, 0.6, false)
         }
@@ -441,7 +442,7 @@ impl RepositoryGlyph {
     /// The glyph on a photo folder's front flap, below its photos
     /// (`thumbnail` surface): the filled folder's or the outlined one's.
     pub fn thumbnail(outlined: bool) -> Self {
-        let cy = if outlined { 41.6 } else { 39.6 };
+        let cy = if outlined { 36.5 } else { 39.6 };
         RepositoryGlyph {
             turned: true,
             ..emblem(24.0, cy, 0.33, 1.15, 0.72, false)

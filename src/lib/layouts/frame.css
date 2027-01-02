@@ -1,0 +1,320 @@
+/*
+ * @name Frame
+ * @description One solid window frame with glass openings cut into it, and notches for the address bar, titles, status bar and window controls.
+ *
+ * Built-in layout theme of the native app (#2628).
+ *
+ * One solid frame surface holds the sidebar, the gaps between openings, the
+ * notches and the active tab. Every pane, Miller column, preview, terminal
+ * and source control panel is a rounded cutout opening onto glass, with a
+ * thin rim line and a soft recessed inner shadow. The focused pane's glass
+ * is more solid than the others'.
+ *
+ * Every colour derives from the active colour theme, light and dark.
+ */
+
+:root {
+  --layout-gap: 14px;
+  --layout-inset: 14px;
+  --layout-radius: 16px;
+  --layout-shadow: none;
+  --layout-border: none;
+  --layout-row-height: 32px;
+  --pane-divider-size: 16px;
+
+  /* Placement tokens: move address bar, titles, preview header, status bar,
+     single-tab window controls, and tight tab strip via layout data. */
+  --layout-place-address-bar: notch;
+  --layout-place-pane-title: notch;
+  --layout-place-preview-header: notch;
+  --layout-place-status-bar: notch;
+  --layout-place-single-tab-controls: notch;
+  --layout-tab-strip-extent: tight;
+  --layout-crumb-active-pill: focused;
+
+  /* The frame: solid, a shade off the theme's base. */
+  --layout-cutout-frame: light-dark(
+    color-mix(in srgb, var(--background-solid) 97%, var(--accent)),
+    color-mix(in srgb, var(--background-solid) 90%, #000000)
+  );
+
+  /* What the glass looks onto: the Background Image where one is set, under
+     this tint, else the theme's base with the tint on it. */
+  --layout-app-surface: light-dark(
+    color-mix(in srgb, var(--accent) 24%, transparent),
+    color-mix(in srgb, var(--accent) 12%, transparent)
+  );
+
+  /* The glass itself, always see-through. The focused pane's is the most
+     solid; the tab strip's the least. */
+  --layout-cutout-fill-focused: light-dark(
+    color-mix(in srgb, #ffffff 84%, transparent),
+    color-mix(in srgb, color-mix(in srgb, var(--background-solid) 96%, #ffffff) 80%, transparent)
+  );
+  --layout-cutout-fill-unfocused: light-dark(
+    color-mix(in srgb, #ffffff 56%, transparent),
+    color-mix(in srgb, var(--background-solid) 62%, transparent)
+  );
+  --layout-cutout-strip-fill: light-dark(
+    color-mix(in srgb, var(--background-solid) 28%, transparent),
+    color-mix(in srgb, var(--background-solid) 24%, transparent)
+  );
+
+  /* A lit edge line, and the shadow the frame casts on the glass. */
+  --layout-cutout-edge: light-dark(
+    color-mix(in srgb, #ffffff 92%, transparent),
+    color-mix(in srgb, #ffffff 17%, transparent)
+  );
+  --layout-cutout-edge-width: 1.5px;
+  --layout-cutout-shadow: light-dark(
+    color-mix(in srgb, color-mix(in srgb, var(--text-primary) 60%, var(--accent)) 24%, transparent),
+    rgba(0, 0, 0, 0.42)
+  );
+  --layout-cutout-shadow-blur: 14px;
+  --layout-cutout-shadow-dy: 2px;
+
+  /* Cutout geometry radii and notch heights (app scale ≈ mock / 1.2). */
+  --layout-cutout-window-radius: 22px;
+  --layout-cutout-surface-radius: 16px;
+  --layout-cutout-opening-radius: 16px;
+  --layout-cutout-notch-outer-radius: 12px;
+  --layout-cutout-notch-inner-radius: 15px;
+  --layout-cutout-notch-height: 38px;
+  --layout-cutout-title-notch-height: 24px;
+  --layout-cutout-status-notch-height: 28px;
+  --layout-cutout-tab-raise: 5px;
+  --layout-cutout-tab-radius: 14px;
+  --layout-cutout-tab-fillet: 16px;
+
+  --layout-surface: transparent;
+  --layout-chrome-surface: transparent;
+  --layout-hairline: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --layout-sidebar-dividers: none;
+
+  --resize-line: transparent;
+  --miller-bg: transparent;
+  --scm-panel-surface: transparent;
+  --breadcrumb-bg: transparent;
+  --breadcrumb-radius: 999px;
+  --breadcrumb-separator-color: color-mix(in srgb, var(--text-primary) 38%, transparent);
+}
+
+/* A native material is its own backdrop. */
+:root[data-material] {
+  --layout-app-surface: transparent;
+}
+
+/* Compact density tightens notches, strip and radii. */
+:root[data-density="compact"] {
+  --layout-gap: 10px;
+  --layout-inset: 10px;
+  --pane-divider-size: 12px;
+  --layout-cutout-opening-radius: 12px;
+  --layout-cutout-notch-outer-radius: 10px;
+  --layout-cutout-notch-inner-radius: 12px;
+  --layout-cutout-notch-height: 32px;
+  --layout-cutout-title-notch-height: 22px;
+  --layout-cutout-status-notch-height: 26px;
+  --layout-cutout-tab-raise: 4px;
+  --layout-cutout-tab-radius: 11px;
+  --layout-cutout-tab-fillet: 12px;
+}
+
+:root [data-region="app"] {
+  background: var(--layout-app-surface);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+/* Tab strip: one glass strip along the top, active tab part of the solid frame. */
+:root [data-region="titlebar"] {
+  height: 38px;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-density="compact"] [data-region="titlebar"] {
+  height: 30px;
+}
+
+:root [data-region="titlebar"]::before {
+  display: none;
+}
+
+:root [data-region="tab-strip"] {
+  padding-left: 12px;
+}
+
+:root [data-region="tab"] {
+  height: 33px;
+  border: none;
+  border-radius: 14px 14px 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+:root[data-density="compact"] [data-region="tab"] {
+  height: 26px;
+}
+
+:root [data-region="tab"][aria-selected="true"] {
+  border: none;
+  border-top: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+}
+
+/* Sidebar sits directly on the solid frame (no box or border of its own). */
+:root [data-region="sidebar"],
+:root [data-region="sidebar-body"] {
+  background: var(--layout-cutout-frame);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root [data-region="sidebar-section-header"] {
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--text-tertiary);
+}
+
+:root [data-region="sidebar-item"] {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+
+:root [data-region="sidebar-item"][aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: light-dark(color-mix(in srgb, var(--accent) 82%, #000000), var(--accent));
+}
+
+:root [data-region="miller-header"] {
+  text-transform: none;
+}
+
+/* Panes, preview, Miller, SCM, terminal: cutout openings own their shape,
+   fill, edge and inner shadow, so their CSS boxes stay clear. */
+:root [data-region="panes"],
+:root [data-region="pane"],
+:root [data-region="panes"][data-split] [data-region="pane"],
+:root [data-region="panes"][data-split] [data-region="pane"][data-active],
+:root [data-region="preview"],
+:root [data-region="preview-body"],
+:root [data-region="miller-island"],
+:root [data-region="scm"],
+:root [data-region="terminal"] {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* Address bar inside its top-left notch: sits directly on the solid frame. */
+:root [data-region="toolbar"] {
+  height: 38px;
+  padding: 0 4px;
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+:root[data-density="compact"] [data-region="toolbar"] {
+  height: 32px;
+}
+
+:root [data-region="address-bar"] {
+  height: 30px;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 999px;
+}
+
+/* Status bar inside the focused pane's bottom-right notch. */
+:root [data-region="status-bar"] {
+  height: 28px;
+  padding: 0 14px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+}
+
+:root[data-density="compact"] [data-region="status-bar"] {
+  height: 26px;
+}
+
+/* Column header sits cleanly inside the opening without its own opaque band. */
+:root [data-region="column-header"] {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+:root [data-region="column-header"] button {
+  text-transform: none;
+  font-weight: 500;
+}
+
+/* Rows inset slightly inside the opening. */
+:root {
+  --layout-row-inset: 6px;
+}
+
+:root [data-region="row"] {
+  border-radius: 8px;
+}
+
+/* The gaps in the frame are the resize handles, as in Floating Islands: a
+   capsule in the gap's middle, on hover and while dragging only. */
+:root [data-region="resize-handle"] {
+  --resize-outward: var(--layout-gap);
+  --girth: 3px;
+  --grip-at: calc(var(--layout-gap) / 2 - var(--girth) / 2);
+}
+
+:root [data-region="resize-handle"]::before {
+  --len: 24px;
+}
+
+:root [data-region="resize-handle"][data-dragging]::before {
+  --len: 48px;
+}
+
+:root [data-region="resize-handle"]:is(:hover, :focus-visible)::before {
+  background: var(--text-tertiary);
+}
+
+:root [data-region="resize-handle"][data-dragging]::before {
+  background: var(--accent);
+}
+
+:root [data-region="split-divider"]::before {
+  display: none;
+}
+
+:root [data-region="split-grip"] {
+  display: block;
+  opacity: 0;
+}
+
+:root [data-region="split-divider"]:is(:hover, :focus-visible) [data-region="split-grip"] {
+  opacity: 1;
+}
+
+:root [data-region="split-divider"][data-dragging] [data-region="split-grip"] {
+  opacity: 1;
+  background: var(--accent);
+}
+
+:root [data-region="terminal"] {
+  margin: 14px 14px 14px 14px;
+}
+
+:root[data-density="compact"] [data-region="terminal"] {
+  margin: 10px 10px 10px 10px;
+}

@@ -2,14 +2,17 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     Along, AnyElement, App, AppContext, Axis, Bounds, Context, Element, ElementId, Empty, Entity,
-    EventEmitter, InteractiveElement as _, IntoElement, IsZero as _, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Render, RenderOnce, Style, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder,
+    EventEmitter, InteractiveElement as _, IntoElement, IsZero as _, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Render, RenderOnce, Style, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder,
 };
 
 use crate::{AxisExt, ElementExt, StyledExt as _, h_flex, resizable::PANEL_MIN_SIZE, v_flex};
 
-use super::{ResizableState, ResizeHandleRenderer, resizable_panel, resize_handle};
+use super::{
+    ResizableState, ResizeHandleRenderer, resizable_panel, resize_handle,
+    resize_handle::HANDLE_PADDING,
+};
 
 pub enum ResizablePanelEvent {
     Resized,
@@ -33,6 +36,8 @@ pub struct ResizablePanelGroup {
     children: Vec<ResizablePanel>,
     on_resize: Rc<dyn Fn(&Entity<ResizableState>, &mut Window, &mut App)>,
     handle_appearance: Option<ResizeHandleRenderer>,
+    /// explorer-gpui patch: see [`ResizablePanelGroup::with_handle_reach`].
+    handle_reach: Pixels,
 }
 
 impl ResizablePanelGroup {
@@ -46,6 +51,7 @@ impl ResizablePanelGroup {
             size: None,
             on_resize: Rc::new(|_, _, _| {}),
             handle_appearance: None,
+            handle_reach: HANDLE_PADDING,
         }
     }
 
@@ -55,6 +61,13 @@ impl ResizablePanelGroup {
     /// returns `None` for a given handle leaves the built-in line on it.
     pub fn with_handle_appearance(mut self, appearance: ResizeHandleRenderer) -> Self {
         self.handle_appearance = Some(appearance);
+        self
+    }
+
+    /// explorer-gpui patch: how far each handle's band reaches on either side
+    /// of its line.
+    pub fn with_handle_reach(mut self, reach: Pixels) -> Self {
+        self.handle_reach = reach;
         self
     }
 
@@ -181,6 +194,7 @@ impl RenderOnce for ResizablePanelGroup {
                         panel.axis = self.axis;
                         panel.state = Some(state.clone());
                         panel.handle_appearance = self.handle_appearance.clone();
+                        panel.handle_reach = self.handle_reach;
                         panel.proportional = proportional;
                         panel
                     }),
@@ -219,7 +233,6 @@ impl RenderOnce for ResizablePanelGroup {
             })
             .child(ResizePanelGroupElement {
                 state: state.clone(),
-                axis: self.axis,
                 on_resize: self.on_resize.clone(),
             })
     }
@@ -268,6 +281,8 @@ pub struct ResizablePanel {
     visible: bool,
     style: StyleRefinement,
     handle_appearance: Option<ResizeHandleRenderer>,
+    /// explorer-gpui patch: see [`ResizablePanelGroup::with_handle_reach`].
+    handle_reach: Pixels,
     fixed: bool,
     /// Set by the group: lay out at `initial_size`'s share of the container.
     proportional: bool,
@@ -286,6 +301,7 @@ impl ResizablePanel {
             visible: true,
             style: StyleRefinement::default(),
             handle_appearance: None,
+            handle_reach: HANDLE_PADDING,
             fixed: false,
             proportional: false,
         }
@@ -423,9 +439,19 @@ impl RenderOnce for ResizablePanel {
             })
             .children(self.children)
             .when_some(previous_panel, |this, ix| {
-                let axis = self.axis;
+                let pressed = state.clone();
                 this.child(
                     resize_handle(("resizable-handle", ix), self.axis)
+                        .with_reach([self.handle_reach; 2])
+                        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                            pressed.update(cx, |state, _| {
+                                let Some(panel) = state.panels.get(ix) else {
+                                    return;
+                                };
+                                let far = panel.bounds.bottom_right();
+                                state.grab = (e.position - far).along(state.axis);
+                            })
+                        })
                         .when_some(self.handle_appearance.clone(), |handle, appearance| {
                             handle.with_appearance(appearance)
                         })
@@ -433,15 +459,10 @@ impl RenderOnce for ResizablePanel {
                             cx.stop_propagation();
                             state.update(cx, |state, cx| {
                                 state.resizing_panel_ix = Some(ix);
-                                let Some(panel) = state.panels.get(ix) else {
+                                let Some(size) = state.size_at(ix, window.mouse_position()) else {
                                     return;
                                 };
-                                let pointer = window.mouse_position();
-                                let requested_size = match axis {
-                                    Axis::Horizontal => pointer.x - panel.bounds.left(),
-                                    Axis::Vertical => pointer.y - panel.bounds.top(),
-                                };
-                                state.resize_panel_at_handle(ix, requested_size, window, cx);
+                                state.resize_panel_at_handle(ix, size, window, cx);
                             });
                             cx.new(|_| drag_panel.clone())
                         }),
@@ -453,7 +474,6 @@ impl RenderOnce for ResizablePanel {
 struct ResizePanelGroupElement {
     state: Entity<ResizableState>,
     on_resize: Rc<dyn Fn(&Entity<ResizableState>, &mut Window, &mut App)>,
-    axis: Axis,
 }
 
 impl Element for ResizePanelGroupElement {
@@ -519,7 +539,6 @@ impl Element for ResizePanelGroupElement {
 
         window.on_mouse_event({
             let state = self.state.clone();
-            let axis = self.axis;
             move |e: &MouseMoveEvent, phase, window, cx| {
                 if !phase.bubble() || !cx.has_active_drag() {
                     return;
@@ -529,22 +548,10 @@ impl Element for ResizePanelGroupElement {
                 };
 
                 state.update(cx, |state, cx| {
-                    let panel = state.panels.get(ix).expect("BUG: invalid panel index");
-
-                    match axis {
-                        Axis::Horizontal => state.resize_panel_at_handle(
-                            ix,
-                            e.position.x - panel.bounds.left(),
-                            window,
-                            cx,
-                        ),
-                        Axis::Vertical => state.resize_panel_at_handle(
-                            ix,
-                            e.position.y - panel.bounds.top(),
-                            window,
-                            cx,
-                        ),
-                    }
+                    let size = state
+                        .size_at(ix, e.position)
+                        .expect("BUG: invalid panel index");
+                    state.resize_panel_at_handle(ix, size, window, cx);
                     cx.notify();
                 })
             }

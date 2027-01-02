@@ -168,13 +168,14 @@ describe("Rust suites (#2324)", () => {
   });
 
   it("lints and tests the released app's crates in the shared suite, never the WebView shell", () => {
+    const gpuiManifest = "--manifest-path src-tauri/crates/explorer-gpui/Cargo.toml";
     runScript("scripts/ci-test-rust.sh", { RUST_SUITE: "shared" });
     expect(calls()).toEqual([
-      fmt,
+      `cargo fmt ${gpuiManifest} --all -- --check`,
       "node scripts/check-core-purity.mjs",
       ...["explorer-core", "explorer-platform"].flatMap((name) => [
-        `cargo clippy ${manifest} -p ${name} --all-targets -- -D warnings`,
-        `cargo test ${manifest} -p ${name}`,
+        `cargo clippy ${gpuiManifest} -p ${name} --all-targets -- -D warnings`,
+        `cargo test ${gpuiManifest} -p ${name}`,
       ]),
     ]);
   });
@@ -189,11 +190,13 @@ describe("Rust suites (#2324)", () => {
   });
 
   it("adds the platform's feature-gated recovery tests in the opt-in suite (#2043)", () => {
+    const gpuiManifest = "--manifest-path src-tauri/crates/explorer-gpui/Cargo.toml";
     runScript("scripts/ci-test-rust.sh", { RUST_SUITE: "opt-in", RUST_CLIPPY_FEATURES: "avif,e2e-hooks", RUST_TEST_FEATURES: "avif" });
     expect(calls()).toEqual([
       `cargo clippy ${manifest} --all-targets --features avif,e2e-hooks -- -D warnings`,
-      `cargo clippy ${manifest} -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings`,
-      `cargo test ${manifest} --features avif -p tauri-explorer -p explorer-platform`,
+      `cargo test ${manifest} --features avif -p tauri-explorer`,
+      `cargo clippy ${gpuiManifest} -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings`,
+      `cargo test ${gpuiManifest} --features durable-recovery,e2e-hooks -p explorer-platform`,
     ]);
   });
 

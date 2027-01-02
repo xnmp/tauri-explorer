@@ -412,8 +412,8 @@ impl PaneView {
             .and_then(|sides| sides.get(&texts.path))
             .copied();
         // Without names (#2226) a tile is its icon block alone.
-        let show_names = self.state.tile_layout.show_names;
-        let label: Option<AnyElement> = show_names.then(|| {
+        let sel_ink = self.selected_ink(selected);
+        let label: Option<AnyElement> = self.state.tile_layout.show_names.then(|| {
             if editing {
                 // The name's own block stays (the tile keeps its height); the
                 // box floats over it (A:181).
@@ -449,7 +449,7 @@ impl PaneView {
                     .items_center()
                     .text_size(tk.text_px(13.))
                     .line_height(relative(1.4))
-                    .text_color(name_color(&texts, selected, None, tk))
+                    .text_color(name_color(&texts, selected, sel_ink, tk))
                     .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .children(lines.into_iter().map(|l| {
                         div()
@@ -488,7 +488,7 @@ impl PaneView {
                         .relative()
                         // With names hidden the icon carries the name as
                         // its tooltip (`title`, #2226).
-                        .when(!show_names && texts.label.is_none(), |d| {
+                        .when(label.is_none() && texts.label.is_none(), |d| {
                             d.gtk_tooltip(SharedString::from(texts.name.clone()))
                         })
                         .test_support()
@@ -534,7 +534,7 @@ impl PaneView {
                 // `.tile-item .git-indicator { position: absolute; top: 4px;
                 // right: 6px }` inside the tile's 1px border.
                 .children(
-                    git_chip(&texts, selected, None, tk)
+                    git_chip(&texts, selected, sel_ink, tk)
                         .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(6.)).child(chip)),
                 )
                 // `.tile-item .symlink-badge`: top-left, 14px box (the git
@@ -727,8 +727,8 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pb(tk.px(self.clipboard_room));
-        crate::ui::scrollbar::with_vertical(
+        .pb(tk.px(self.end_room));
+        self.with_vertical(
             div()
                 .size_full()
                 .relative()
@@ -837,11 +837,11 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(total + 2.0 * GRID_TOP + self.clipboard_room))
+                    .h(tk.px(total + 2.0 * GRID_TOP + self.end_room))
                     .child(self.scroller_probe())
                     .children(children),
             );
-        crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &handle, tk)
+        self.with_vertical(panels, "tiles-vbar", &handle, tk)
     }
 
     /// An open folder's panel: its grid of tiles scrolling inside the box,

@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::base::{HandleEdge, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
+use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -21,12 +21,13 @@ use crate::domain::file_icons::pixel::Picture;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
     over_any, BackdropInputs, Background, Bevel, Context as LayoutContext, Frame, LayoutTokens,
-    Panel, ResizeHandle, Shadow, SplitDivider, ThemeVars,
+    Panel, ResizeHandle, Shadow, Stroke, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::pane_grip::PaneGrip;
+use crate::ui::raster_cache::RasterCache;
 use crate::ui::theme::{hsla, ActiveTheme, Tokens};
 
 /// What the tokens were resolved for.
@@ -130,6 +131,19 @@ pub fn text_font(cx: &App) -> Option<SharedString> {
 pub fn bevel(cx: &App) -> Option<Bevel> {
     let cached = cx.try_global::<ActiveLayout>()?.cached.borrow();
     cached.as_ref()?.1.frame?.bevel
+}
+
+/// Whether single-tab window controls sit in a pane notch rather than holding
+/// the title row open (`LayoutTokens::placement.single_tab_controls`).
+pub fn single_tab_controls_in_notch(cx: &App) -> bool {
+    let Some(active) = cx.try_global::<ActiveLayout>() else {
+        return false;
+    };
+    let cached = active.cached.borrow();
+    cached.as_ref().is_some_and(|(_, lt)| {
+        lt.placement.single_tab_controls
+            == crate::domain::layout::SingleTabControlsPlace::TopRightNotch
+    })
 }
 
 /// The resolved tokens for `window`.
@@ -444,8 +458,8 @@ fn handle_mark(axis: Axis, scale: f32, colour: Rgba, girth: f32, len: Option<f32
 /// turns into a wider accent bar while hovered or dragged), and its grip.
 /// The handle's content box is a 1px line centred in the gutter between
 /// the panes; the marks are centred on it.
-pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
-    let d = d.clone();
+pub fn split_handle(lt: &LayoutTokens, tk: &Tokens) -> ResizeHandleRenderer {
+    let d = lt.split_divider.clone();
     let scale = tk.scale;
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
         let hot = handle.state() != ResizeHandleState::Idle;
@@ -468,8 +482,33 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
             mark(colour, g.girth, Some(len))
         });
         let el = div().flex_none().relative().size_full();
-        Some(el.children(line).children(grip).into_any_element())
+        let marks = [line, grip].into_iter().flatten();
+        Some(el.children(marks).into_any_element())
     })
+}
+
+/// How far a split divider's strip reaches on either side of its line: the
+/// whole gutter, and never less than `--resize-hit` across
+/// (`PaneLayoutView.svelte`'s `::after`).
+pub fn split_reach(lt: &LayoutTokens, tk: &Tokens) -> Pixels {
+    (tk.px(lt.pane_divider.max(crate::domain::layout::RESIZE_HIT)) - px(1.)) / 2.
+}
+
+/// How far in from a panel's box the line of its [`edge_handle`] lies: past
+/// its `border`. A grip is placed from the box itself.
+pub fn edge_inset(r: &ResizeHandle, border: Option<Stroke>, tk: &Tokens) -> Pixels {
+    let border = border.filter(|_| r.grip.is_none());
+    len(tk, border.map_or(0.0, |b| b.width))
+}
+
+/// How far the strip of a docked panel's [`edge_handle`] reaches before and
+/// after the panel's edge, `trailing` as there.
+pub fn edge_reach(r: &ResizeHandle, trailing: bool, tk: &Tokens) -> [Pixels; 2] {
+    let (out, over) = (tk.px(r.outward.max(4.)), tk.px(4.));
+    match trailing {
+        true => [over, out],
+        false => [out, over],
+    }
 }
 
 /// `--resize-hover-delay`: a resize handle's bar waits this long under the
@@ -514,16 +553,14 @@ impl DelayedHover {
     }
 }
 
-/// `--resize-hit`: a resize handle's strip, across.
-pub const RESIZE_HIT: f32 = 10.0;
-
 /// What a docked panel's edge handle paints (the preview's and the
 /// terminal's, `LayoutTokens::resize`), in place of the kit's hairline: the
 /// layout's line in its rest, hot and dragging colours, or, where the
-/// layout draws a grip instead (Floating Islands), the grip on the line
-/// while hot, so nothing crosses an island's rounded corners at rest. The
-/// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
-/// stay inside their panel, which clips them.
+/// layout draws a grip instead (Floating Islands, Frame), the grip while hot,
+/// so nothing crosses an island's rounded corners at rest: in the middle of
+/// the gap beside the panel, or on the line of a handle kept inside one.
+///
+/// `trailing`: the edge is the panel's right or bottom one.
 ///
 /// `hover_lit`: the pointer has been on the handle for
 /// [`RESIZE_HOVER_DELAY`].
@@ -536,6 +573,7 @@ pub const RESIZE_HIT: f32 = 10.0;
 pub fn edge_handle(
     r: &ResizeHandle,
     tk: &Tokens,
+    trailing: bool,
     ringed: bool,
     hover_lit: bool,
 ) -> ResizeHandleRenderer {
@@ -557,19 +595,29 @@ pub fn edge_handle(
             Some(g) => (g.girth, Some(if held { g.drag_len } else { g.len })),
             None => (if hot { r.active_width } else { r.rest_width }, None),
         };
-        let mark = handle_mark(handle.axis(), scale, colour, girth, len);
+        let gap = match (&r.grip, handle.edge()) {
+            (Some(g), None) => px(r.grip_reach(g) * scale),
+            _ => px(0.),
+        };
+        let shift = if trailing { gap } else { -gap };
+        let mark = handle_mark(handle.axis(), scale, colour, girth, len).map(|mark| {
+            let at = div().absolute().size_full();
+            match across {
+                true => at.left(shift).top_0().child(mark),
+                false => at.top(shift).left_0().child(mark),
+            }
+        });
         let mut el = div().flex_none().relative().size_full().children(mark);
         if ringed {
             // The renderer's box is the edge's outermost pixel; the strip
             // runs from there into the panel.
-            let depth = px((RESIZE_HIT - r.outward) * scale);
+            let depth = px(r.inward() * scale);
             let ring = div()
                 .id("resize-focus-ring")
                 .test_support()
                 .absolute()
                 .border(px(2. * scale))
                 .border_color(ring_colour);
-            let trailing = handle.edge() == Some(HandleEdge::Trailing);
             el = el.child(match (across, trailing) {
                 (true, false) => ring.top_0().bottom_0().left_0().w(depth),
                 (true, true) => ring.top_0().bottom_0().right_0().w(depth),
@@ -588,12 +636,9 @@ pub fn body_at(t: &LayoutTokens, x: f32, y: f32, w: f32, h: f32) -> Rgba {
     crate::domain::backdrop::color_at(&t.app, x, y, w, h)
 }
 
-/// One window's current raster in one slot: (window id, slot, key, image).
-type Raster = (u64, &'static str, RasterKey, Arc<RenderImage>);
-
 thread_local! {
-    /// Each window's current rasters, so a replaced image leaves the atlas.
-    static RASTERS: RefCell<Vec<Raster>> = const { RefCell::new(Vec::new()) };
+    /// Each window's current rasters.
+    static RASTERS: RasterCache<RasterKey> = RasterCache::default();
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -604,55 +649,10 @@ enum RasterKey {
     SeamLeft(island_seam::LeftKey),
 }
 
-fn render_image(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
-    let mut bgra = rgba;
-    for p in bgra.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
-    }
-    let buffer = image::ImageBuffer::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
-}
-
-/// The window's raster for `slot`, built only when `key` is not among the
-/// `keep` it used last (one, but for a raster whose key comes back: the
-/// seam's left piece across layouts and zooms). An older one leaves the
-/// atlas.
-fn raster(
-    window: &mut Window,
-    slot: &'static str,
-    key: RasterKey,
-    keep: usize,
-    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
-) -> Option<Arc<RenderImage>> {
-    let id = window.window_handle().window_id().as_u64();
-    let cached = RASTERS.with_borrow_mut(|r| {
-        let hit = r
-            .iter()
-            .position(|(w, s, k, _)| (*w, *s) == (id, slot) && *k == key)?;
-        // Most recently used last.
-        r[hit..].rotate_left(1);
-        r.last().map(|(.., image)| image.clone())
-    });
-    if cached.is_some() {
-        return cached;
-    }
-    let (w, h, rgba) = build()?;
-    let image = render_image(w, h, rgba)?;
-    let evicted = RASTERS.with_borrow_mut(|r| {
-        r.push((id, slot, key, image.clone()));
-        let mut kept = (0..r.len()).filter(|&i| (r[i].0, r[i].1) == (id, slot));
-        let oldest = kept.next()?;
-        (kept.count() >= keep).then(|| r.remove(oldest).3)
-    });
-    if let Some(old) = evicted {
-        let _ = window.drop_image(old);
-    }
-    Some(image)
-}
-
 /// Forgets a closed window's rasters and material.
 pub fn forget_window(id: u64, cx: &mut App) {
-    RASTERS.with(|r| r.borrow_mut().retain(|(w, ..)| *w != id));
+    RASTERS.with(|r| r.forget_window(id));
+    crate::ui::cutout::forget_window(id);
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         active.window_materials.borrow_mut().remove(&id);
     }
@@ -696,19 +696,23 @@ pub fn body(t: &LayoutTokens, radii: Corners<Pixels>) -> Option<AnyElement> {
                 // a texel budget.
                 let image = if backdrop::scale_free(&bg) {
                     let key = RasterKey::Body(bg.clone(), 0, 0);
-                    raster(window, "body", key, 1, || {
-                        Some(backdrop::rasterize_scale_free(&bg))
+                    RASTERS.with(|r| {
+                        r.get(window, "body", key, 1, || {
+                            Some(backdrop::rasterize_scale_free(&bg))
+                        })
                     })
                 } else {
                     let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
-                    raster(window, "body", key, 1, || {
-                        Some(backdrop::rasterize(
-                            &bg,
-                            w,
-                            h,
-                            scale,
-                            backdrop::body_step(w, h, scale),
-                        ))
+                    RASTERS.with(|r| {
+                        r.get(window, "body", key, 1, || {
+                            Some(backdrop::rasterize(
+                                &bg,
+                                w,
+                                h,
+                                scale,
+                                backdrop::body_step(w, h, scale),
+                            ))
+                        })
                     })
                 };
                 if let Some(image) = image {
@@ -775,19 +779,25 @@ pub fn seam(
             // small right corner. Rasterising the whole strip again at
             // every window size cost a debug build seconds a resize (#2022).
             let Some(pieces) = seam.pieces(scale) else {
-                let image = raster(window, "seam", full_key, 1, || {
-                    pixels(seam.rasterize(scale, stroke))
+                let image = RASTERS.with(|r| {
+                    r.get(window, "seam", full_key, 1, || {
+                        pixels(seam.rasterize(scale, stroke))
+                    })
                 });
                 paint(window, image, 0);
                 return;
             };
             let left_key = RasterKey::SeamLeft(seam.left_key(scale, stroke, pieces.left));
-            let left = raster(window, "seam-left", left_key, 4, || {
-                pixels(seam.raster_columns(scale, stroke, 0, pieces.left))
+            let left = RASTERS.with(|r| {
+                r.get(window, "seam-left", left_key, 4, || {
+                    pixels(seam.raster_columns(scale, stroke, 0, pieces.left))
+                })
             });
             paint(window, left, 0);
-            let right = raster(window, "seam-right", full_key, 1, || {
-                pixels(seam.raster_columns(scale, stroke, pieces.right, full))
+            let right = RASTERS.with(|r| {
+                r.get(window, "seam-right", full_key, 1, || {
+                    pixels(seam.raster_columns(scale, stroke, pieces.right, full))
+                })
             });
             paint(window, right, pieces.right);
             let column = seam.raster_columns(scale, stroke, pieces.left, pieces.left + 1);

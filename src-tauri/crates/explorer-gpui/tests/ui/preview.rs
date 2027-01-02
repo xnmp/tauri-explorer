@@ -751,9 +751,9 @@ fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppConte
     let drawn = with_window(cx, &fx, |w, _| {
         gpui_kit::base::test_support::texts(w)
             .into_iter()
-            .filter(|t| {
-                t.visible() && (code.contains(&t.bounds().center()) || t.text().contains("xxxx"))
-            })
+            // Not the table's cells, which scroll under the preview.
+            .filter(|t| t.visible() && t.bounds().left() >= pane.left())
+            .filter(|t| code.contains(&t.bounds().center()) || t.text().contains("xxxx"))
             .map(|t| (t.text().to_string(), t.bounds()))
             .collect::<Vec<_>>()
     });
@@ -1850,6 +1850,27 @@ fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
         !checker_at(ox + neighbour, oy + y + 3.),
         "its neighbour is not"
     );
+}
+
+/// #2670: a file without an extension shows its text, and a binary one says
+/// there is nothing to show.
+#[gpui_kit::test]
+fn files_without_an_extension_show_their_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    fs::write(fx.root.join("zplain"), "first line\n").unwrap();
+    fs::write(fx.root.join("zzbinary"), b"\x7fELF\0\0\0").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zp");
+    assert!(matches!(
+        content(cx, &fx),
+        PreviewContent::Text { text, .. } if text.contains("first line")
+    ));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    select(cx, &fx, "zzb");
+    assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
 }
 
 #[gpui_kit::test]
@@ -4785,6 +4806,36 @@ fn docked(cx: &mut TestAppContext, fx: &Fixture, dock: Dock, zoom: u32) {
     assert_eq!(selected_name(cx, fx), ["notes.txt"]);
 }
 
+/// #2671: the strip that resizes the preview hangs out over its edge, so it
+/// is easier to hit and covers no more of the preview than it did.
+#[gpui_kit::test]
+fn the_resize_strip_can_be_grabbed_outside_the_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        docked(cx, &fx, dock, 100);
+        let strip = bounds(cx, &fx, "preview-resize");
+        let edge = bounds(cx, &fx, "preview-dock");
+        let (outside, inside) = match dock {
+            Dock::Right => (edge.left() - strip.left(), strip.right() - edge.left()),
+            Dock::Bottom => (edge.top() - strip.top(), strip.bottom() - edge.top()),
+            Dock::Top => (strip.bottom() - edge.bottom(), edge.bottom() - strip.top()),
+        };
+        assert!(outside >= px(4.) && inside <= px(5.), "{outside} {inside}");
+        let before = dock_len(cx, &fx, dock);
+        let at = match dock {
+            Dock::Right => point(edge.left() - px(3.), edge.center().y),
+            Dock::Bottom => point(edge.center().x, edge.top() - px(3.)),
+            Dock::Top => point(edge.center().x, edge.bottom() + px(3.)),
+        };
+        input(cx, &fx, mouse_down(at));
+        pointer_to(cx, &fx, dock.grow(at, 40.));
+        assert_eq!(dock_len(cx, &fx, dock), before + 40.);
+        let end = dock.grow(at, 40.);
+        input(cx, &fx, mouse_up(end));
+        settle(cx, &fx);
+    }
+}
+
 /// Presses the separator and moves the pointer so the dock grows by `by`
 /// window pixels, without releasing. Returns the press point.
 fn press_and_grow(
@@ -7107,4 +7158,119 @@ fn enter_in_the_large_preview_opens_what_it_shows(cx: &mut TestAppContext) {
         .map(|p| p.file_name().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["notes.txt"]);
+}
+
+/// #2644: going into full screen from the large card and stepping back to it
+/// both keep the preview focused, so Escape and the card's shortcut still close
+/// it even when a child control (whose ElementState focus handle is dropped as
+/// the card wrapper mounts/unmounts) held focus.
+#[gpui_kit::test]
+fn fullscreen_transitions_from_the_large_card_keep_escape_and_toggle_working(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = false));
+    settle(cx, &fx);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.keybindings
+                .insert("view.openLargePreview".into(), Some("Space".into()));
+            s.keybindings.insert("view.togglePreviewPane".into(), None);
+        });
+        explorer_gpui::ui::actions::rebind(cx);
+    });
+
+    for key in ["escape", "space"] {
+        keys(cx, &fx, "space");
+        settle(cx, &fx);
+        assert!(shown(cx, &fx, "preview-card"), "{key}: opens as card");
+        let small = bounds(cx, &fx, "preview-image");
+        press_at(cx, &fx, small.center());
+        settle(cx, &fx);
+        assert!(!shown(cx, &fx, "preview-card"), "{key}: enters fullscreen");
+        // Focus the exit button (ElementState focus handle), then activate it
+        // to step back to the card: the card wrapper remounts and drops the
+        // old button handle, so PreviewView must reclaim focus.
+        keys(cx, &fx, "tab");
+        settle(cx, &fx);
+        keys(cx, &fx, "enter");
+        settle(cx, &fx);
+        assert!(
+            shown(cx, &fx, "preview-card"),
+            "{key}: stepped back to card"
+        );
+        keys(cx, &fx, key);
+        settle(cx, &fx);
+        assert!(
+            !preview(cx, &fx, |p| p.is_fullscreen()),
+            "{key}: closes card after returning from fullscreen"
+        );
+    }
+
+    // Same on the way into fullscreen: a focused child control in the card
+    // must not leave Escape or Space dead once fullscreen drops its handle.
+    for key in ["escape", "space"] {
+        keys(cx, &fx, "space");
+        settle(cx, &fx);
+        assert!(shown(cx, &fx, "preview-card"), "{key} in: opens as card");
+        keys(cx, &fx, "tab");
+        settle(cx, &fx);
+        let small = bounds(cx, &fx, "preview-image");
+        press_at(cx, &fx, small.center());
+        settle(cx, &fx);
+        assert!(
+            !shown(cx, &fx, "preview-card"),
+            "{key} in: enters fullscreen"
+        );
+        keys(cx, &fx, key);
+        settle(cx, &fx);
+        if key == "escape" {
+            assert!(shown(cx, &fx, "preview-card"), "escape: returns to card");
+            keys(cx, &fx, "escape");
+            settle(cx, &fx);
+        }
+        assert!(
+            !preview(cx, &fx, |p| p.is_fullscreen()),
+            "{key} in: closes preview"
+        );
+    }
+}
+
+/// #2676: a section of a JSON file closes on its caret, leaving its first
+/// line and its bracket, and opens again on the next click. Two quick clicks
+/// do not open the large card. Another file starts with every section open.
+#[gpui_kit::test]
+fn a_json_section_closes_and_opens_on_its_caret(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let json = "{\n  \"a\": {\n    \"b\": 1,\n    \"c\": 2\n  },\n  \"d\": 3\n}";
+    fs::write(fx.root.join("zz-one.json"), json).unwrap();
+    fs::write(fx.root.join("zz-two.json"), json).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-o");
+    let lines = |cx: &mut TestAppContext| -> Vec<usize> {
+        with_window(cx, &fx, |w, _| {
+            (0..7usize)
+                .filter(|i| !w.find_all(("preview-line", *i)).is_empty())
+                .collect()
+        })
+    };
+    let click = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| w.click(("preview-section", 1usize), cx));
+        settle(cx, &fx);
+    };
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
+    click(cx);
+    assert_eq!(lines(cx), [0, 1, 4, 5, 6]);
+    let pane = bounds(cx, &fx, "preview-pane");
+    click(cx);
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(bounds(cx, &fx, "preview-pane"), pane);
+
+    click(cx);
+    select(cx, &fx, "zz-t");
+    assert_eq!(lines(cx), [0, 1, 2, 3, 4, 5, 6]);
 }

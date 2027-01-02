@@ -7,8 +7,11 @@ license = "MIT"
 publish = false
 
 # Standalone workspace: GPUI's dependency graph and upstream rev churn must not
-# perturb the shipping Tauri workspace's lockfile or its --workspace CI jobs.
+# perturb the Tauri shell's lockfile, while the shared crates (`explorer-core`,
+# `explorer-platform`) are members here so their CI suites test against the
+# lockfile the released app ships with (#2554, ADR 0032).
 [workspace]
+members = [".", "../explorer-core", "../explorer-platform"]
 exclude = ["vendor"]
 
 # gpui-pre 0.3.15 (gpui-kit's default GPUI) with these patches: FileDrop
@@ -35,7 +38,7 @@ exclude = ["vendor"]
 # gpui-base 0.12.0 (gpui-kit's input element) with these patches: a text area's
 # rows can be centred and take a set pitch, and its placeholder can take its
 # own colour; a resizable group's first layout shares its container in
-# proportion (README § Third-party code).
+# proportion, and its handles can fill the gutter (README § Third-party code).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

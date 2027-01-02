@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "UI-agnostic, Tauri-free core directory, arena, and pane state engine for tauri-explorer"
 edition = "2021"
 license = "MIT"
+workspace = "../explorer-gpui"
 
 [lib]
 doctest = false

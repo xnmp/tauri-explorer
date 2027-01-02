@@ -111,6 +111,7 @@ pub mod terminal_mouse;
 pub mod terminal_shell;
 pub mod terminal_theme;
 pub mod text_connections;
+pub mod text_sections;
 pub mod theme;
 pub mod theme_css;
 pub mod theme_picker;

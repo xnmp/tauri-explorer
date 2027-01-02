@@ -45,7 +45,7 @@ use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::watch_slot::{self, Landing, WatchSlot};
 use gpui_kit::base::{GlobalState, TextSelection};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -59,6 +59,7 @@ pub mod math;
 pub mod pdf;
 pub mod picture;
 mod resize;
+mod text;
 pub mod video;
 
 pub(super) use card::large_card;
@@ -156,6 +157,8 @@ pub struct PreviewView {
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
+    /// The closed sections of the text shown, by their opening line.
+    closed_sections: HashSet<usize>,
     fullscreen: bool,
     /// Fullscreen is drawn as a large card over the window, not all of it
     /// (#2435). Only while fullscreen, or about to be.
@@ -316,6 +319,7 @@ impl PreviewView {
             load_task: None,
             rendition_task: None,
             generation: 0,
+            closed_sections: HashSet::new(),
             fullscreen: false,
             modal: false,
             expanded: false,
@@ -932,6 +936,7 @@ impl PreviewView {
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
+                    this.closed_sections.clear();
                     this.remember(Some(max_edge), cx);
                     this.track_drawn(cx);
                     this.watch_folder(cx);
@@ -1556,79 +1561,6 @@ impl PreviewView {
         } else {
             d
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_text(
-        &self,
-        text: &str,
-        tokens: Option<&[crate::domain::syntax::LineTokens]>,
-        code: bool,
-        gutter: bool,
-        font: f32,
-        tk: &Tokens,
-        cx: &App,
-    ) -> AnyElement {
-        let dark = tk.t.dark;
-        let color = if code {
-            crate::ui::theme::hsla(crate::domain::syntax::TokenKind::Plain.color(dark))
-        } else {
-            tk.c(|t| t.text_secondary)
-        };
-        let line_h = tk.px(font * TEXT_LINE_HEIGHT);
-        div()
-            .id(if code { "preview-code" } else { "preview-text" })
-            .test_support()
-            .size_full()
-            .map(|d| match code {
-                // As wide as its longest line, and no shorter than the box.
-                true => d.flex().items_start().overflow_scroll(),
-                false => d.overflow_y_scroll(),
-            })
-            .track_scroll(&self.text_scroll)
-            .map(|d| Self::text_padding(d, gutter, tk))
-            .font_family(crate::ui::theme::mono_stack(
-                crate::ui::theme::MonoStack::Preview,
-                cx,
-            ))
-            .font_features(crate::ui::theme::no_ligatures())
-            .word_break(gpui_kit::WordBreak::BreakAll)
-            .text_size(tk.text_px(font))
-            .line_height(line_h)
-            .text_color(color)
-            .child(
-                div()
-                    .map(|d| {
-                        if code {
-                            d.flex_none().min_w_full()
-                        } else {
-                            d.w_full()
-                        }
-                    })
-                    .children(text.split('\n').enumerate().map(|(i, line)| {
-                        let styled = StyledText::new(SharedString::from(line.to_string()));
-                        let styled = match tokens.and_then(|t| t.get(i)) {
-                            Some(runs) => {
-                                styled.with_highlights(markdown::line_highlights(runs, dark))
-                            }
-                            None => styled,
-                        };
-                        div()
-                            .id(("preview-line", i))
-                            .test_support()
-                            .w_full()
-                            .min_h(line_h)
-                            .map(|d| {
-                                if code {
-                                    d.whitespace_nowrap()
-                                } else {
-                                    d.whitespace_normal()
-                                }
-                            })
-                            .child(styled.test_text(line.to_string()))
-                    })),
-            )
-            .into_any_element()
     }
 
     /// A Markdown document under its frontmatter properties panel
@@ -2287,10 +2219,19 @@ impl PreviewView {
                         self.render_markdown(properties, view, gutter, font, tk)
                     }
                     (PreviewContent::Text { text, .. }, _) => {
-                        self.render_text(text, None, false, gutter, font, tk, cx)
+                        self.render_text(text, None, None, gutter, font, tk, cx)
                     }
-                    (PreviewContent::Code { text, tokens, .. }, _) => {
-                        self.render_text(text, tokens.as_deref(), true, gutter, font, tk, cx)
+                    (
+                        PreviewContent::Code {
+                            text,
+                            tokens,
+                            sections,
+                            ..
+                        },
+                        _,
+                    ) => {
+                        let tokens = tokens.as_deref();
+                        self.render_text(text, tokens, Some(sections), gutter, font, tk, cx)
                     }
                     _ => Empty.into_any_element(),
                 };

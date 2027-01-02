@@ -90,12 +90,13 @@ pub struct Row {
 /// user bookmarks are `.bookmark-drop-target`s, a user bookmark also
 /// reorders, and a Recent folder drags to be pinned. Every row with a
 /// folder drags to a pane (#2401): system folders, mounted drives and the
-/// Recycle Bin (`Place`) only there, and an unmounted drive (`None`) not at
-/// all.
+/// Recycle Bin (`Place`) only there, as does a drive the drop has to mount
+/// first (`Unmounted`, by its device id, #2679).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowDrag {
     None,
     Place,
+    Unmounted,
     System,
     Bookmark,
     Recent,
@@ -165,10 +166,9 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             detail: d.path.as_ref().and(d.detail.clone()),
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
             button: true,
-            drag: if d.path.is_some() {
-                RowDrag::Place
-            } else {
-                RowDrag::None
+            drag: match d.path {
+                Some(_) => RowDrag::Place,
+                None => RowDrag::Unmounted,
             },
             fold: None,
             depth: 0,
@@ -972,7 +972,7 @@ fn render_row(
     let folder = row.fold.map(|open| (row.label.clone(), open));
     let carries = match row.drag {
         RowDrag::Folder => row.label.clone(),
-        _ => row.path.clone(),
+        _ => row.mount.clone().unwrap_or_else(|| row.path.clone()),
     };
     let dragged = (row.drag, carries, row.label.clone());
     let opens = card.clone().map(|card| (cx.weak_entity(), card));

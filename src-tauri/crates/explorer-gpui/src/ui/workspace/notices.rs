@@ -104,8 +104,14 @@ impl WorkspaceView {
     }
 
     /// Mounts a sidebar drive with a progress toast that stays up until the
-    /// mount settles (#2232).
-    pub fn mount_drive(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// mount settles (#2232), then `open`s its folder.
+    pub fn mount_drive(
+        &mut self,
+        device: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let state = AppState::get(cx);
         if state.mounting.contains(device) {
             return;
@@ -117,8 +123,14 @@ impl WorkspaceView {
             .map_or("the drive".to_string(), |d| d.name.clone());
         let toast = self.show_progress(format!("Mounting {name}\u{2026}"), cx);
         let this = cx.entity().downgrade();
-        crate::ui::drives::mount(device, window, cx, move |cx| {
+        let opener = this.clone();
+        let settled = move |cx: &mut App| {
             this.update(cx, |this, cx| this.dismiss_toast(toast, cx))
+                .ok();
+        };
+        crate::ui::drives::mount(device, window, cx, settled, move |path, window, cx| {
+            opener
+                .update(cx, |this, cx| open(this, path, window, cx))
                 .ok();
         });
     }

@@ -757,13 +757,11 @@ impl WindowTextSystem {
             wrap_width,
             line_clamp,
             Pixels::ZERO,
-            crate::WordBreak::Normal,
         )
     }
 
     /// explorer-gpui patch: [`Self::shape_text`] with CSS `letter-spacing`
-    /// (see [`crate::TextStyle::letter_spacing`]); wrap points account for it,
-    /// and fall where `word_break` allows.
+    /// (see [`crate::TextStyle::letter_spacing`]); wrap points account for it.
     #[allow(clippy::too_many_arguments)]
     pub fn shape_text_with_spacing(
         &self,
@@ -773,7 +771,6 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
         letter_spacing: Pixels,
-        word_break: crate::WordBreak,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
@@ -842,7 +839,6 @@ impl WindowTextSystem {
                 wrap_width,
                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
                 letter_spacing,
-                word_break,
             );
             wrapped_lines += layout.wrap_boundaries.len();
 

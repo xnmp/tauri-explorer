@@ -129,7 +129,6 @@ impl Tokens {
             Some(_) => ScrollbarSpec {
                 gutter: crate::ui::bevel::SCROLLBAR,
                 rest_width: crate::ui::bevel::SCROLLBAR,
-                scroller_width: crate::ui::bevel::SCROLLBAR,
                 hover_width: crate::ui::bevel::SCROLLBAR,
                 ..spec
             },

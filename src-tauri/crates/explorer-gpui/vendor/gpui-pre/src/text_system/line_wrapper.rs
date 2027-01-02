@@ -1,4 +1,4 @@
-use crate::{FontId, LineLayout, Pixels, SharedString, TextRun, TextSystem, px};
+use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
 use collections::HashMap;
 use std::{borrow::Cow, iter, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -395,63 +395,24 @@ impl LineWrapper {
         if let Some(truncate_ix) =
             self.should_truncate_line(&line, truncate_width, truncation_affix, truncate_from)
         {
-            Self::truncated_at(&line, truncate_ix, truncation_affix, runs, truncate_from)
+            let result = match truncate_from {
+                TruncateFrom::Start => SharedString::from(format!(
+                    "{truncation_affix}{}",
+                    &line[line.ceil_char_boundary(truncate_ix + 1)..]
+                )),
+                TruncateFrom::End => SharedString::from(format!(
+                    "{}{truncation_affix}",
+                    line[..truncate_ix]
+                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+                )),
+                TruncateFrom::Middle => unreachable!("Middle truncation is handled above"),
+            };
+            let mut runs = runs.to_vec();
+            update_runs_after_truncation(&result, truncation_affix, &mut runs, truncate_from);
+            (result, Cow::Owned(runs))
         } else {
             (line, Cow::Borrowed(runs))
         }
-    }
-
-    /// `line` cut at `truncate_ix` with the affix in the cut's place.
-    fn truncated_at<'a>(
-        line: &str,
-        truncate_ix: usize,
-        truncation_affix: &str,
-        runs: &'a [TextRun],
-        truncate_from: TruncateFrom,
-    ) -> (SharedString, Cow<'a, [TextRun]>) {
-        let result = match truncate_from {
-            TruncateFrom::Start => SharedString::from(format!(
-                "{truncation_affix}{}",
-                &line[line.ceil_char_boundary(truncate_ix + 1)..]
-            )),
-            TruncateFrom::End => SharedString::from(format!(
-                "{}{truncation_affix}",
-                // WebKit's `text-overflow: ellipsis` keeps whatever fits, a
-                // trailing space or punctuation mark included (PIX-3(i)).
-                &line[..truncate_ix]
-            )),
-            TruncateFrom::Middle => unreachable!("Middle truncation is handled by its caller"),
-        };
-        let mut runs = runs.to_vec();
-        update_runs_after_truncation(&result, truncation_affix, &mut runs, truncate_from);
-        (result, Cow::Owned(runs))
-    }
-
-    /// End truncation cut by the line's own shaped layout `shaped` (one line,
-    /// the whole of `line`): keeps the glyphs that end before
-    /// `truncate_width` less the affix. The per-character sum `truncate_line`
-    /// uses has no kerning, so it overstates the line and cuts a glyph or
-    /// more short of what WebKit's `text-overflow: ellipsis` keeps
-    /// (explorer-gpui patch, PX6-N3).
-    pub fn truncate_line_shaped<'a>(
-        &mut self,
-        line: SharedString,
-        truncate_width: Pixels,
-        truncation_affix: &str,
-        runs: &'a [TextRun],
-        shaped: &LineLayout,
-    ) -> (SharedString, Cow<'a, [TextRun]>) {
-        if shaped.width <= truncate_width {
-            return (line, Cow::Borrowed(runs));
-        }
-        let affix_width = truncation_affix
-            .chars()
-            .map(|c| self.width_for_char(c))
-            .fold(px(0.0), |a, x| a + x);
-        let cut = shaped
-            .index_for_x((truncate_width - affix_width).max(px(0.)))
-            .unwrap_or(line.len());
-        Self::truncated_at(&line, cut, truncation_affix, runs, TruncateFrom::End)
     }
 
     /// Truncate text to fit within a given number of wrapped lines.
@@ -598,43 +559,9 @@ impl LineWrapper {
     }
 
     /// The byte offsets in `text` at which a line break is allowed.
-    ///
-    /// explorer-gpui patch: not after a `/` or a `|`, which UAX #14 allows
-    /// (SY, BA) but WebKit's line breaker does not (`feature/thumbnails`
-    /// stays whole there, PIX-4(c)); a space after them still breaks.
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
         icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
             .segment_str(text)
-            .filter(move |&ix| !matches!(text[..ix].chars().next_back(), Some('/' | '|')))
-    }
-
-    /// explorer-gpui patch: the break opportunities under `word_break`,
-    /// ascending. `BreakAll` adds a break before every character WebKit's
-    /// `word-break: break-all` opens up to any predecessor: letters, digits
-    /// and the ASCII symbols `$ + - < = > \ ^ _ | ~` and the backtick. Measured in Playwright's
-    /// WebKit over every pair of printable ASCII characters: its breaks are
-    /// exactly its `normal` breaks plus those (punctuation such as `)`, `,`,
-    /// `"` and `;` still never starts a line, `(` keeps its normal rule).
-    pub fn break_indices_for(text: &str, word_break: crate::WordBreak) -> Vec<usize> {
-        let normal = Self::break_indices(text);
-        match word_break {
-            crate::WordBreak::Normal => normal.collect(),
-            crate::WordBreak::BreakAll => {
-                let mut indices: Vec<usize> = normal
-                    .chain(
-                        text.char_indices()
-                            .skip(1)
-                            .filter(|(_, c)| {
-                                c.is_alphanumeric() || "$+-<=>\\^_`|~".contains(*c)
-                            })
-                            .map(|(ix, _)| ix),
-                    )
-                    .collect();
-                indices.sort_unstable();
-                indices.dedup();
-                indices
-            }
-        }
     }
 
     #[inline(always)]

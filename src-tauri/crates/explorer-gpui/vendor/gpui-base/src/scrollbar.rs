@@ -10,10 +10,9 @@ use crate::{
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
     ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero,
-    LayoutId, ListState, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent,
-    TouchPhase, UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative,
-    size,
+    LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
+    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -153,10 +152,6 @@ struct ScrollbarState(Rc<Cell<ScrollbarStateInner>>);
 struct ScrollbarStateInner {
     hovered_axis: Option<Axis>,
     hovered_on_thumb: Option<Axis>,
-    /// The pointer is anywhere over the scrolled box (explorer-gpui patch:
-    /// CSS `:hover` on the scroller, which `::-webkit-scrollbar-thumb`
-    /// rules can key on).
-    hovered_scroller: bool,
     dragged_axis: Option<Axis>,
     drag_pos: Point<Pixels>,
     last_scroll_offset: Point<Pixels>,
@@ -177,7 +172,6 @@ impl Default for ScrollbarState {
         Self(Rc::new(Cell::new(ScrollbarStateInner {
             hovered_axis: None,
             hovered_on_thumb: None,
-            hovered_scroller: false,
             dragged_axis: None,
             drag_pos: point(px(0.), px(0.)),
             last_scroll_offset: point(px(0.), px(0.)),
@@ -530,42 +524,6 @@ impl Deref for ScrollbarState {
 }
 
 impl ScrollbarState {
-    /// Sets one axis's hover flags from what the pointer is over: the
-    /// scroller (`None` when nothing styles its hover), the bar, and
-    /// whether it is on the thumb. Returns whether any changed.
-    fn sync_hover(
-        &self,
-        axis: Axis,
-        scroller: Option<bool>,
-        bar_hovered: bool,
-        on_thumb: bool,
-        tracks_bar: bool,
-        tracks_thumb: bool,
-    ) -> bool {
-        let before = self.get();
-        let mut state = before;
-        if let Some(over) = scroller {
-            state = state.with_hovered_scroller(over);
-        }
-        // When is hover to show mode or it was visible,
-        // we need to update the hovered state and increase the last_scroll_time.
-        if bar_hovered && tracks_bar {
-            state = state.with_hovered(Some(axis), Instant::now());
-        } else if state.hovered_axis == Some(axis) {
-            state = state.with_hovered(None, Instant::now());
-        }
-        if tracks_thumb && bar_hovered && on_thumb {
-            if state.hovered_on_thumb != Some(axis) {
-                state = state.with_hovered_on_thumb(Some(axis));
-            }
-        } else if state.hovered_on_thumb == Some(axis) {
-            state = state.with_hovered_on_thumb(None);
-        }
-        self.set(state);
-        (before.hovered_scroller, before.hovered_axis, before.hovered_on_thumb)
-            != (state.hovered_scroller, state.hovered_axis, state.hovered_on_thumb)
-    }
-
     fn notify_drag(
         &self,
         now: Instant,
@@ -635,12 +593,6 @@ impl ScrollbarStateInner {
         let mut state = *self;
         state.hovered_axis = axis;
         state.last_scroll_time = Some(now);
-        state
-    }
-
-    fn with_hovered_scroller(&self, hovered: bool) -> Self {
-        let mut state = *self;
-        state.hovered_scroller = hovered;
         state
     }
 
@@ -799,11 +751,6 @@ pub struct ScrollbarStyles {
     thumb: ScrollbarThumbStyle,
     thumb_hover: ScrollbarThumbStyle,
     thumb_active: ScrollbarThumbStyle,
-    /// The thumb while the pointer is over the box but not on the thumb
-    /// (explorer-gpui patch); unset, the resting `thumb`.
-    thumb_scroller_hover: Option<ScrollbarThumbStyle>,
-    /// Inset shadows on the thumb in every state (explorer-gpui patch).
-    thumb_edges: Vec<gpui::BoxShadow>,
 }
 
 impl ScrollbarStyles {
@@ -846,23 +793,6 @@ impl ScrollbarStyles {
         build: impl FnOnce(ScrollbarThumbStyle) -> ScrollbarThumbStyle,
     ) -> Self {
         self.thumb_active = build(self.thumb_active);
-        self
-    }
-
-    /// Inset shadows painted on the thumb in every state, a 3D edge
-    /// (explorer-gpui patch).
-    pub fn thumb_edges(mut self, edges: Vec<gpui::BoxShadow>) -> Self {
-        self.thumb_edges = edges;
-        self
-    }
-
-    /// The thumb while the pointer is anywhere over the scrolled box but
-    /// not on the thumb (explorer-gpui patch).
-    pub fn thumb_scroller_hover(
-        mut self,
-        build: impl FnOnce(ScrollbarThumbStyle) -> ScrollbarThumbStyle,
-    ) -> Self {
-        self.thumb_scroller_hover = Some(build(self.thumb_scroller_hover.unwrap_or_default()));
         self
     }
 }
@@ -940,7 +870,7 @@ pub struct Scrollbar {
     /// being dragged for some complex interactions for reducing CPU usage.
     max_fps: usize,
     styles: ScrollbarStyles,
-    /// Space kept clear at both ends of the track (CSS
+    /// explorer-gpui patch: space kept clear at both ends of the track (CSS
     /// `::-webkit-scrollbar-track { margin }`).
     track_margin: Pixels,
 }
@@ -1063,8 +993,8 @@ impl Scrollbar {
         self
     }
 
-    /// Keeps `margin` clear at both ends of the track, so the thumb never
-    /// runs into a rounded corner of the box it scrolls.
+    /// explorer-gpui patch: keeps `margin` clear at both ends of the track,
+    /// so the thumb never runs into a rounded corner of the box it scrolls.
     pub fn track_margin(mut self, margin: Pixels) -> Self {
         self.track_margin = margin;
         self
@@ -1281,10 +1211,7 @@ impl Scrollbar {
         );
         let (thumb, width, inset, radius, min_length) = self.resolve_thumb(
             cx,
-            self.styles
-                .thumb_scroller_hover
-                .as_ref()
-                .unwrap_or(&self.styles.thumb),
+            &self.styles.thumb,
             &global.thumb,
             Self::thumb_defaults(
                 Self::thumb_default_background(cx, 0.35),
@@ -1630,8 +1557,6 @@ impl Element for Scrollbar {
                     } else {
                         self.style_for_hovered_bar(cx)
                     }
-                } else if state.get().hovered_scroller {
-                    self.style_for_hovered_bar(cx)
                 } else {
                     self.style_for_normal(cx)
                 };
@@ -1799,26 +1724,6 @@ impl Element for Scrollbar {
 
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
 
-                    // explorer-gpui patch: a frame that moves what lies
-                    // under a still pointer (a dialog opening over the list)
-                    // re-reads the hover, as WebKit re-evaluates `:hover`
-                    // after layout; a hover kept only from moves goes stale.
-                    // Keys leave the pointer where it was, and the hover
-                    // with it, as in the WebView.
-                    if scrollbar_state.sync_hover(
-                        axis,
-                        self.styles
-                            .thumb_scroller_hover
-                            .is_some()
-                            .then(|| prepaint.hitbox.is_under_pointer(window)),
-                        state.bar_hitbox.is_under_pointer(window),
-                        thumb_bounds.contains(&window.mouse_position()),
-                        is_hover_to_show || is_visible,
-                        tracks_thumb_hover(mode, is_visible),
-                    ) {
-                        window.request_animation_frame();
-                    }
-
                     let paint = |cx: &mut Window| {
                         cx.paint_quad(fill(painted_bounds, painted_track_bg));
 
@@ -1847,11 +1752,6 @@ impl Element for Scrollbar {
 
                         cx.paint_quad(
                             fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
-                        );
-                        cx.paint_inset_shadows(
-                            painted_thumb_bounds,
-                            gpui::Corners::all(radius),
-                            &self.styles.thumb_edges,
                         );
                     };
                     // GPUI Fast keeps the layer bounds to record scroll layers.
@@ -1981,25 +1881,41 @@ impl Element for Scrollbar {
 
                     window.on_mouse_event({
                         let bar_hitbox = state.bar_hitbox.clone();
-                        // Only a bar that styles the scroller hover tracks it.
-                        let scroller_hitbox = self
-                            .styles
-                            .thumb_scroller_hover
-                            .is_some()
-                            .then(|| prepaint.hitbox.clone());
                         let scroll_handle = self.scroll_handle.clone();
                         let state = scrollbar_state.clone();
                         let max_fps_duration = Duration::from_secs_f64(1. / self.max_fps as f64);
 
                         move |event: &MouseMoveEvent, _, window, cx| {
-                            let mut notify = state.sync_hover(
-                                axis,
-                                scroller_hitbox.as_ref().map(|h| h.is_hovered(window)),
-                                bar_hitbox.is_hovered(window),
-                                thumb_bounds.contains(&event.position),
-                                is_hover_to_show || is_visible,
-                                tracks_thumb_hover(mode, is_visible),
-                            );
+                            let mut notify = false;
+                            // When is hover to show mode or it was visible,
+                            // we need to update the hovered state and increase the last_scroll_time.
+                            let need_hover_to_update = is_hover_to_show || is_visible;
+                            // Update hovered state for scrollbar
+                            let bar_hovered = bar_hitbox.is_hovered(window);
+                            if bar_hovered && need_hover_to_update {
+                                let hover_changed = state.get().hovered_axis != Some(axis);
+                                state.set(state.get().with_hovered(Some(axis), Instant::now()));
+                                notify |= hover_changed;
+                            } else if state.get().hovered_axis == Some(axis) {
+                                state.set(state.get().with_hovered(None, Instant::now()));
+                                notify = true;
+                            }
+
+                            // Update hovered state for scrollbar thumb
+                            if tracks_thumb_hover(mode, is_visible)
+                                && bar_hovered
+                                && thumb_bounds.contains(&event.position)
+                            {
+                                if state.get().hovered_on_thumb != Some(axis) {
+                                    state.set(state.get().with_hovered_on_thumb(Some(axis)));
+                                    notify = true;
+                                }
+                            } else {
+                                if state.get().hovered_on_thumb == Some(axis) {
+                                    state.set(state.get().with_hovered_on_thumb(None));
+                                    notify = true;
+                                }
+                            }
 
                             // Move thumb position on dragging
                             if state.get().dragged_axis == Some(axis) && event.dragging() {
@@ -2030,29 +1946,6 @@ impl Element for Scrollbar {
                             }
 
                             if notify {
-                                cx.notify(view_id);
-                            }
-                        }
-                    });
-
-                    // explorer-gpui patch: the pointer leaving the window
-                    // ends every hover, as CSS's `:hover` does; no move
-                    // follows to clear them.
-                    window.on_mouse_event({
-                        let state = scrollbar_state.clone();
-                        move |_: &MouseExitEvent, phase, _, cx| {
-                            let s = state.get();
-                            if phase.bubble()
-                                && s.dragged_axis.is_none()
-                                && (s.hovered_scroller
-                                    || s.hovered_axis.is_some()
-                                    || s.hovered_on_thumb.is_some())
-                            {
-                                state.set(
-                                    s.with_hovered_scroller(false)
-                                        .with_hovered(None, Instant::now())
-                                        .with_hovered_on_thumb(None),
-                                );
                                 cx.notify(view_id);
                             }
                         }

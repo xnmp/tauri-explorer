@@ -575,7 +575,6 @@ impl PdfViewer {
         let Some(key) = dv::key(
             &keystroke.key,
             keystroke.key_char.as_deref(),
-            self.fullscreen,
             self.view.is_zoomed() && self.page_size().is_some(),
         ) else {
             return false;

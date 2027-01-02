@@ -547,15 +547,13 @@ impl WorkspaceView {
         self.finish_closing(window, cx);
         self.end_address_edit(window, cx);
         match dragged {
-            Dragged::Folder(path) => {
-                self.split_at(beside.under, &beside.panes, &path, side, window, cx)
-            }
+            Dragged::Folder(path) => self.drop_folder(&beside, &path, side, window, cx),
             // The panes may be gone, or in a tab behind, once it is mounted.
             Dragged::Unmounted(device) => {
                 self.mount_drive(&device, window, cx, move |ws, path, window, cx| {
                     let shown = ws.model.active_tab().panes();
                     if beside.panes.iter().all(|p| shown.contains(p)) {
-                        ws.split_at(beside.under, &beside.panes, &path, side, window, cx);
+                        ws.drop_folder(&beside, &path, side, window, cx);
                     }
                 })
             }
@@ -573,6 +571,23 @@ impl WorkspaceView {
             }
         }
         true
+    }
+
+    /// The folder `path`, dropped, opens as it does in a pane already there:
+    /// past the lone subfolders under it, if that is on (#2669).
+    fn drop_folder(
+        &mut self,
+        beside: &Beside,
+        path: &str,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.split_at(beside.under, &beside.panes, path, side, window, cx);
+        if AppState::get(cx).settings.auto_enter_single_subdir {
+            let pane = self.active_pane().clone();
+            pane.update(cx, |p, cx| p.navigate(path, cx));
+        }
     }
 
     /// Opens `path` in a new pane on `side` of the panes `beside`, with the

@@ -61,6 +61,8 @@ const RANGE_HEIGHT: f32 = 20.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoEvent {
     ToggleFullscreen,
+    /// The previous (-1) or next (+1) file.
+    StepSibling(i32),
 }
 
 /// A focusable control.
@@ -751,16 +753,17 @@ impl VideoPlayer {
     }
 
     fn perform(&mut self, action: VideoAction, cx: &mut Context<Self>) {
-        if action == VideoAction::Fullscreen {
-            cx.emit(VideoEvent::ToggleFullscreen);
-            return;
+        match action {
+            VideoAction::Fullscreen => return cx.emit(VideoEvent::ToggleFullscreen),
+            VideoAction::Sibling(delta) => return cx.emit(VideoEvent::StepSibling(delta)),
+            _ => {}
         }
         if !self.is_ready() {
             return;
         }
         let now = self.position();
         match action {
-            VideoAction::Consume | VideoAction::Fullscreen => {}
+            VideoAction::Consume | VideoAction::Fullscreen | VideoAction::Sibling(_) => {}
             VideoAction::TogglePlay => self.toggle_play(cx),
             VideoAction::SeekBack => self.seek(now - vp::SEEK_STEP, cx),
             VideoAction::SeekForward => self.seek(now + vp::SEEK_STEP, cx),

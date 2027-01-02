@@ -41,6 +41,8 @@ A new layout, Frame, and fixes for most of the problems reported on v0.61.0.
 - The large preview keeps the keyboard when it opens and closes (#2644).
 - Floating Islands: photos in the Images view stop short of the pane's round corners
   (#2674).
+- The address bar's suggestions open below the field instead of over what you are typing
+  (#2628).
 - Hyprland: a wallpaper set from the app is stretched to the screen (#2627).
 
 ## v0.61.0 — 2026-12-31

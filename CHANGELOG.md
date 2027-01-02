@@ -14,6 +14,8 @@ All notable changes to Tauri Explorer.
 - A web page over 512 KB shows the start of its source instead of an error (#2703).
 - With Auto-Enter Single Subfolder on, a folder dragged into a new pane opens past its lone
   subfolder, as it does when opened (#2669).
+- Windows: deleting a folder while a program uses something in it deletes nothing and names
+  the file, instead of stopping halfway (#2606).
 
 ## v0.62.0 — 2027-01-02
 

@@ -1284,7 +1284,10 @@ impl PaneView {
                         LoadError::NotFound => "Folder not found".to_string(),
                         LoadError::Other(m) => m.clone(),
                     });
-                this.state.folders.apply(&cached, published);
+                if this.state.folders.apply(&cached, published) {
+                    // It took the place of a column's own read.
+                    this.miller_landed(&path, cx);
+                }
                 this.trim_folders();
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
                     explorer_platform::recent_actions::record("nav:parent-fallback");

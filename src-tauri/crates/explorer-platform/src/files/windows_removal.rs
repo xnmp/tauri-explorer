@@ -23,16 +23,17 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     remove_with(path, parallel_io::for_folders(&[path]).as_ref())
 }
 
-/// Removes the link `path` and not what it leads to. Windows removes a link to
-/// a folder as a folder, and says which it is only by refusing the other: if
-/// both fail, both are told (#2673).
+/// Removes the link `path` and not what it leads to, as the folder or the file
+/// it says it is, else as the other: a WSL share's may say the wrong one. Why
+/// the first failed is told (#2673).
 pub fn remove_link(path: &Path) -> io::Result<()> {
-    fs::remove_file(path).or_else(|as_file| {
-        fs::remove_dir(path).map_err(|as_folder| {
-            let told = format!("{as_file}; as a link to a folder: {as_folder}");
-            io::Error::new(as_file.kind(), told)
-        })
-    })
+    use std::os::windows::fs::FileTypeExt;
+    let to_folder = fs::symlink_metadata(path)?.file_type().is_symlink_dir();
+    let remove = |folder| match folder {
+        true => fs::remove_dir(path),
+        false => fs::remove_file(path),
+    };
+    remove(to_folder).or_else(|why| remove(!to_folder).map_err(|_| why))
 }
 
 pub fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {

@@ -17,7 +17,8 @@ All notable changes to Tauri Explorer.
 
 ### Fixed
 
-- When Windows cannot delete a link, the error says why both ways of deleting it failed (#2673).
+- When Windows cannot delete a link, the error says why (#2673).
+- Miller Folder Peek could go on showing a folder that was deleted inside the one you are in.
 
 ## v0.62.1 — 2027-01-03
 

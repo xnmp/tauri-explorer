@@ -782,6 +782,44 @@ fn minimal_crumbs_title_each_pane(cx: &mut TestAppContext) {
         assert_eq!(active(cx, &fx), left, "{layout}");
         assert_eq!(typed(cx, &fx), None, "{layout}: the pane first");
 
+        // So does one beside the crumbs: all of the title is pressed.
+        let beside = |cx: &mut TestAppContext, pane: usize| {
+            let anchor = all(cx, &fx, "crumb-anchor")[pane];
+            let at = point(anchor.left() - px(5.), anchor.center().y);
+            press(cx, &fx, Bounds::new(at, Default::default()));
+        };
+        beside(cx, 1);
+        assert_eq!(active(cx, &fx), right, "{layout}: beside the crumbs");
+        beside(cx, 1);
+        assert!(typed(cx, &fx).is_some(), "{layout}: beside the crumbs");
+        // A drag over the field is for its text, and not the pane's.
+        let field = all(cx, &fx, "address-bar-edit")[0];
+        let order = panes(cx, &fx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        let y = field.center().y;
+        vcx.simulate_mouse_down(
+            point(field.right() - px(20.), y),
+            gpui_kit::MouseButton::Left,
+            Default::default(),
+        );
+        for x in [60., 0., -200.] {
+            vcx.simulate_mouse_move(
+                point(field.left() + px(x), y),
+                gpui_kit::MouseButton::Left,
+                Default::default(),
+            );
+        }
+        vcx.simulate_mouse_up(
+            point(field.left() - px(200.), y),
+            gpui_kit::MouseButton::Left,
+            Default::default(),
+        );
+        settle(cx, &fx);
+        assert_eq!(panes(cx, &fx), order, "{layout}: the panes stay");
+        assert!(typed(cx, &fx).is_some(), "{layout}: still typed in");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        press(cx, &fx, leaf);
+
         let files = find(cx, &fx, format!("pane-{left}")).unwrap();
         let leaf = all(cx, &fx, "crumb-1")[0];
         press(cx, &fx, leaf);
@@ -832,6 +870,10 @@ fn minimal_crumbs_fit_their_pane(cx: &mut TestAppContext) {
             let own = all(cx, &fx, "crumb-0")
                 .pop()
                 .expect("the home folder's name");
+            assert!(
+                all(cx, &fx, "crumb-caret-0").len() < panes(cx, &fx).len(),
+                "nothing lies between home and itself"
+            );
             press(cx, &fx, own);
             let root = common::wire(&fx.root);
             let field = typed(cx, &fx)

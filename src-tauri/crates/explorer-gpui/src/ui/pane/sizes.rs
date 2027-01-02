@@ -70,7 +70,7 @@ impl PaneView {
 
     /// The Size cell of a folder that has been measured.
     pub(super) fn folder_size_of(&self, texts: &RowTexts, cx: &App) -> Option<String> {
-        let on = texts.is_dir && AppState::get(cx).settings.folder_sizes;
+        let on = texts.is_dir && !texts.is_symlink && AppState::get(cx).settings.folder_sizes;
         let sizes = cx.try_global::<Sizes>().filter(|_| on)?;
         sizes.0.bytes(&texts.path).map(format_size)
     }

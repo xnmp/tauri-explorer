@@ -2091,9 +2091,23 @@ fn saved_layouts_are_in_the_sidebar(cx: &mut TestAppContext) {
     click(cx, &fx, "side-Layouts-0");
     settle(cx, &fx);
     assert_eq!(texts_under(cx, &fx, "side-Card-0"), ["Reading"]);
+    click(cx, &fx, "side-Card-0");
+    assert_eq!(tab_ids(cx, &fx).len(), 3);
+    assert!(find(cx, &fx, "sidebar-card").is_none(), "done with");
+
+    click(cx, &fx, "side-Layouts-0");
+    settle(cx, &fx);
     pick_in_sidebar(cx, &fx, "side-Card-0", 2);
     assert!(!section(cx), "the last one gone");
     assert!(find(cx, &fx, "sidebar-card").is_none());
+    run(cx, &fx, CommandId::SaveWorkspace);
+    cx.update_window(fx.handle, |_, w, cx| w.input("Later", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert!(
+        find(cx, &fx, "sidebar-card").is_none(),
+        "the card stays shut"
+    );
 }
 
 /// `pane-tabs.spec.ts` "single-pane tabs cannot be renamed by double-click";

@@ -18,6 +18,7 @@ use crate::domain::layout::{mix_premultiplied, over_any, LayoutTokens, Panel};
 use crate::domain::pane_title::{self, Place, CLEAR, HEIGHT};
 use crate::domain::theme::Rgba;
 use crate::ui::icons;
+use crate::ui::keyed::Press;
 use crate::ui::layout::{self, Painted};
 use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::{hsla, Tokens};
@@ -35,10 +36,12 @@ pub struct Name {
     pub crumbs: Option<Crumbs>,
 }
 
-/// A pane's crumbs, and how much room they turn out to have (design px).
+/// A pane's crumbs, how much room they turn out to have (design px), and what
+/// a press beside them does.
 pub struct Crumbs {
     pub el: AnyElement,
     pub room: Rc<Cell<f32>>,
+    pub press: Option<Press>,
 }
 
 impl Name {
@@ -192,9 +195,9 @@ impl PaneTitle {
         let place = self.place;
         let seen = self.label.clone();
         let grip = name.grip.take();
-        let (named, room) = match name.crumbs.take() {
-            Some(crumbs) => (crumbs.el, Some(crumbs.room)),
-            None => (name.draw(12., 13., tk).into_any_element(), None),
+        let (named, room, press) = match name.crumbs.take() {
+            Some(crumbs) => (crumbs.el, Some(crumbs.room), crumbs.press),
+            None => (name.draw(12., 13., tk).into_any_element(), None, None),
         };
         let scale = tk.scale;
         // The corner's top is this far over the name's line.
@@ -227,8 +230,11 @@ impl PaneTitle {
                     // A press on crumbs is theirs: it may be on its way to
                     // typing a path, which only the active pane does.
                     .when_some(grip, |d, grip| match room {
-                        Some(_) => grip.on(d),
+                        Some(_) => grip.with_menu(d),
                         None => grip.title(d),
+                    })
+                    .when_some(press, |d, press| {
+                        d.cursor_text().on_click(move |_, w, cx| press(w, cx))
                     }),
             )
             .into_any_element()

@@ -2764,6 +2764,20 @@ impl WorkspaceView {
 
     // ── Address bar ───────────────────────────────────────────────────────
 
+    /// A press on pane `id`'s address. Minimal crumbs are its title too: in
+    /// another pane than the active one it goes to that pane first.
+    fn press_address(id: PaneId, this: WeakEntity<Self>) -> keyed::Press {
+        std::rc::Rc::new(move |window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                let there = id == this.model.active_pane() || !this.minimal_address(id, cx);
+                this.activate_pane(id, window, cx);
+                if there {
+                    this.begin_address_edit(window, cx);
+                }
+            });
+        })
+    }
+
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.active_pane().read(cx).state.path().to_string();
         let len = path.len();
@@ -3257,6 +3271,8 @@ impl WorkspaceView {
     ) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
         let name = self.pane_name(id, cx);
+        // A field takes its presses and drags for its text.
+        let typing = crumbs.is_some() && active && self.address.is_some();
         pane_title::Name {
             pane: id,
             path: match pane.home {
@@ -3265,10 +3281,11 @@ impl WorkspaceView {
             },
             name,
             active,
-            grip: self.pane_grip(id, this, cx),
+            grip: (self.pane_grip(id, this, cx)).filter(|_| !typing),
             crumbs: crumbs.map(|el| pane_title::Crumbs {
                 el,
                 room: self.nav_measures[&id].nav.clone(),
+                press: (!typing).then(|| Self::press_address(id, this.clone())),
             }),
         }
     }
@@ -3971,18 +3988,7 @@ impl WorkspaceView {
             // `.breadcrumbs-container.editing`: the address bar's own pill
             // (the layout's height, radius and padding) around a
             // transparent `.path-input`, accent-edged while focused.
-            let rest = (
-                ab.fill.unwrap_or(tk.t.address_bar),
-                ab.border.map_or(tk.t.address_bar_stroke, |b| b.color),
-            );
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            let chrome = field::pill_chrome(rest, focused, &tk.t);
-            let pill_box = field::PillBox {
-                height: ab.height,
-                radius: ab.radius,
-                // On the bare frame the bar needs no padding, but the field does.
-                pad_x: if bare { 12. } else { ab.pad_x },
-            };
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
             let field = match minimal {
@@ -3991,7 +3997,20 @@ impl WorkspaceView {
                     .h(tk.px(ab.height))
                     .px(tk.px(4.))
                     .text_color(tk.c(|t| t.text_primary)),
-                false => field::pill("address-bar-edit", pill_box, chrome, tk),
+                false => {
+                    let rest = (
+                        ab.fill.unwrap_or(tk.t.address_bar),
+                        ab.border.map_or(tk.t.address_bar_stroke, |b| b.color),
+                    );
+                    let chrome = field::pill_chrome(rest, focused, &tk.t);
+                    let pill_box = field::PillBox {
+                        height: ab.height,
+                        radius: ab.radius,
+                        // On the bare frame the bar needs no padding, but the field does.
+                        pad_x: if notch_nav { 12. } else { ab.pad_x },
+                    };
+                    field::pill("address-bar-edit", pill_box, chrome, tk)
+                }
             };
             field
                 .flex_1()
@@ -4138,14 +4157,7 @@ impl WorkspaceView {
                     this.focus_active(w, cx);
                 })
             };
-            let edit = keyed::press(cx, move |this, w, cx| {
-                this.activate_pane(pane_id, w, cx);
-                // Another pane's crumbs are its title too: a press on them
-                // goes to it first.
-                if active || !minimal {
-                    this.begin_address_edit(w, cx)
-                }
-            });
+            let edit = Self::press_address(pane_id, cx.weak_entity());
             let edit_bar = edit.clone();
             let crumb = |id: String,
                          label: String,
@@ -4271,10 +4283,9 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
-            // A raised title is the grip, all of it.
-            let grip = (!self.raises_address(pane_id, lt, cx))
-                .then(|| self.pane_grip(pane_id, &cx.weak_entity(), cx))
-                .flatten();
+            // What holds minimal crumbs is pressed and dragged, all of it.
+            let grip = self.pane_grip(pane_id, &cx.weak_entity(), cx);
+            let grip = grip.filter(|_| !minimal);
             let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(lt, cx));
             div()
                 .id("breadcrumbs")
@@ -4330,7 +4341,7 @@ impl WorkspaceView {
                     .absolute()
                     .size_full(),
                 )
-                .on_click(move |_, w, cx| edit_bar(w, cx))
+                .when(!minimal, |d| d.on_click(move |_, w, cx| edit_bar(w, cx)))
                 .when_some(grip, |d, grip| grip.on(d))
                 .child({
                     let el = div()
@@ -4386,13 +4397,17 @@ impl WorkspaceView {
                             // The current folder's name ellipsises last of all.
                             .when(i == last, |d| d.min_w_0())
                             .gap(tk.px(ab.crumb_gap))
-                            .child({
+                            .children((|| {
                                 // `.caret-btn`: lists the folder before this
                                 // crumb (the anchor's before the first).
                                 let parent = match i {
                                     0 => anchor_path.clone(),
                                     _ => crumbs[i - 1].path.clone(),
                                 };
+                                // A crumb that names the anchor is not in it.
+                                if parent == crumbs[i].path {
+                                    return None;
+                                }
                                 let open = self.caret_open(pane_id, &parent, cx);
                                 let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
                                 let drawn = bounds.clone();
@@ -4439,8 +4454,8 @@ impl WorkspaceView {
                                     }
                                 });
                                 let stop = crumb_stop(&format!("crumb-caret-{i}"), 3.);
-                                keyed::control(el, stop, press, tk, window, cx)
-                            })
+                                Some(keyed::control(el, stop, press, tk, window, cx))
+                            })())
                             .child(crumb(
                                 format!("crumb-{i}"),
                                 wire::display(&crumbs[i].label),
@@ -4467,10 +4482,20 @@ impl WorkspaceView {
             if self.raises_address(id, lt, cx) {
                 return center.into_any_element();
             }
-            let el = div().id("nav-bar").test_support().min_w_0().flex();
+            let this = cx.weak_entity();
+            let grip = self.pane_grip(id, &this, cx);
+            let held = (div().id("nav-bar").test_support().min_w_0().flex()).when(
+                address.is_none(),
+                |d| {
+                    let press = Self::press_address(id, this);
+                    d.cursor_text()
+                        .on_click(move |_, w, cx| press(w, cx))
+                        .when_some(grip, |d, grip| grip.with_menu(d))
+                },
+            );
             return match notch_nav {
-                true => el.h_full().items_center().pl(tk.px(12.)).pr(tk.px(4.)),
-                false => (el.flex_none().px(tk.px(14.)).py(tk.px(9.))).on_prepaint(
+                true => held.h_full().items_center().pl(tk.px(12.)).pr(tk.px(4.)),
+                false => (held.flex_none().px(tk.px(14.)).py(tk.px(9.))).on_prepaint(
                     move |b, window, _| crate::ui::record_width(&measured, b, scale, window),
                 ),
             }
@@ -5145,6 +5170,7 @@ impl Render for WorkspaceView {
                             });
                         }
                         crate::ui::sidebar::SidebarAction::OpenLayout(id) => {
+                            this.sidebar_card.close();
                             this.open_layout(id, window, cx)
                         }
                         crate::ui::sidebar::SidebarAction::RenameLayout(id) => {
@@ -5154,6 +5180,10 @@ impl Render for WorkspaceView {
                             });
                         }
                         _ => crate::ui::sidebar::handle(a, cx),
+                    }
+                    // What it was of may have gone with this.
+                    if this.sidebar_card(cx).is_none() {
+                        this.sidebar_card.close();
                     }
                     cx.notify();
                 }),

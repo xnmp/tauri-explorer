@@ -1,6 +1,7 @@
 //! How much a folder holds (#2635): the sizes of every file inside it, hidden
 //! ones too. Measuring can take a while, so the caller can stop it at any time.
 
+use super::photo_info::online_only;
 use crate::load_diagnostics::filesystem::{filesystem_info, Category};
 use std::fs::{self, Metadata};
 use std::path::Path;
@@ -17,10 +18,10 @@ pub fn folder_size(dir: &Path, stop: &AtomicBool) -> Option<u64> {
     }
     let root = fs::symlink_metadata(dir).ok().filter(Metadata::is_dir)?;
     let mut total = 0u64;
-    let mut listing = Some(fs::read_dir(dir).ok()?);
+    let mut listing = fs::read_dir(dir).ok()?;
     let mut folders = Vec::new();
-    while let Some(entries) = listing {
-        for entry in entries.flatten() {
+    loop {
+        for entry in listing.flatten() {
             if stop.load(Ordering::Relaxed) {
                 return None;
             }
@@ -30,33 +31,46 @@ pub fn folder_size(dir: &Path, stop: &AtomicBool) -> Option<u64> {
             };
             if !metadata.is_dir() {
                 total = total.saturating_add(metadata.len());
-            } else if same_filesystem(&metadata, &root) {
+            } else if same_filesystem(&metadata, &root) && !online_only(&metadata) {
                 folders.push(entry.path());
             }
         }
-        listing = std::iter::from_fn(|| folders.pop()).find_map(|dir| fs::read_dir(dir).ok());
+        listing = loop {
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            let Some(next) = folders.pop() else {
+                return Some(total);
+            };
+            if let Ok(listing) = fs::read_dir(next) {
+                break listing;
+            }
+        };
     }
-    Some(total)
 }
 
 /// Reads the mount table, not `dir`, which may be on a server that is gone.
 fn worth_walking(dir: &Path) -> bool {
-    filesystem_info(&dir.to_string_lossy()).is_none_or(|fs| {
+    // A name that is no text leads to the mount it is in as well.
+    filesystem_info(&crate::wire_path::encode_path(dir)).is_none_or(|fs| {
         !matches!(fs.category, Category::Network | Category::NetworkFuse)
             && !matches!(fs.fs_type.as_deref(), Some("proc" | "sysfs" | "autofs"))
     })
 }
 
-#[cfg(unix)]
-fn same_filesystem(a: &Metadata, b: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev()
-}
-
-/// A volume mounted in a folder is a link here, which is not followed.
-#[cfg(not(unix))]
-fn same_filesystem(_: &Metadata, _: &Metadata) -> bool {
-    true
+/// Whether `folder` is on the filesystem `root` is on. Elsewhere than on Unix
+/// a volume mounted in a folder is a link, which is not followed.
+fn same_filesystem(folder: &Metadata, root: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        folder.dev() == root.dev()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (folder, root);
+        true
+    }
 }
 
 #[cfg(test)]
@@ -92,8 +106,10 @@ mod tests {
     #[test]
     fn a_stopped_walk_has_no_answer() {
         let dir = tempfile::tempdir().unwrap();
+        let stopped = || folder_size(dir.path(), &AtomicBool::new(true));
+        assert_eq!(stopped(), None, "an empty folder");
         fs::write(dir.path().join("file"), [0; 10]).unwrap();
-        assert_eq!(folder_size(dir.path(), &AtomicBool::new(true)), None);
+        assert_eq!(stopped(), None);
     }
 
     #[cfg(unix)]

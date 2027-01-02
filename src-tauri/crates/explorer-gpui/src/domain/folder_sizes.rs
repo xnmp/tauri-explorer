@@ -68,13 +68,13 @@ impl FolderSizes {
         };
         let due = folder.answer.as_ref().is_none_or(|answer| {
             // Another pane may list it as it was before.
-            let stands = if answer.of.modified >= modified && answer.of.changes == of.changes {
+            let stands = if answer.of.modified >= modified {
                 STANDS.max(answer.took * STANDS_PER_WALK)
             } else {
                 // One that keeps changing is walked half the time at most.
                 answer.took
             };
-            now.saturating_duration_since(answer.at) >= stands
+            answer.of.changes != of.changes || now.saturating_duration_since(answer.at) >= stands
         });
         due.then(|| Walk {
             path: path.to_string(),
@@ -184,8 +184,11 @@ mod tests {
     fn a_large_folder_that_keeps_changing_is_left_alone_half_the_time() {
         let now = Instant::now();
         let mut sizes = measured(now, secs(10));
+        let newer = (Some(2), 0);
+        assert!(sizes.due("/a/b", newer, now + secs(15)).is_none());
+        assert!(sizes.due("/a/b", newer, now + secs(20)).is_some());
+        // What this app did, and F5, show at once.
         sizes.changed("/a/b");
-        assert!(sizes.due("/a/b", LISTED, now + secs(15)).is_none());
-        assert!(sizes.due("/a/b", LISTED, now + secs(20)).is_some());
+        assert!(sizes.due("/a/b", newer, now + secs(15)).is_some());
     }
 }

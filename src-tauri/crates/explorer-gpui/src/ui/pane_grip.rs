@@ -71,14 +71,11 @@ impl PaneGrip {
             .on_drag_unclaimed(move |at, window, cx| tab.clone().released(at, window, cx))
     }
 
-    /// `el`, a title, drags what it names and says so under the pointer. A
-    /// press on it makes its pane the active one, as one in the pane does,
-    /// and a right press opens the title's menu.
-    pub fn title<E: StatefulInteractiveElement + Styled>(self, el: E) -> E {
-        let (moves, source) = (self.moves, self.source.clone());
-        let el = match moves {
+    /// `el` drags what it names, and a right press on it opens a title's menu.
+    pub fn with_menu<E: StatefulInteractiveElement>(self, el: E) -> E {
+        let el = match self.moves {
             Moves::Pane(id) => {
-                let source = source.clone();
+                let source = self.source.clone();
                 el.on_mouse_down(MouseButton::Right, move |e, window, cx| {
                     cx.stop_propagation();
                     window.prevent_default();
@@ -88,8 +85,15 @@ impl PaneGrip {
             }
             Moves::Preview => el,
         };
-        let el = el.cursor(CursorStyle::OpenHand);
         self.on(el)
+    }
+
+    /// `el`, a title, drags what it names and says so under the pointer. A
+    /// press on it makes its pane the active one, as one in the pane does,
+    /// and a right press opens the title's menu.
+    pub fn title<E: StatefulInteractiveElement + Styled>(self, el: E) -> E {
+        let (moves, source) = (self.moves, self.source.clone());
+        self.with_menu(el.cursor(CursorStyle::OpenHand))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if let Moves::Pane(id) = moves {
                     // What the title is in would take the keyboard next.

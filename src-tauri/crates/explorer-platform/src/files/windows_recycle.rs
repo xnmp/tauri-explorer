@@ -46,11 +46,11 @@ use windows::{
         Foundation::{ERROR_SHARING_VIOLATION, HANDLE},
         Storage::FileSystem::{
             GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
-            GetVolumeNameForVolumeMountPointW, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_WRITE_DATA,
-            VOLUME_NAME_DOS,
+            GetVolumeNameForVolumeMountPointW, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_OFFLINE,
+            FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ, FILE_WRITE_DATA, VOLUME_NAME_DOS,
         },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::Shell::{
@@ -74,16 +74,29 @@ const KNOWN_FOLDER: u32 = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declined {
     reason: String,
-    /// The path names another item by now, so the Shell must not have it
-    /// either.
-    replaced: bool,
+    /// The Shell must not have it either: the path names another item by now,
+    /// or something in the folder is in use, which the Shell finds out only
+    /// halfway through (#2606).
+    settled: bool,
 }
 
 impl<T: Into<String>> From<T> for Declined {
     fn from(reason: T) -> Self {
         Self {
             reason: reason.into(),
-            replaced: false,
+            settled: false,
+        }
+    }
+}
+
+impl Declined {
+    fn in_use(path: &Path) -> Self {
+        Self {
+            reason: format!(
+                "{} is in use. Close the program that uses it, then try again",
+                path.display()
+            ),
+            settled: true,
         }
     }
 }
@@ -123,7 +136,7 @@ impl Recycler {
     pub fn delete(&mut self, path: &Path) -> Result<TrashSuccess, AppError> {
         match self.rename_into_bin(path) {
             Ok(success) => Ok(success),
-            Err(declined) if declined.replaced => {
+            Err(declined) if declined.settled => {
                 Err(AppError::Other(format!("Nothing was deleted: {declined}")))
             }
             Err(reason) => {
@@ -295,15 +308,19 @@ impl Bin {
         let (payload, entry) = self.write_record(&record, &extension)?;
         // From here on the record is open without leave to delete it, so that
         // emptying the bin meanwhile cannot part it from its item.
-        let moved = match identity(&original) {
-            Ok(now) if now == id => parent
-                .rename_to(&name, &self.folder, &payload)
-                .map_err(|error| format!("it could not be renamed: {error}").into()),
-            _ => Err(Declined {
-                reason: "another item took its place meanwhile".into(),
-                replaced: true,
-            }),
-        };
+        let moved =
+            match identity(&original) {
+                Ok(now) if now == id => parent.rename_to(&name, &self.folder, &payload).map_err(
+                    |error| match held_file(&original, &metadata) {
+                        Some(held) => Declined::in_use(&held),
+                        None => format!("it could not be renamed: {error}").into(),
+                    },
+                ),
+                _ => Err(Declined {
+                    reason: "another item took its place meanwhile".into(),
+                    settled: true,
+                }),
+            };
         if let Err(reason) = moved {
             entry.withdraw();
             return Err(reason);
@@ -517,7 +534,10 @@ fn tree(root: &Path) -> Result<(u64, usize), Declined> {
                     }
                     folders.push(entry.path());
                 } else if is_program(name.as_ref()) && may_run(&entry.path()) {
-                    return Err("a program in it is in use".into());
+                    return Err(match is_held(&entry.path(), FILE_WRITE_DATA) {
+                        true => Declined::in_use(&entry.path()),
+                        false => "a program in it may be in use".into(),
+                    });
                 } else {
                     size = size.saturating_add(metadata.file_size());
                 }
@@ -525,6 +545,39 @@ fn tree(root: &Path) -> Result<(u64, usize), Declined> {
         }
     }
     Ok((size, longest - units(root.as_os_str())))
+}
+
+/// The first file in the folder `root` that a program has open without leave
+/// to delete it, which is why Windows would not rename the folder. Links are
+/// not followed. An item that is no folder is left to the Shell, which either
+/// takes the whole of it or nothing.
+fn held_file(root: &Path, metadata: &Metadata) -> Option<PathBuf> {
+    let mut folders = match metadata.is_dir() {
+        true => vec![root.to_path_buf()],
+        false => vec![],
+    };
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+                continue;
+            }
+            if is_held(&path, DELETE) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Whether the way a program has `path` open, or runs it, denies `access`.
+fn is_held(path: &Path, access: FILE_ACCESS_RIGHTS) -> bool {
+    OpenOptions::new()
+        .access_mode(access.0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
 }
 
 fn units(name: &OsStr) -> usize {

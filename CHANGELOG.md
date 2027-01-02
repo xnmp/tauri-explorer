@@ -2,6 +2,13 @@
 
 All notable changes to Tauri Explorer.
 
+## Unreleased
+
+### Fixed
+
+- Windows: deleting a folder while a program uses something in it deletes nothing and names
+  the file, instead of stopping halfway (#2606).
+
 ## v0.62.0 — 2027-01-02
 
 A new layout, Frame, and fixes for most of the problems reported on v0.61.0.

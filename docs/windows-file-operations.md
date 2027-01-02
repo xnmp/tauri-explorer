@@ -75,20 +75,21 @@ The Shell does it instead, with nothing changed on the disk, for:
   above it, or (except links, which go along unfollowed) anything in it;
 - a system file, and a folder marked system or read-only, as known folders are,
   or one that holds such a folder;
-- a program or library that runs, or a folder with one in it: Windows would
-  rename it, and the Shell refuses to delete it;
+- a program or library that runs: Windows would rename it, and the Shell
+  refuses to delete it;
 - names that end in a dot or a space or name a device (`nul`), and paths of 260 characters or more,
   counted both where the item is and where it would be in the bin, since the
   Shell could not bring them back;
-- anything the file system refuses to open or rename, such as a file in use.
+- anything else the file system refuses to open or rename, such as a file in
+  use.
 
 Known limits: the size of what the bin holds is asked once for a batch and
 counted from there, so another program filling the bin meanwhile can take it
 over its limit by that much; the Shell evicts old items at its next deletion.
 
-A folder with a file in use inside still goes to the Shell, since it is not
-ours to refuse what the Shell may manage. The failure described above can
-therefore still happen to such a folder: #2606.
+Nobody deletes a folder with a file in use inside, or a program that runs. It
+stays as it is, and the error names the file (#2606). The Shell would go
+through the folder and fail at that file.
 
 `test_support/windows_recycle.rs` has a test for each of these. In the one
 that everything stands on, a separate PowerShell process finds the item in the

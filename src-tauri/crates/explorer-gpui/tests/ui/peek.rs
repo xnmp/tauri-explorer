@@ -3619,3 +3619,40 @@ fn a_list_cards_header_stays_put_and_keyed_through_a_toggle(cx: &mut TestAppCont
     keys(cx, &fx, "down");
     assert_eq!(cursor(cx, &fx).as_deref(), Some("beta"));
 }
+
+/// #2680: opening a folder by its caret after scrolling away from the cursor
+/// leaves the list where the user put it.
+#[gpui_kit::test]
+fn a_caret_pressed_off_the_cursor_does_not_scroll_the_list(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        for i in 0..60 {
+            fs::create_dir_all(root.join(format!("m{i:02}/inner"))).unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &alpha));
+    keys(cx, &fx, "home");
+    let at = bounds(cx, &fx, "pane-1").center();
+    cx.update_window(fx.handle, |_, w, cx| {
+        let wheel = gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            ..Default::default()
+        };
+        w.dispatch_event(wheel.to_platform_input(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let folder = (0..60)
+        .map(|i| fx.root.join(format!("m{i:02}")))
+        .find(|f| {
+            find(cx, &fx, id("caret", f)).is_some_and(|b| (b.center().y - at.y).abs() < px(40.))
+        })
+        .expect("a folder in the middle of the list");
+    let before = bounds(cx, &fx, id("caret", &folder));
+    click(cx, &fx, id("caret", &folder));
+    assert!(pane(cx, &fx, |p| p.is_expanded(&s(&folder))), "it opened");
+    assert_eq!(bounds(cx, &fx, id("caret", &folder)), before);
+}

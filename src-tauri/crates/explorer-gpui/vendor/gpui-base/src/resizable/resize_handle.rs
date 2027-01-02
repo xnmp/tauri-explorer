@@ -156,6 +156,7 @@ pub struct ResizeHandle<T: 'static, E: 'static + Render> {
     id: ElementId,
     axis: Axis,
     edge: Option<HandleEdge>,
+    depth: Pixels,
     drag: Option<(T, DragConstructor<T, E>)>,
     appearance: Option<ResizeHandleRenderer>,
     /// The band itself. Listeners a caller attaches through the interactive
@@ -170,6 +171,7 @@ impl<T: 'static, E: 'static + Render> ResizeHandle<T, E> {
         Self {
             id,
             edge: None,
+            depth: HANDLE_SIZE + HANDLE_PADDING,
             drag: None,
             appearance: None,
             axis,
@@ -204,6 +206,13 @@ impl<T: 'static, E: 'static + Render> ResizeHandle<T, E> {
     /// straddling the boundary it resizes.
     pub fn inside(mut self, edge: HandleEdge) -> Self {
         self.edge = Some(edge);
+        self
+    }
+
+    /// explorer-gpui patch (#2671): how far the band of a handle
+    /// [`inside`](Self::inside) its container reaches into it.
+    pub fn depth(mut self, depth: Pixels) -> Self {
+        self.depth = depth;
         self
     }
 }
@@ -272,7 +281,8 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
         // included, or the content box resolves to zero and the hairline
         // overflows into the padding, landing wherever the padding happens to
         // push it.
-        let hug_extent = HANDLE_SIZE + HANDLE_PADDING;
+        let hug_extent = self.depth;
+        let hug_padding = (hug_extent - HANDLE_SIZE).max(px(0.));
         let straddle_extent = HANDLE_SIZE + HANDLE_PADDING * 2.;
         // The caller's listeners are already on it; what base adds is where the
         // band goes and what it holds.
@@ -307,28 +317,28 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                         .right_0()
                         .h_full()
                         .w(hug_extent)
-                        .pl(HANDLE_PADDING),
+                        .pl(hug_padding),
                     (Some(HandleEdge::Leading), Axis::Horizontal) => this
                         .cursor_col_resize()
                         .top_0()
                         .left_0()
                         .h_full()
                         .w(hug_extent)
-                        .pr(HANDLE_PADDING),
+                        .pr(hug_padding),
                     (Some(HandleEdge::Trailing), Axis::Vertical) => this
                         .cursor_row_resize()
                         .bottom_0()
                         .left_0()
                         .w_full()
                         .h(hug_extent)
-                        .pt(HANDLE_PADDING),
+                        .pt(hug_padding),
                     (Some(HandleEdge::Leading), Axis::Vertical) => this
                         .cursor_row_resize()
                         .top_0()
                         .left_0()
                         .w_full()
                         .h(hug_extent)
-                        .pb(HANDLE_PADDING),
+                        .pb(hug_padding),
                     // Straddling the boundary: half the band on either side.
                     (None, Axis::Horizontal) => this
                         .cursor_col_resize()

@@ -388,16 +388,16 @@ impl PaneView {
 
     /// Opens or closes a folder's peek (caret, click, command).
     /// Tiles keeps the toggled row in place and reveals the opened panel
-    /// (`ui::pane::tile_anchor`) instead of revealing the cursor.
+    /// (`tile_anchor`); the others reveal the cursor if it is there (#2680).
     pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
         self.before_peek_change();
-        self.state.toggle_peek(path);
-        self.note_peek_change(path, true);
-        if !self.state.is_expanded(path) {
+        if !self.state.toggle_peek(path) {
             self.peek.card_scroll.borrow_mut().remove(path);
         }
+        self.note_peek_change(path, true);
         self.pump_peeks(cx);
-        if self.state.drawn_view() != ViewMode::Tiles {
+        let list = self.state.drawn_view() != ViewMode::Tiles;
+        if list && self.state.selection.cursor() == Some(path) {
             self.reveal_cursor();
         }
         cx.notify();

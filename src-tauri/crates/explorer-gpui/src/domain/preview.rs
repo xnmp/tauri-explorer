@@ -75,7 +75,7 @@ pub fn classify(name: &str, is_dir: bool) -> PreviewKind {
     if file_types::is_audio(&ext) {
         return PreviewKind::AudioCover;
     }
-    if file_types::is_text_file(name, false) {
+    if file_types::is_text_file(name, false) || ext.is_empty() {
         return match ext.as_str() {
             "html" | "htm" => PreviewKind::Html,
             "csv" => PreviewKind::Csv,
@@ -1071,6 +1071,8 @@ mod tests {
             ("a.rs", false, PreviewKind::Code),
             ("a.txt", false, PreviewKind::Text),
             ("Makefile", false, PreviewKind::Text),
+            ("notes", false, PreviewKind::Text),
+            (".profile", false, PreviewKind::Text),
             ("a.docx", false, PreviewKind::Unsupported),
             ("a.bin", false, PreviewKind::Unsupported),
         ];

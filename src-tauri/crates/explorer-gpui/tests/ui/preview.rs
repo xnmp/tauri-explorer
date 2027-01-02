@@ -1852,6 +1852,45 @@ fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
     );
 }
 
+/// #2670: a file without an extension shows its text, and a binary one says
+/// there is nothing to show.
+#[gpui_kit::test]
+fn files_without_an_extension_show_their_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    fs::write(fx.root.join("zplain"), "first line\n").unwrap();
+    fs::write(fx.root.join("zzbinary"), b"\x7fELF\0\0\0").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zp");
+    assert!(matches!(
+        content(cx, &fx),
+        PreviewContent::Text { text, .. } if text.contains("first line")
+    ));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    select(cx, &fx, "zzb");
+    assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
+}
+
+/// #2671: the strip that resizes the preview is wide enough to hit, and
+/// grows with the zoom.
+#[gpui_kit::test]
+fn the_resize_strip_is_ten_design_pixels_deep(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        for zoom in [100, 150] {
+            docked(cx, &fx, dock, zoom);
+            let strip = bounds(cx, &fx, "preview-resize").size;
+            let depth = match dock {
+                Dock::Right => strip.width,
+                _ => strip.height,
+            };
+            assert_eq!(depth, px(zoom as f32 / 10.));
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);

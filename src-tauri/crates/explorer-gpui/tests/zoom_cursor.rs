@@ -14,7 +14,7 @@ enum Seen {
 use Seen::{Ink, Light, Nothing};
 
 /// What shows at a point of the 32-unit grid (edges are antialiased).
-fn at(cursor: &zoom_cursor::ZoomCursor, side: u32, x: f32, y: f32) -> Seen {
+fn at(cursor: &zoom_cursor::DrawnCursor, side: u32, x: f32, y: f32) -> Seen {
     let index = |v: f32| (v * side as f32 / 32.) as u32;
     let i = ((index(y) * side + index(x)) * 4) as usize;
     match (cursor.bgra[i], cursor.bgra[i + 3]) {
@@ -44,5 +44,24 @@ fn the_cursor_is_a_magnifying_glass_at_every_cursor_size() {
         }
         assert_eq!(at(&zoom_in, side, 10., 8.), Ink, "plus at {side}");
         assert_eq!(at(&zoom_out, side, 10., 8.), Light, "minus at {side}");
+    }
+}
+
+/// #2672: a light hand with a dark edge, whose fingers stand up when it is
+/// open and are folded when it holds something.
+#[test]
+fn the_grab_cursors_are_a_hand_at_every_cursor_size() {
+    for side in [32, 48, 64, 96] {
+        let open = zoom_cursor::draw_hand(side, false);
+        let closed = zoom_cursor::draw_hand(side, true);
+        for hand in [&open, &closed] {
+            assert_eq!(hand.bgra.len(), (side * side * 4) as usize);
+            assert_eq!(hand.hotspot, (side * 15 / 32, side * 15 / 32));
+            assert_eq!(at(hand, side, 16., 19.), Light, "palm at {side}");
+            assert_eq!(at(hand, side, 16., 23.6), Ink, "edge at {side}");
+            assert_eq!(at(hand, side, 28., 28.), Nothing, "outside at {side}");
+        }
+        assert_eq!(at(&open, side, 14.2, 7.), Light, "finger at {side}");
+        assert_eq!(at(&closed, side, 14.2, 7.), Nothing, "folded at {side}");
     }
 }

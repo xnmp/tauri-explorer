@@ -3965,14 +3965,17 @@ impl WorkspaceView {
             let pill_box = field::PillBox {
                 height: ab.height,
                 radius: ab.radius,
-                pad_x: ab.pad_x,
+                // On the bare frame the bar needs no padding, but the field does.
+                pad_x: if notch_nav { 12. } else { ab.pad_x },
             };
             // The inset highlight, replaced by `:focus-within`'s glow.
             let highlight = ab.highlight.filter(|_| !focused);
             field::pill("address-bar-edit", pill_box, chrome, tk)
                 .map(|d| {
                     if notch_nav {
-                        d.w(tk.px(280.))
+                        // As wide as the path it opens with, where there is room.
+                        let wide = path.chars().count() as f32 * 7.5 + 40.0;
+                        d.w(tk.px(wide.clamp(280., 560.))).flex_shrink(1.)
                     } else {
                         d.flex_1()
                     }
@@ -4102,12 +4105,22 @@ impl WorkspaceView {
                     this.focus_active(w, cx);
                 })
             };
+            let edit = keyed::press(cx, move |this, w, cx| {
+                this.activate_pane(pane_id, w, cx);
+                this.begin_address_edit(w, cx)
+            });
             let crumb = |id: String,
                          label: String,
                          target: String,
                          current: bool,
                          window: &mut Window,
                          cx: &mut Context<Self>| {
+                // The current folder's pill keeps its fill under its text.
+                let pill = current && active && ab.active_crumb_pill;
+                let hover = match pill {
+                    true => tk.c(|t| t.accent.mix(t.text_primary, 85.0)),
+                    false => hover,
+                };
                 let el = div()
                     .id(SharedString::from(id.clone()))
                     .test_support()
@@ -4119,7 +4132,10 @@ impl WorkspaceView {
                     .rounded(tk.radius(crumb_radius))
                     .whitespace_nowrap()
                     .when(current, |d| d.min_w_0().truncate())
-                    .cursor_pointer()
+                    .map(|d| match current && notch_nav {
+                        true => d.cursor_text(),
+                        false => d.cursor_pointer(),
+                    })
                     .on_prepaint({
                         let boxes = measure.crumb_boxes.clone();
                         move |b, _, _| boxes.borrow_mut().push(b)
@@ -4131,8 +4147,8 @@ impl WorkspaceView {
                                 if active {
                                     d.bg(tk.c(|t| t.accent))
                                         .rounded_full()
+                                        .ml(tk.px(4.))
                                         .px(tk.px(10.))
-                                        .py(tk.px(2.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(tk.c(|t| t.text_on_accent))
                                 } else {
@@ -4172,7 +4188,12 @@ impl WorkspaceView {
                         }
                     }))
                     .child(label);
-                let press = open_crumb(target, cx);
+                // A notch has no room beside its crumbs to press, so there
+                // the folder you are in is the way to type a path.
+                let press = match current && notch_nav {
+                    true => edit.clone(),
+                    false => open_crumb(target, cx),
+                };
                 keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
             // `.crumb.root`'s icon, its size and its button's name.
@@ -4185,6 +4206,11 @@ impl WorkspaceView {
                 AnchorKind::Removable => ("anchor-usb", 16., sidebar::DRIVE, "Removable drive"),
                 AnchorKind::Trash => ("recycle-bin", 16., muted, "Recycle Bin"),
                 AnchorKind::Root => ("anchor-root", 14., muted, "Root"),
+            };
+            // Beside a pill the chevrons stand evenly between their neighbours.
+            let (anchor_pad, anchor_pad_y) = match ab.active_crumb_pill {
+                true => (8., 5.),
+                false => (4., 3.),
             };
             let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
@@ -4269,8 +4295,8 @@ impl WorkspaceView {
                         .test_support()
                         .relative()
                         .flex_none()
-                        .px(tk.px(4.))
-                        .py(tk.px(3.))
+                        .px(tk.px(anchor_pad))
+                        .py(tk.px(anchor_pad_y))
                         .rounded(tk.radius(crumb_radius))
                         .when_some(crumb_bg, |d, c| d.bg(c))
                         .text_color(tk.c(|t| t.text_tertiary))
@@ -4290,8 +4316,8 @@ impl WorkspaceView {
                             d.child(
                                 div()
                                     .absolute()
-                                    .left(tk.px(4. + 3.5))
-                                    .top(tk.px(3. + 5.25))
+                                    .left(tk.px(anchor_pad + 3.5))
+                                    .top(tk.px(anchor_pad_y + 5.25))
                                     .child(crate::ui::icons::artwork_image(
                                         crate::ui::icons::glyph("tux", muted),
                                         f32::from(tk.px(9.)),

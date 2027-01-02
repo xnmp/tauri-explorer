@@ -2852,6 +2852,13 @@ fn frame_address_bar_gives_way_to_the_window_controls(cx: &mut TestAppContext) {
         assert!(bars.iter().all(|b| b.right() <= controls.left()), "{case}");
         assert!(last.size.width >= px(40.), "{case}");
         assert!(last.right() <= controls.left(), "{case}");
+
+        // So does the field for typing a path.
+        run(cx, &fx, CommandId::FocusAddressBar);
+        settle(cx, &fx);
+        let edit = get(cx, &fx, "address-bar-edit");
+        assert!(edit.size.width >= px(100.), "{case} {edit:?}");
+        assert!(edit.right() <= controls.left(), "{case} {edit:?}");
     }
 }
 
@@ -2999,4 +3006,51 @@ fn frame_breadcrumbs_make_room_for_the_filter(cx: &mut TestAppContext) {
     let crumbs = get(cx, &fx, "breadcrumbs");
     assert!(filter.size.width >= px(219.), "{filter:?}");
     assert!(crumbs.right() <= filter.left(), "{crumbs:?} {filter:?}");
+}
+
+/// Opens `name` from the fixture and clicks the crumb of the folder it shows.
+fn click_current_crumb(cx: &mut TestAppContext, fx: &Fixture, folder: &str) {
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        pane.update(cx, |p, cx| p.navigate(folder, cx));
+    });
+    settle(cx, fx);
+    let current = (0..32)
+        .map(|i| SharedString::from(format!("crumb-{i}")))
+        .rfind(|id| find(cx, fx, id.clone()).is_some())
+        .expect("a crumb");
+    cx.update_window(fx.handle, |_, w, cx| w.click(current, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// #2628: Frame's address bar is as wide as its crumbs, so the folder you are
+/// in is what opens it for typing. Other layouts have bar to press beside the
+/// crumbs, and there that crumb stays a link.
+#[gpui_kit::test]
+fn frame_types_a_path_from_a_click_on_the_current_folder(cx: &mut TestAppContext) {
+    for layout in [FLOATING_ISLANDS_ID, "frame"] {
+        let fx = fixture_with(cx, 1100., layout, |s| {
+            s.zoom_level = 100.;
+            s.show_address_bar = true;
+        });
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        let wire = |name: &str| explorer_gpui::domain::wire::to_wire(&root.join(name));
+        let (documents, pictures) = (wire("Documents"), wire("Pictures"));
+        click_current_crumb(cx, &fx, &documents);
+        let typing = find(cx, &fx, "address-bar-edit").is_some();
+        assert_eq!(typing, layout == "frame", "{layout}");
+        if !typing {
+            continue;
+        }
+        // The path is selected, so typing replaces it.
+        cx.simulate_input(fx.handle, &pictures);
+        settle(cx, &fx);
+        cx.simulate_keystrokes(fx.handle, "enter");
+        settle(cx, &fx);
+        let shown = fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        });
+        assert_eq!(shown, pictures);
+    }
 }

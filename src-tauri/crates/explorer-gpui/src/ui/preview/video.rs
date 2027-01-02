@@ -753,17 +753,12 @@ impl VideoPlayer {
     }
 
     fn perform(&mut self, action: VideoAction, cx: &mut Context<Self>) {
-        match action {
-            VideoAction::Fullscreen => return cx.emit(VideoEvent::ToggleFullscreen),
-            VideoAction::Sibling(delta) => return cx.emit(VideoEvent::StepSibling(delta)),
-            _ => {}
-        }
-        if !self.is_ready() {
-            return;
-        }
         let now = self.position();
         match action {
-            VideoAction::Consume | VideoAction::Fullscreen | VideoAction::Sibling(_) => {}
+            VideoAction::Fullscreen => cx.emit(VideoEvent::ToggleFullscreen),
+            VideoAction::Sibling(delta) => cx.emit(VideoEvent::StepSibling(delta)),
+            VideoAction::Consume => {}
+            _ if !self.is_ready() => {}
             VideoAction::TogglePlay => self.toggle_play(cx),
             VideoAction::SeekBack => self.seek(now - vp::SEEK_STEP, cx),
             VideoAction::SeekForward => self.seek(now + vp::SEEK_STEP, cx),

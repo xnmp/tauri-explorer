@@ -966,6 +966,7 @@ impl AppState {
         let excess = state.dir_changes.len().saturating_sub(KEPT);
         state.dir_changes.drain(..excess);
         let changed: Vec<String> = seen.into_iter().collect();
+        crate::ui::pane::sizes::contents_changed(changed.iter().map(String::as_str), cx);
         crate::ui::resolutions::contents_changed(changed.iter().map(String::as_str), cx);
     }
 

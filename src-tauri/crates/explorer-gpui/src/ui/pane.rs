@@ -80,6 +80,7 @@ mod peek;
 mod photos;
 mod plugin_sort;
 mod results;
+pub(crate) mod sizes;
 mod spring;
 mod thumbnail;
 mod tile_anchor;
@@ -481,6 +482,7 @@ pub struct PaneView {
     plugin_columns: Vec<PluginColumn>,
     /// How long the drawn files play that only packages know of, by path.
     plugin_lengths: std::collections::HashMap<String, f64>,
+    folder_sizes: sizes::DrawnFolders,
     /// [`Self::listed_extensions`] of the listing it was read from.
     extensions: RefCell<Option<ListedExtensions>>,
     plugin_widths: std::collections::HashMap<String, f32>,
@@ -841,6 +843,7 @@ impl PaneView {
             column_widths: Column::ALL.map(Column::default_width),
             plugin_columns: Vec::new(),
             plugin_lengths: Default::default(),
+            folder_sizes: Default::default(),
             extensions: RefCell::default(),
             plugin_widths: Default::default(),
             column_focus: (0..COLUMN_COUNT)
@@ -1598,6 +1601,7 @@ impl PaneView {
                 // mount, WATCH-1) follows it; mutations keep the cheap reload.
                 self.peek.watches.clear();
                 self.watch = None;
+                Self::refresh_folder_sizes(cx);
                 let ticket = self.reload_folder(cx);
                 self.on_landing = Some((ticket, OnLanding::Refreshed));
             }
@@ -4342,31 +4346,6 @@ impl PaneView {
             .set_meta_values(|row| values.get(&row.path_wire()).cloned());
     }
 
-    /// The Length cell's text: a video's playback length once probed
-    /// (`formatMediaDuration`), else empty.
-    fn length_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> String {
-        if texts.is_dir {
-            return String::new();
-        }
-        if !crate::domain::media_length::eligible(&texts.name) {
-            let own = self.plugin_lengths.get(&texts.path).copied();
-            return crate::domain::media_length::format(own);
-        }
-        let Some(row) = self.state.row(pos) else {
-            return String::new();
-        };
-        let key = image_resolution::Key {
-            path: texts.path.clone(),
-            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
-        };
-        match crate::ui::resolutions::media_length(&key, cx.entity_id(), cx) {
-            image_resolution::Lookup::Ready(seconds) => {
-                crate::domain::media_length::format(seconds)
-            }
-            image_resolution::Lookup::Pending => String::new(),
-        }
-    }
-
     /// The Date opened cell's (text, title) for a file opened before
     /// (`.opened-cell`); folders and never-opened files are blank.
     fn opened_of(
@@ -5016,6 +4995,9 @@ impl PaneView {
             shows(Column::Opened),
         );
         self.ask_lengths(&range, shows_length, cx);
+        if shows(Column::Size) {
+            self.drew_sizes_of(&range, cx);
+        }
         range
             .map(|ix| {
                 if creating && ix == 0 {
@@ -5098,6 +5080,7 @@ impl PaneView {
                             .child(name),
                     );
                 let lazy = LazyCells {
+                    folder_size: self.folder_size_of(&texts, cx),
                     resolution: shows_resolution
                         .then(|| self.resolution_of(pos, &texts, cx))
                         .flatten(),
@@ -6354,7 +6337,7 @@ pub(crate) fn unringed(tk: &Tokens) -> Tokens {
 /// A non-name Details cell (`.date-cell` … `.resolution-cell`): 11px
 /// tertiary, ellipsised; Size and Length right-aligned with 8px to spare.
 /// As in `FileItem.svelte`, a folder's Size is the dash at 30%
-/// (`.empty-cell`), Length is blank without media metadata, and Resolution
+/// (`.empty-cell`) until it is measured (#2635), Length is blank without media metadata, and Resolution
 /// reads "—" until an image's size is known (`formatImageResolution`).
 #[allow(clippy::too_many_arguments)]
 fn detail_cell(
@@ -6370,7 +6353,10 @@ fn detail_cell(
     let (shown, faded) = match col {
         Column::Date => (texts.date.clone(), false),
         Column::Type => (texts.kind.clone(), false),
-        Column::Size => (texts.size.clone(), texts.is_dir),
+        Column::Size => match &lazy.folder_size {
+            Some(size) => (size.clone(), false),
+            None => (texts.size.clone(), texts.is_dir),
+        },
         Column::Resolution => (
             lazy.resolution.as_deref().unwrap_or(EMPTY_CELL).to_string(),
             false,
@@ -6423,6 +6409,7 @@ fn detail_cell(
     };
     let id = match col {
         Column::Date => Some("date"),
+        Column::Size => Some("size"),
         Column::Length => Some("length"),
         Column::Opened => Some("opened"),
         Column::Prompt => Some("prompt"),
@@ -6489,10 +6476,12 @@ fn column_entry(row: &explorer_core::dir_arena::RowRef<'_>) -> crate::domain::ai
     }
 }
 
-/// The lazily read Details cells of one row: Resolution's text (`None`:
+/// The lazily read Details cells of one row: a measured folder's Size (`None`:
+/// the dash), Resolution's text (`None`:
 /// the dash), Length's (empty when unknown) and Date opened's (text, title).
 #[derive(Default)]
 struct LazyCells {
+    folder_size: Option<String>,
     resolution: Option<String>,
     length: String,
     opened: Option<(String, String)>,
@@ -6788,6 +6777,7 @@ impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.plugin_columns = self.offered_plugin_columns(cx);
         self.refresh_meta_order(cx);
+        self.follow_drawn_folders(cx);
         self.sync_edit_field(window, cx);
         {
             let state = AppState::get(cx);

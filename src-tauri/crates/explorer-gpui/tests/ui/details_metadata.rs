@@ -602,3 +602,64 @@ fn date_opened_follows_a_rename_and_a_delete_forgets_it(cx: &mut TestAppContext)
     keys(cx, &fx, "f5");
     await_cell(cx, &fx, "opened", "renamed.txt", "");
 }
+
+/// Shows the Size column alone, and puts files in `docs` at two depths.
+fn sized(cx: &mut TestAppContext, on: bool) -> Fixture {
+    let fx = fixture_prepared(
+        cx,
+        Ok(()),
+        |settings| {
+            settings.column_visibility.size = true;
+            settings.folder_sizes = on;
+        },
+        |root| {
+            fs::create_dir_all(root.join("docs/deep/deeper")).unwrap();
+            fs::create_dir(root.join("empty")).unwrap();
+            fs::write(root.join("docs/a"), [0; 1024]).unwrap();
+            fs::write(root.join("docs/deep/deeper/.b"), [0; 512]).unwrap();
+            std::os::unix::fs::symlink(root.join("docs"), root.join("link")).unwrap();
+        },
+    );
+    settle(cx, &fx);
+    fx
+}
+
+/// #2635: the Size column says how much a folder holds, at every depth.
+#[gpui_kit::test]
+fn folders_show_how_much_they_hold(cx: &mut TestAppContext) {
+    let fx = sized(cx, true);
+    await_cell(cx, &fx, "size", "docs", "1.5 KB");
+    await_cell(cx, &fx, "size", "empty", "0 bytes");
+    assert_eq!(cell(cx, &fx, "size", "link"), "\u{2014}");
+    assert_eq!(cell(cx, &fx, "size", "notes.txt"), "1 byte");
+}
+
+/// A change deep inside, which the folder's own modified time does not tell,
+/// shows at F5; one made by this app shows at once.
+#[gpui_kit::test]
+fn a_changed_folder_shows_its_new_size(cx: &mut TestAppContext) {
+    let fx = sized(cx, true);
+    await_cell(cx, &fx, "size", "docs", "1.5 KB");
+    fs::write(fx.root.join("docs/deep/deeper/c"), [0; 512]).unwrap();
+    settle(cx, &fx);
+    assert_eq!(cell(cx, &fx, "size", "docs"), "1.5 KB");
+    keys(cx, &fx, "f5");
+    await_cell(cx, &fx, "size", "docs", "2 KB");
+
+    let deep = fx.root.join("docs/deep");
+    fs::write(deep.join("d"), [0; 1024]).unwrap();
+    cx.update(|cx| AppState::dirs_changed(cx, vec![s(&deep)]));
+    await_cell(cx, &fx, "size", "docs", "3 KB");
+}
+
+#[gpui_kit::test]
+fn folders_are_not_measured_when_turned_off(cx: &mut TestAppContext) {
+    let fx = sized(cx, false);
+    for folder in ["docs", "empty"] {
+        assert_eq!(cell(cx, &fx, "size", folder), "\u{2014}", "{folder}");
+    }
+    fx.ws.update(cx, |_, cx| {
+        AppState::update_settings(cx, |s| s.folder_sizes = true)
+    });
+    await_cell(cx, &fx, "size", "docs", "1.5 KB");
+}

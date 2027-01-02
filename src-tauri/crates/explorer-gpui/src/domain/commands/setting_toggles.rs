@@ -25,6 +25,7 @@ pub const SETTING_TOGGLES: &[(CommandId, SettingKey)] = {
         (C::ToggleCompact, K::Compact),
         (C::ToggleMillerHideEmpty, K::MillerHideEmpty),
         (C::ToggleMillerFolderPeek, K::MillerFolderPeek),
+        (C::ToggleFolderSizes, K::FolderSizes),
         (C::ToggleManuallyHidden, K::ShowManuallyHidden),
         (C::ToggleF5SyncsLocalBranches, K::F5SyncsLocalBranches),
         (C::ToggleConfirmDelete, K::ConfirmDelete),

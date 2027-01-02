@@ -84,6 +84,7 @@ pub enum CommandId {
     MillerLayers3,
     ToggleMillerHideEmpty,
     ToggleMillerFolderPeek,
+    ToggleFolderSizes,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -770,6 +771,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         ToggleMillerFolderPeek,
         "view.toggleMillerFolderPeek",
         "Miller Columns: Toggle Folder Peek",
+        View
+    ),
+    cmd!(
+        ToggleFolderSizes,
+        "setting.toggle.folderSizes",
+        "Toggle Folder Sizes",
         View
     ),
     cmd!(

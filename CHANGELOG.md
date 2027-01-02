@@ -10,6 +10,8 @@ All notable changes to Tauri Explorer.
   tab, right-click it to rename or delete it. **Save Pane Layout…** and **Load Pane Layout…**
   are in the command palette; they were called Workspaces, and loading one replaced your
   tabs (#2656).
+- Details' Size column says how much each folder holds. The folders on screen are measured one
+  at a time in the background; **Folder Sizes** in Settings turns it off (#2635).
 
 ## v0.62.1 — 2027-01-03
 

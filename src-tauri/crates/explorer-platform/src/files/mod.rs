@@ -27,6 +27,7 @@ pub mod entry_plan;
 pub mod entry_version;
 pub mod external_apps;
 pub mod file_ops;
+pub mod folder_size;
 pub mod image_resolution;
 // The Unix file-identity and handle-relative directory modules compile and
 // run their unit tests on macOS, but only Linux production paths call some of

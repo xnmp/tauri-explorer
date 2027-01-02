@@ -23,10 +23,22 @@ fn leftover_durable_records_fence_admission_without_touching_them() {
     let catalog_file = directory.path().join("recovery/catalog/legacy.intent");
     fs::create_dir_all(catalog_file.parent().unwrap()).unwrap();
     fs::write(&catalog_file, b"leftover dev intent").unwrap();
-    assert!(coordinator
-        .reserve(writing(&directory.path().join("unrelated")))
-        .is_err());
+    let refused = |directory: &tempfile::TempDir, coordinator: &Arc<Coordinator>| {
+        let error = (coordinator.reserve(writing(&directory.path().join("unrelated"))))
+            .err()
+            .expect("fenced")
+            .to_string();
+        assert!(error.contains("/recovery holds records"), "{error}");
+    };
+    refused(&directory, &coordinator);
     assert_eq!(fs::read(&catalog_file).unwrap(), b"leftover dev intent");
+    // Moved away, as the message says, and the app restarted.
+    drop(coordinator);
+    let root = directory.path().join("recovery");
+    fs::rename(&root, directory.path().join("kept")).unwrap();
+    let coordinator = Coordinator::open(&root).unwrap();
+    let after = coordinator.reserve(writing(&directory.path().join("unrelated")));
+    after.unwrap().finish().unwrap();
 
     let (directory, coordinator, _) = fixture();
     coordinator
@@ -37,9 +49,7 @@ fn leftover_durable_records_fence_admission_without_touching_them() {
             Ok(())
         })
         .unwrap();
-    assert!(coordinator
-        .reserve(writing(&directory.path().join("unrelated")))
-        .is_err());
+    refused(&directory, &coordinator);
 }
 
 #[test]

@@ -1,67 +1,8 @@
-//! The status bar: the window's own, the compact one in a cutout notch, and
-//! the recovery notice that outlives a hidden bar.
+//! The status bar: the window's own, and the compact one in a cutout notch.
 
 use super::*;
 
 impl WorkspaceView {
-    /// `FileRecoveryNotice.svelte`: a `<button>` that opens File recovery,
-    /// in the status bar or, with the bar hidden, in its own strip.
-    pub(super) fn recovery_notice(
-        &self,
-        notice: String,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let el = div()
-            .id("file-recovery-notice")
-            .test_support()
-            .relative()
-            .cursor_pointer()
-            // A <button>: letter-spacing: normal (UA stylesheet).
-            .letter_spacing(theme::FORM_CONTROL_TRACKING)
-            .text_color(tk.c(|t| t.caution))
-            .child(notice.clone().test_text(notice));
-        let stop = keyed::Stop {
-            id: "file-recovery-notice".into(),
-            radius: tk.px(4.),
-            keys: keyed::Keys::Button,
-            click: true,
-        };
-        let open = keyed::press(cx, |this, window, cx| {
-            this.run(CommandId::FileRecovery, window, cx)
-        });
-        keyed::control(el, stop, open, tk, window, cx)
-    }
-
-    /// `.recovery-attention` (`+page.svelte`): with the status bar hidden,
-    /// recovery that needs attention keeps its notice in a right-aligned
-    /// strip under the content, 3px 12px, on the card fill over a hairline.
-    pub(super) fn render_recovery_attention(
-        &self,
-        tk: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let notice = AppState::get(cx).recovery.notice()?;
-        Some(
-            div()
-                .id("recovery-attention")
-                .test_support()
-                .flex()
-                .flex_none()
-                .justify_end()
-                .px(tk.px(12.))
-                .py(tk.px(3.))
-                .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                .border_t_1()
-                .border_color(tk.c(|t| t.divider.over(t.background)))
-                .text_size(tk.text_px(12.))
-                .child(self.recovery_notice(notice, tk, window, cx))
-                .into_any_element(),
-        )
-    }
-
     /// Compact status bar for the focused pane's bottom-right cutout notch
     /// (`Placement::status_bar == FocusedPaneBottomRightNotch`).
     pub(super) fn render_status_notch(
@@ -80,7 +21,6 @@ impl WorkspaceView {
         let selected = selection_summary(&chosen);
         let home = self.at_home(cx);
         let path = if home { "" } else { s.path() }.to_string();
-        let recovery = AppState::get(cx).recovery.notice();
         let names_hidden = s.hides_tile_names();
         let detail = tk.c(|t| t.text_tertiary);
         let status_mono = lt
@@ -127,7 +67,6 @@ impl WorkspaceView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(accent)
             }))
-            .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx)))
             .when(show_path && !path.is_empty(), |d| {
                 d.child(status_path(&path, tk))
             })
@@ -149,7 +88,6 @@ impl WorkspaceView {
         let selected = selection_summary(&chosen);
         let home = self.at_home(cx);
         let path = if home { "" } else { s.path() }.to_string();
-        let recovery = AppState::get(cx).recovery.notice();
         let names_hidden = s.hides_tile_names();
         let status_mono = lt
             .status_bar
@@ -244,10 +182,7 @@ impl WorkspaceView {
                                     .shadow(bevel::edge(bevel::Edge::ThinSunken, &b, tk))
                             })
                     })
-                    .whitespace_nowrap()
-                    // `FileRecoveryNotice.svelte`: a `<button>` that opens
-                    // File recovery.
-                    .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx))),
+                    .whitespace_nowrap(),
             )
             .child(trailing)
             .into_any_element()

@@ -176,10 +176,6 @@ pub enum Overlay {
 struct OpenOverlay {
     dialog: Overlay,
     view: AnyView,
-    /// What held focus when File recovery opened: closing it hands focus
-    /// back there (`FileRecoveryDialog.svelte`), any other dialog to the
-    /// active pane.
-    opener: Option<gpui_kit::WeakFocusHandle>,
     /// The pane a plugin dialog belongs to and covers; the others stay in
     /// use. See [`WorkspaceView::dialog_pane`].
     pane: Option<PaneId>,
@@ -2588,7 +2584,6 @@ impl WorkspaceView {
         self.overlay = Some(OpenOverlay {
             dialog: overlay(view.clone()),
             view: view.clone().into(),
-            opener: None,
             pane: None,
             _events: events,
         });
@@ -4617,13 +4612,11 @@ impl Render for WorkspaceView {
         let status_in_notch = lt.placement.status_bar
             == crate::domain::layout::StatusBarPlace::FocusedPaneBottomRightNotch;
         let vw_css = f32::from(window.viewport_size().width) / tk.scale.max(0.01);
-        let mut notch_status = (status_in_notch
-            && settings.show_status_bar
-            && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some()))
-        .then(|| {
-            let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
-            self.render_status_notch(show_path, &tk, &lt, window, cx)
-        });
+        let mut notch_status = (status_in_notch && settings.show_status_bar && !self.at_home(cx))
+            .then(|| {
+                let show_path = !split && !settings.show_preview_pane && vw_css >= 900.0;
+                self.render_status_notch(show_path, &tk, &lt, window, cx)
+            });
         let single_tab_controls = (tabs.is_none()
             && self.file_picker.is_none()
             && lt.placement.single_tab_controls
@@ -4652,10 +4645,8 @@ impl Render for WorkspaceView {
             let has_top = (!graph_shown && self.shows_address_bar(*id, cx))
                 || (lt.placement.pane_title == crate::domain::layout::PaneTitlePlace::TopLeftNotch
                     && self.titles_itself(*id, &lt, cx));
-            let has_bottom = status_in_notch
-                && settings.show_status_bar
-                && active
-                && (!self.at_home(cx) || AppState::get(cx).recovery.notice().is_some());
+            let has_bottom =
+                status_in_notch && settings.show_status_bar && active && !self.at_home(cx);
             // The window's buttons need the full height beside a title.
             let controls = pane_controls.is_some() && (!split || *id == tr_pane);
             let top_height = lt.cutout.map_or(0.0, |c| {
@@ -5333,10 +5324,9 @@ impl WorkspaceView {
     /// `"__host.resume"` as what it shows may have changed (connections just
     /// configured); else focus returns.
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opener = self.overlay.take().and_then(|open| {
+        if let Some(open) = self.overlay.take() {
             open.release(window, cx);
-            open.opener?.upgrade()
-        });
+        }
         // A dialog can close while covered (a reply or push that was under
         // way); brought back, it would answer nothing.
         self.overlay = std::iter::from_fn(|| self.covered.pop()).find(
@@ -5353,10 +5343,7 @@ impl WorkspaceView {
                 v.send_action("__host.resume", serde_json::Value::Null, window, cx);
             });
         } else if self.overlay.is_none() {
-            match opener {
-                Some(opener) => opener.focus(window, cx),
-                None => self.focus_active(window, cx),
-            }
+            self.focus_active(window, cx);
         }
         cx.notify();
     }

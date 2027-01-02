@@ -270,9 +270,7 @@ impl Reservation {
             // Leftover durable records from development builds are never
             // executed or deleted (ADR 0020).
             if !inner.catalog.records()?.is_empty() {
-                return Err(invalid(
-                    "Recovery record cannot be decoded; evidence is preserved",
-                ));
+                return Err(inner.leftover_records());
             }
             let rows = inner.journal.records()?;
             let row = rows
@@ -324,6 +322,16 @@ impl Inner {
         }
         validate_private_directory(&locks)?;
         Ok(())
+    }
+
+    /// Nothing can finish or clear the records a development build left
+    /// (ADR 0020), so say where they are and what to do with them.
+    fn leftover_records(&self) -> AppError {
+        invalid(&format!(
+            "{} holds records of an unfinished copy or move from a development build. \
+             Move that folder somewhere else, then restart the app to change files again.",
+            self.root_path.display()
+        ))
     }
 
     fn retire_unreferenced(&self, referenced: &HashSet<String>) -> Result<(), AppError> {

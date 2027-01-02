@@ -1489,8 +1489,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/load_diagnostics/report.rs` — slow-load culprit diagnosis, reportable record selection, trace-ID formatting, and UTF-16-bounded report formatting shared with native shells (#1022, #2188).
 
 ## src-tauri/crates/explorer-platform/test_support/ — unit-test bodies included by `#[path]` from the platform crate
-- `copy_session.rs`, `session_cancellation.rs`, `move_session.rs`, `file_entry_execution.rs` — ordered copy/move session, cancellation, and entry execution contracts through the admission runtime (#2043).
+- `copy_session.rs`, `session_cancellation.rs`, `move_session.rs`, `file_entry_execution.rs`, `file_move_recovery.rs` — ordered copy/move session, cancellation, and entry execution contracts through the admission runtime (#2043).
 - `recovery_context.rs`, `recovery_coordinator.rs`, `recovery_locks.rs`, `recovery_storage.rs` — worker lease, coordinator admission/reclamation, exact-file operation lock and checksummed catalog contracts.
+- `src-tauri/crates/explorer-platform/test_support/recovery_move_capability_model.rs` — unsupported-rename errno classification contract (ENOTSUP and EOPNOTSUPP are distinct on Darwin).
 - `anchored_copy.rs`, `archive_plan.rs`, `file_publication.rs`, `file_publication_regressions.rs` — anchored copy, archive plan, staged publication and copy/move publication regression contracts.
 - `file_history_action.rs`, `file_history_execution.rs`, `file_history_model.rs`, `file_history_retention.rs`, `shared_history.rs` — history action, inverse execution, model and retention contracts; shared-history store and cross-process contracts.
 - `config_watch_cleanup_return_test.rs` — config-watch return-retarget and failed-registration rollback contracts (#938, ADR 0004).

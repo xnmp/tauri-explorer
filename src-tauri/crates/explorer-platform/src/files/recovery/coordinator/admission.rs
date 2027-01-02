@@ -129,9 +129,7 @@ impl Coordinator {
             // Leftover durable recovery records from development builds are
             // never executed or deleted (ADR 0020); fence admission instead.
             if !inner.catalog.records()?.is_empty() {
-                return Err(invalid(
-                    "Recovery record cannot be decoded; evidence is preserved",
-                ));
+                return Err(inner.leftover_records());
             }
             let mut rows = inner.journal.records()?;
             let mut references = HashSet::new();
@@ -141,9 +139,7 @@ impl Coordinator {
             for row in &rows {
                 match row.kind {
                     RecordKind::Operation => {
-                        return Err(invalid(
-                            "Recovery record cannot be decoded; evidence is preserved",
-                        ));
+                        return Err(inner.leftover_records());
                     }
                     RecordKind::Reservation => {
                         let record: ReservationRecord = decode(&row.payload)?;

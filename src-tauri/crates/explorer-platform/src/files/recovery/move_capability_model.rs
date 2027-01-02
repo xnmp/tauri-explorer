@@ -7,3 +7,7 @@
 pub fn unsupported_exclusive_rename(errno: i32) -> bool {
     [libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP, libc::EINVAL].contains(&errno)
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../test_support/recovery_move_capability_model.rs"]
+mod tests;

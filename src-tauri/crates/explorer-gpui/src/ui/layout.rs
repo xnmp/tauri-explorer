@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::base::{HandleEdge, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
+use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -570,6 +570,8 @@ pub const RESIZE_HIT: f32 = 10.0;
 /// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
 /// stay inside their panel, which clips them.
 ///
+/// `trailing`: the edge is the panel's right or bottom one.
+///
 /// `hover_lit`: the pointer has been on the handle for
 /// [`RESIZE_HOVER_DELAY`].
 ///
@@ -581,6 +583,7 @@ pub const RESIZE_HIT: f32 = 10.0;
 pub fn edge_handle(
     r: &ResizeHandle,
     tk: &Tokens,
+    trailing: bool,
     ringed: bool,
     hover_lit: bool,
 ) -> ResizeHandleRenderer {
@@ -614,7 +617,6 @@ pub fn edge_handle(
                 .absolute()
                 .border(px(2. * scale))
                 .border_color(ring_colour);
-            let trailing = handle.edge() == Some(HandleEdge::Trailing);
             el = el.child(match (across, trailing) {
                 (true, false) => ring.top_0().bottom_0().left_0().w(depth),
                 (true, true) => ring.top_0().bottom_0().right_0().w(depth),

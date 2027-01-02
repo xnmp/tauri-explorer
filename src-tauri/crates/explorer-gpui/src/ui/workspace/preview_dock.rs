@@ -107,14 +107,10 @@ impl WorkspaceView {
                 inner,
                 tk,
             );
-            place(div().child(open)).into_any_element()
+            open.into_any_element()
         } else {
-            let slot = if lt.frame.is_some() {
-                div().size_full()
-            } else {
-                place(div())
-            };
-            let slot = slot
+            let slot = div()
+                .size_full()
                 .id("preview-dock")
                 .test_support()
                 .when(!fullscreen, |d| d.child(self.preview.clone()));
@@ -128,7 +124,8 @@ impl WorkspaceView {
                         grip: Some(PaneGrip::preview(cx.weak_entity())),
                         ..Default::default()
                     };
-                    place(layout::framed(slot, frame, text, tk, cx))
+                    layout::framed(slot, frame, text, tk, cx)
+                        .size_full()
                         .id("preview-box")
                         .test_support()
                         .into_any_element()
@@ -136,6 +133,13 @@ impl WorkspaceView {
                 None => slot.into_any_element(),
             }
         };
+        let strip = (!fullscreen).then(|| {
+            let strip = |p: &mut PreviewView, cx: &mut Context<_>| {
+                p.resize_strip(position, window, cx).into_any_element()
+            };
+            self.preview.update(cx, strip)
+        });
+        let slot = place(div()).relative().child(slot).children(strip);
         let files = if position.is_vertical() {
             div()
                 .flex()

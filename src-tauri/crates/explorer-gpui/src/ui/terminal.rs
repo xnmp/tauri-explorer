@@ -1364,6 +1364,7 @@ impl Render for TerminalPanel {
                     .with_appearance(crate::ui::layout::edge_handle(
                         &lt.resize,
                         &tk,
+                        false,
                         crate::ui::pane::FocusRing::focus_visible(&self.separator, window, cx),
                         self.resize_hover.lit(),
                     ))

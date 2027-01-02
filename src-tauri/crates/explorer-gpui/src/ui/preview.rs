@@ -6,10 +6,9 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{resize_handle, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -59,6 +58,7 @@ mod image;
 pub mod math;
 pub mod pdf;
 pub mod picture;
+mod resize;
 pub mod video;
 
 pub(super) use card::large_card;
@@ -2744,17 +2744,6 @@ impl PreviewView {
     ) -> AnyElement {
         let tk = Tokens::in_window(window, cx);
         let lt = crate::ui::layout::tokens(window, cx);
-        let (axis, edge) = match position {
-            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
-            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
-            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
-        };
-        let on_axis = move |p: Point<Pixels>| -> f32 {
-            f32::from(match position {
-                DockPosition::Right => p.x,
-                DockPosition::Bottom | DockPosition::Top => p.y,
-            })
-        };
         let frame_bounds = self.frame_bounds.clone();
         // A bottom dock's separator is on the same edge.
         let below = match position {
@@ -2801,51 +2790,6 @@ impl PreviewView {
             )
             .child(inner)
             .children(move_handle)
-            .child(
-                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
-                    .inside(edge)
-                    .with_appearance(crate::ui::layout::edge_handle(
-                        &lt.resize,
-                        &tk,
-                        crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
-                        self.resize_hover.lit(),
-                    ))
-                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        this.resize_hover.set(*over, |p| &mut p.resize_hover, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            // The separator's own press: never the pane's
-                            // double-click fullscreen gesture, and it leaves
-                            // the keyboard where it was (`startResize`
-                            // prevents the pointerdown's default, so the
-                            // browser does not focus the separator).
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            if e.click_count > 1 {
-                                return;
-                            }
-                            let scale = Tokens::get(cx).scale;
-                            let rendered = this.frame_bounds.get().map(|b| {
-                                f32::from(match position {
-                                    DockPosition::Right => b.size.width,
-                                    _ => b.size.height,
-                                }) / scale
-                            });
-                            let source = dock_source(&AppState::get(cx).settings, position);
-                            this.resize_viewport = Some(window.viewport_size());
-                            if let Some(commit) =
-                                this.resize
-                                    .start(on_axis(e.position), scale, rendered, &source)
-                            {
-                                save_dock_size(commit, cx);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-            )
             .on_drag_move::<PreviewResize>(cx.listener(
                 move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
                     // The button is no longer held: its release was missed
@@ -2855,7 +2799,8 @@ impl PreviewView {
                         return;
                     }
                     let source = dock_source(&AppState::get(cx).settings, position);
-                    this.resize.drag(on_axis(e.event.position), &source);
+                    this.resize
+                        .drag(Self::resize_at(position, e.event.position), &source);
                     cx.notify();
                 },
             ))

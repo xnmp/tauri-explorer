@@ -714,7 +714,8 @@ fn the_whole_gap_between_two_panels_resizes_them(cx: &mut TestAppContext) {
                         hot.iter().any(|c| is(paint.as_ref(), *c))
                     })
                     .map(along)
-                    .filter(|(a, b, _)| *a >= from - 2. && *b <= to + 2.)
+                    // A focused pane's own accent edge is not in the gap.
+                    .filter(|(a, b, _)| *a > from && *b < to)
                     .collect::<Vec<_>>()
             };
             mouse_move(cx, &fx, point(px(1.), px(1.)), false);

@@ -83,17 +83,22 @@ impl Rgba {
         0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    /// The colour `lighter` (or darker, below zero) in OKLCH, its chroma
-    /// scaled by `chroma`: the hue stays, where a mix with black turns yellow
-    /// muddy. What sRGB cannot show gives up chroma.
-    pub fn shade(self, lighter: f64, chroma: f64) -> Rgba {
+    /// The colour in OKLab: lightness, a and b.
+    fn oklab(self) -> [f64; 3] {
         let [r, g, b] = self.linear();
         let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
         let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
         let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-        let lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s + lighter;
-        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-        let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    }
+
+    /// The opaque colour at OKLab `lightness`, `a` and `b`. What sRGB cannot
+    /// show gives up chroma.
+    fn from_oklab([lightness, a, b]: [f64; 3]) -> Rgba {
         let lightness = lightness.clamp(0.0, 1.0);
         let linear = |chroma: f64| {
             let (a, b) = (a * chroma, b * chroma);
@@ -108,9 +113,9 @@ impl Rgba {
         };
         let shown = |c: &[f64; 3]| c.iter().all(|c| (-1e-4..=1.0001).contains(c));
         // Halving the interval 12 times is finer than 8 bits can tell.
-        let (mut fits, mut past) = (0.0, chroma);
-        if shown(&linear(chroma)) {
-            fits = chroma;
+        let (mut fits, mut past) = (0.0, 1.0);
+        if shown(&linear(1.0)) {
+            fits = 1.0;
         } else {
             for _ in 0..12 {
                 let half = (fits + past) / 2.0;
@@ -128,7 +133,43 @@ impl Rgba {
             };
             (c * 255.0).round() as u8
         });
+        Rgba(r, g, b, 255)
+    }
+
+    /// The colour `lighter` (or darker, below zero) in OKLCH, its chroma
+    /// scaled by `chroma`: the hue stays, where a mix with black turns yellow
+    /// muddy.
+    pub fn shade(self, lighter: f64, chroma: f64) -> Rgba {
+        let [l, a, b] = self.oklab();
+        let Rgba(r, g, b, _) = Rgba::from_oklab([l + lighter, a * chroma, b * chroma]);
         Rgba(r, g, b, self.3)
+    }
+
+    /// The colour at its own lightness in the hue of `palette` nearest its
+    /// own, and no more vivid than that one is. Grey stays grey, and a
+    /// palette of greys makes it grey.
+    pub fn in_palette(self, palette: &[Rgba]) -> Rgba {
+        /// Below this a colour reads as a grey, of no hue.
+        const GREY: f64 = 0.02;
+        let [lightness, a, b] = self.oklab();
+        let chroma = a.hypot(b);
+        if chroma < GREY {
+            return self;
+        }
+        let nearest = (palette.iter())
+            .map(|c| {
+                let [_, pa, pb] = c.oklab();
+                let most = pa.hypot(pb);
+                (most, pa / most, pb / most)
+            })
+            .filter(|(most, ..)| *most >= GREY)
+            // The cosine of the angle between the two hues.
+            .max_by(|(_, xa, xb), (_, ya, yb)| (a * xa + b * xb).total_cmp(&(a * ya + b * yb)));
+        let (chroma, a, b) = match nearest {
+            Some((most, a, b)) => (chroma.min(most), a, b),
+            None => (0.0, 0.0, 0.0),
+        };
+        Rgba::from_oklab([lightness, a * chroma, b * chroma])
     }
 
     /// WCAG contrast ratio between two opaque colours.
@@ -591,6 +632,14 @@ fn legible_on(fill: Rgba, ink: Rgba) -> Rgba {
 }
 
 impl ThemeTokens {
+    /// The theme's hues, which file artwork takes the nearest of
+    /// ([`Rgba::in_palette`], #2711). A selected row's tokens keep the
+    /// status colours, so its icon does not change.
+    pub fn icon_palette(&self) -> [Rgba; 5] {
+        let s = self.status_text;
+        [s.accent, self.folder, s.critical, s.success, s.caution]
+    }
+
     /// Resolves one of a theme's variable sets ([`ThemeDef::vars_for`]); any
     /// it leaves unset or unparseable (a gradient) come from [`LIGHT`] or
     /// [`DARK`] by its scheme, or from the token they stand in for.
@@ -1136,6 +1185,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #2711: an icon's own colour takes the nearest hue a theme has.
+    #[test]
+    fn a_colour_moves_to_the_nearest_hue_of_a_palette() {
+        let blue = Rgba::hex(0x2384e8);
+        let (red, green, navy) = (
+            Rgba::hex(0xda7a6f),
+            Rgba::hex(0x43a047),
+            Rgba::hex(0x3050a0),
+        );
+        let reds = blue.in_palette(&[red]);
+        assert!(reds.0 > reds.1 && reds.0 > reds.2, "{reds:?}");
+        assert!(
+            (reds.oklab()[0] - blue.oklab()[0]).abs() < 0.01,
+            "as light as it was: {reds:?}"
+        );
+        let mixed = blue.in_palette(&[red, green, navy]);
+        assert!(mixed.2 > mixed.0 && mixed.2 > mixed.1, "{mixed:?}");
+        let (white, slate) = (Rgba::hex(0xffffff), Rgba::hex(0x808080));
+        assert_eq!(white.in_palette(&[red]), white, "a grey has no hue to move");
+        let grey = blue.in_palette(&[white, slate]);
+        assert!(grey.0 == grey.1 && grey.1 == grey.2, "{grey:?}");
     }
 
     /// `#1552` (`tests/themes/git-repository-tint.test.ts`): every built-in

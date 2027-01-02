@@ -3291,6 +3291,7 @@ impl WorkspaceView {
                     None => pane,
                 };
                 if let Some(cutout) = lt.cutout.filter(|_| split) {
+                    let cutout = cutout.split_pane(active);
                     let in_notch = lt.placement.address_bar
                         == crate::domain::layout::AddressBarPlace::TopLeftNotch;
                     let (nav, nav_row) = match in_notch {

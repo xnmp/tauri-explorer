@@ -1873,6 +1873,37 @@ fn files_without_an_extension_show_their_text(cx: &mut TestAppContext) {
     assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
 }
 
+/// #2703: why a file has no preview wraps inside a narrow pane, in its
+/// middle, instead of running off it.
+#[gpui_kit::test]
+fn a_preview_error_wraps_inside_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| {
+        s.settings.preview_pane_position = "right".into();
+        s.settings.preview_pane_width = 200.;
+    });
+    show_preview(cx, &fx);
+    fs::write(fx.root.join("zz.txt"), [0xffu8, 0xfe]).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zz");
+    let pane = bounds(cx, &fx, "preview-error");
+    let text = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text().starts_with("File contains invalid UTF-8"))
+            .map(|t| t.bounds())
+    })
+    .expect("the reason is drawn");
+    assert!(text.left() >= pane.left() && text.right() <= pane.right());
+    assert!(
+        text.size.height > px(30.),
+        "on more than one line: {text:?}"
+    );
+    let off = text.center().x - pane.center().x;
+    assert!(off.abs() < px(2.), "in the middle: {text:?} in {pane:?}");
+}
+
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);

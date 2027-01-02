@@ -1037,11 +1037,25 @@ impl PreviewView {
         }));
     }
 
+    /// Goes to the previous or next file. The viewer that had the keyboard
+    /// goes with its file, so the preview takes it, for the next step (#2706).
+    fn step(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        cx.emit(PreviewEvent::StepSibling(delta));
+    }
+
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &e.keystroke;
         if !self.fullscreen {
+            if let (Some(FullscreenKey::Step(delta)), false) = (
+                fullscreen_key(&ks.key, PreviewKind::Unsupported),
+                ks.modifiers.modified(),
+            ) {
+                cx.stop_propagation();
+                self.step(delta, window, cx);
+            }
             return;
         }
-        let ks = &e.keystroke;
         // The shortcut that opened the card closes it (#2602), but for the
         // repeats of holding it. It is read here, not bound: an action does
         // not say that it is a repeat.
@@ -1078,11 +1092,11 @@ impl PreviewView {
             }
         }
         if let Some(viewer) = self.pdf().cloned() {
-            // The PDF's keys come first: fullscreen Left/Right select pages
-            // before anything else (#1010). A focused toolbar button or link
-            // keeps its keys; only Escape still leaves fullscreen.
+            // The PDF's keys come first: a zoomed page pans. A focused
+            // toolbar button or link keeps its keys, but for Escape and the
+            // arrows that step to another file (#2706).
             if viewer.read(cx).control_focused(window) {
-                if ks.key != "escape" {
+                if !matches!(&*ks.key, "escape" | "left" | "right") {
                     return;
                 }
             } else if viewer.update(cx, |v, cx| v.key(ks, false, cx)) {
@@ -1091,8 +1105,7 @@ impl PreviewView {
             }
         }
         if let Some(player) = self.video().cloned() {
-            // The player's keys come first: fullscreen Left/Right seek, Space
-            // plays. With the keyboard in the player it has had them already;
+            // The player's keys come first: Space plays. With the keyboard in the player it has had them already;
             // only Escape is left for the preview.
             if player.read(cx).contains_focus(window, cx) {
                 if ks.key != "escape" {
@@ -1125,7 +1138,7 @@ impl PreviewView {
         }
         match fullscreen_key(&ks.key, kind) {
             Some(FullscreenKey::Exit) => self.step_back(window, cx),
-            Some(FullscreenKey::Step(delta)) => cx.emit(PreviewEvent::StepSibling(delta)),
+            Some(FullscreenKey::Step(delta)) => self.step(delta, window, cx),
             Some(FullscreenKey::Scroll(dy)) => {
                 let off = self.text_scroll.offset();
                 let max = self.text_scroll.max_offset().y;
@@ -1141,11 +1154,18 @@ impl PreviewView {
     // ── Rendering ─────────────────────────────────────────────────────────
 
     fn render_empty(&self, text: &'static str, tk: &Tokens) -> AnyElement {
+        self.render_notice("preview-empty", text.into(), tk)
+    }
+
+    /// Why there is no preview, wrapped in the middle of the pane.
+    fn render_notice(&self, id: &'static str, text: SharedString, tk: &Tokens) -> AnyElement {
         div()
-            .id("preview-empty")
+            .id(id)
             .test_support()
-            .aria_label(text)
+            .aria_label(text.clone())
             .flex_1()
+            .min_w_0()
+            .p(tk.px(16.))
             .flex()
             .flex_col()
             .items_center()
@@ -1158,7 +1178,12 @@ impl PreviewView {
                     .with_size(tk.px(40.))
                     .text_color(tk.c(|t| t.text_tertiary.mix_transparent(25.0))),
             )
-            .child(text)
+            .child(
+                div()
+                    .max_w_full()
+                    .text_center()
+                    .child(text.clone().test_text(text)),
+            )
             .into_any_element()
     }
 
@@ -1879,7 +1904,7 @@ impl PreviewView {
             let events =
                 cx.subscribe_in(&viewer, window, |this, _, event, window, cx| match *event {
                     pdf::PdfEvent::ToggleFullscreen => this.toggle_fill(window, cx),
-                    pdf::PdfEvent::StepSibling(delta) => cx.emit(PreviewEvent::StepSibling(delta)),
+                    pdf::PdfEvent::StepSibling(delta) => this.step(delta, window, cx),
                 });
             self.pdf = Some((self.generation, viewer.clone(), events));
             viewer
@@ -1912,6 +1937,7 @@ impl PreviewView {
                         let on = this.fullscreen;
                         player.update(cx, |p, _| p.set_fullscreen(on));
                     }
+                    video::VideoEvent::StepSibling(delta) => this.step(delta, window, cx),
                 }
             });
             self.video = Some((self.generation, player.clone(), events));
@@ -2176,19 +2202,9 @@ impl PreviewView {
                 .when(self.spinner, |d| d.child(spinner(tk)))
                 .into_any_element(),
             PreviewContent::Unsupported => self.render_empty("No preview available", tk),
-            PreviewContent::Error(message) => div()
-                .id("preview-error")
-                .test_support()
-                .aria_label(message.clone())
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(tk.px(16.))
-                .text_size(tk.text_px(13.))
-                .text_color(tk.c(|t| t.critical))
-                .child(message.clone())
-                .into_any_element(),
+            PreviewContent::Error(message) => {
+                self.render_notice("preview-error", message.clone().into(), tk)
+            }
             PreviewContent::Image { pixels, .. } => {
                 let source = self.image_source().unwrap_or_default().to_string();
                 self.render_image(&source, *pixels, tk, cx)

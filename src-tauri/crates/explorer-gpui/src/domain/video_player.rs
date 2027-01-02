@@ -13,6 +13,8 @@ pub enum VideoAction {
     /// Owned by the player but without effect (a held toggle).
     Consume,
     TogglePlay,
+    /// The previous (-1) or next (+1) file.
+    Sibling(i32),
     SeekBack,
     SeekForward,
     VolumeUp,
@@ -34,7 +36,7 @@ pub enum KeyTarget {
     Range,
 }
 
-/// Seconds an arrow key seeks.
+/// Seconds J and L seek.
 pub const SEEK_STEP: f64 = 5.0;
 
 /// `videoKeyAction`: GPUI key names (lowercase; Shift allowed, as
@@ -56,8 +58,11 @@ pub fn key_action(
     }
     let action = match key.to_ascii_lowercase().as_str() {
         "space" | "enter" | "k" => VideoAction::TogglePlay,
-        "left" => VideoAction::SeekBack,
-        "right" => VideoAction::SeekForward,
+        // As in every other preview (#2706); J and L seek, beside K.
+        "left" => VideoAction::Sibling(-1),
+        "right" => VideoAction::Sibling(1),
+        "j" => VideoAction::SeekBack,
+        "l" => VideoAction::SeekForward,
         "up" => VideoAction::VolumeUp,
         "down" => VideoAction::VolumeDown,
         "home" => VideoAction::Start,
@@ -785,8 +790,10 @@ mod tests {
         assert_eq!(key("enter"), Some(VideoAction::TogglePlay));
         assert_eq!(key("k"), Some(VideoAction::TogglePlay));
         assert_eq!(key("K"), Some(VideoAction::TogglePlay));
-        assert_eq!(key("left"), Some(VideoAction::SeekBack));
-        assert_eq!(key("right"), Some(VideoAction::SeekForward));
+        assert_eq!(key("left"), Some(VideoAction::Sibling(-1)), "#2706");
+        assert_eq!(key("right"), Some(VideoAction::Sibling(1)));
+        assert_eq!(key("j"), Some(VideoAction::SeekBack));
+        assert_eq!(key("l"), Some(VideoAction::SeekForward));
         assert_eq!(key("up"), Some(VideoAction::VolumeUp));
         assert_eq!(key("down"), Some(VideoAction::VolumeDown));
         assert_eq!(key("home"), Some(VideoAction::Start));
@@ -821,7 +828,7 @@ mod tests {
             Some(VideoAction::Consume)
         );
         assert_eq!(
-            key_action("right", false, false, false, KeyTarget::Surface, true),
+            key_action("l", false, false, false, KeyTarget::Surface, true),
             Some(VideoAction::SeekForward)
         );
     }

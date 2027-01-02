@@ -3429,6 +3429,12 @@ mod tests {
         };
         assert_eq!(at(5.5, &light), (14.0, 0, light.resize.grip.clone()));
         assert_eq!(at(0.0, &light).2, at(0.0, &islands).2);
+        // So are the selected items, in every view (#2697).
+        let selected = |of: &LayoutTokens| {
+            let style = of.row_style.clone();
+            (style.radius, style.details_selected, style.other_selected)
+        };
+        assert_eq!(selected(&light), selected(&islands));
         assert_eq!(light.placement.address_bar, AddressBarPlace::TopLeftNotch);
         assert_eq!(light.placement.pane_title, PaneTitlePlace::TopLeftNotch);
         assert_eq!(

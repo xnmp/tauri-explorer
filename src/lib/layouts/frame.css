@@ -258,25 +258,13 @@
   font-weight: 500;
 }
 
-/* Rows inset slightly inside the opening with solid accent selection pills. */
+/* Rows inset slightly inside the opening. */
 :root {
   --layout-row-inset: 10px;
 }
 
 :root [data-region="row"] {
   border-radius: 8px;
-}
-
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"],
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:hover {
-  background: var(--accent);
-  border-color: transparent;
-  color: var(--text-on-accent);
-}
-
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:focus-visible {
-  outline-color: color-mix(in srgb, var(--text-on-accent) 45%, transparent);
-  outline-offset: -3px;
 }
 
 /* The gaps in the frame are the resize handles, as in Floating Islands: a
